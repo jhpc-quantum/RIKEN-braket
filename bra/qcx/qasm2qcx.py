@@ -4820,11 +4820,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_certified_diagonal_power(
             self, statement: ast.QuantumGate, info: _OrderedGateModifierInfo,
             budget, analysis: _DiagonalFixedGateAnalysis) -> None:
-        if any(modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int
-               for modifier in info.modifiers):
-            raise UnsupportedOpenQASMError('certified diagonal inner integer power lowering is not yet implemented')
         power_index = next(index for index, modifier in enumerate(info.modifiers)
-                           if modifier.kind == ast.GateModifierName.pow)
+                           if modifier.kind == ast.GateModifierName.pow and isinstance(modifier.argument, float))
         foundation = _load_diagonal_foundation()
         exponent = info.modifiers[power_index].argument
         exponent = Fraction(*exponent.as_integer_ratio())
@@ -4841,10 +4838,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         decimal_places = max(24, (phase_bits * 30103 + 99999) // 100000 + 4)
         try:
             matrix = analysis.matrix
-            if (len(info.modifiers) - power_index - 1) % 2:
-                # Select principal phases only after inverting the original
-                # gate: the -1 eigenvalue retains the +pi branch.
-                matrix = foundation.adjoint_matrix(matrix, budget)
+            # Apply inner modifiers in execution order before selecting any
+            # principal phases, including at the -1 branch point.
+            for modifier in reversed(info.modifiers[power_index + 1:]):
+                budget.charge_work()
+                if modifier.kind == ast.GateModifierName.inv:
+                    matrix = foundation.adjoint_matrix(matrix, budget)
+                else:
+                    matrix = foundation.integer_power_matrix(matrix, modifier.argument, budget)
             certificate = foundation.certify_diagonal_power(
                 matrix, exponent, goal, budget,
                 phase_bits=phase_bits, decimal_places=decimal_places)
