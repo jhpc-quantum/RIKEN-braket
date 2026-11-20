@@ -4636,15 +4636,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_certified_diagonal_modifiers(self, info: _OrderedGateModifierInfo) -> None:
         modifiers = info.modifiers
         powers = [index for index, modifier in enumerate(modifiers)
-                  if modifier.kind == ast.GateModifierName.pow]
-        if (len(powers) != 1 or not isinstance(modifiers[powers[0]].argument, float)
+                  if modifier.kind == ast.GateModifierName.pow and isinstance(modifier.argument, float)]
+        if (len(powers) != 1
                 or any(modifier.kind not in (ast.GateModifierName.ctrl, ast.GateModifierName.negctrl,
                                              ast.GateModifierName.inv)
                        for modifier in modifiers[:powers[0]])
-                or any(modifier.kind != ast.GateModifierName.inv
+                or any(not (modifier.kind == ast.GateModifierName.inv
+                            or (modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int))
                        for modifier in modifiers[powers[0] + 1:])):
             raise UnsupportedOpenQASMError(
-                'certified diagonal gate powers require one floating pow with outer controls and inverses')
+                'certified diagonal gate powers require one floating pow with supported modifier ordering')
 
     def visit_QuantumGateDefinition(self, statement: ast.QuantumGateDefinition) -> None:
         if not self.__is_initialization_process:
@@ -4819,6 +4820,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_certified_diagonal_power(
             self, statement: ast.QuantumGate, info: _OrderedGateModifierInfo,
             budget, analysis: _DiagonalFixedGateAnalysis) -> None:
+        if any(modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int
+               for modifier in info.modifiers):
+            raise UnsupportedOpenQASMError('certified diagonal inner integer power lowering is not yet implemented')
         power_index = next(index for index, modifier in enumerate(info.modifiers)
                            if modifier.kind == ast.GateModifierName.pow)
         foundation = _load_diagonal_foundation()
