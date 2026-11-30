@@ -4642,11 +4642,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                                               ast.GateModifierName.inv)
                             or (modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int))
                        for modifier in modifiers[:powers[0]])
-                or any(not (modifier.kind == ast.GateModifierName.inv
+                or any(not (modifier.kind in (ast.GateModifierName.inv, ast.GateModifierName.ctrl,
+                                              ast.GateModifierName.negctrl)
                             or (modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int))
                        for modifier in modifiers[powers[0] + 1:])):
             raise UnsupportedOpenQASMError(
                 'certified diagonal gate powers require one floating pow with supported modifier ordering')
+        if any(modifier.kind == ast.GateModifierName.negctrl and modifier.argument != 1
+               for modifier in modifiers[powers[0] + 1:]):
+            raise UnsupportedOpenQASMError('certified diagonal inner negctrl count greater than one')
 
     def visit_QuantumGateDefinition(self, statement: ast.QuantumGateDefinition) -> None:
         if not self.__is_initialization_process:
@@ -4849,8 +4853,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 budget.charge_work()
                 if modifier.kind == ast.GateModifierName.inv:
                     matrix = foundation.adjoint_matrix(matrix, budget)
-                else:
+                elif modifier.kind == ast.GateModifierName.pow:
                     matrix = foundation.integer_power_matrix(matrix, modifier.argument, budget)
+                # Controls condition the active block in the emitted QCX;
+                # their inactive identity block remains identity throughout.
             certificate = foundation.certify_diagonal_power(
                 matrix, exponent, goal, budget,
                 phase_bits=phase_bits, decimal_places=decimal_places)

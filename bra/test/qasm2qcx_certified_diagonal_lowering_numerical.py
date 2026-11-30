@@ -124,6 +124,19 @@ def main():
          (math.pi, math.pi), 1.0, ((0, 1), (1, 0)), (2,)),
         ('pow(3) @ pow(0.5) @ t2 q[{1,3}];', (0, math.pi / 2), 1.5, (), (1, 3)),
         ('pow(0) @ pow(0.5) @ powered_z q[1];', (0, math.pi), 0.0, (), (1,)),
+        ('pow(0.5) @ ctrl @ powered_z q[0],q[1];', (0, math.pi), 0.5, ((0, 1),), (1,)),
+        ('pow(0.5) @ negctrl @ scalar_i q[0],q[1];',
+         (math.pi / 2, math.pi / 2), 0.5, ((0, 0),), (1,)),
+        ('pow(-0.5) @ negctrl @ inv @ ctrl @ t2 q[0],q[1],q[2];',
+         (0, -math.pi / 2), -0.5, ((0, 0), (1, 1)), (2,)),
+        ('ctrl @ inv @ pow(0.5) @ negctrl @ pow(2) @ scalar_i q[0],q[1],q[2];',
+         (math.pi, math.pi), -0.5, ((0, 1), (1, 0)), (2,)),
+        ('pow(0.5) @ ctrl(2) @ powered_z q[0],q[1],q[2];',
+         (0, math.pi), 0.5, ((0, 1), (1, 1)), (2,)),
+        ('pow(0.5) @ negctrl @ negctrl(1) @ powered_z q[0],q[1],q[2];',
+         (0, math.pi), 0.5, ((0, 0), (1, 0)), (2,)),
+        ('pow(0.5) @ ctrl @ powered_z q[0],q[{1,3}];', (0, math.pi), 0.5, ((0, 1),), (1, 3)),
+        ('pow(0.0) @ ctrl @ powered_z q[0],q[1];', (0, math.pi), 0.0, ((0, 1),), (1,)),
     )
     for case in cases:
         for fused in (False, True):
