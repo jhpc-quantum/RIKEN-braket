@@ -1,5 +1,6 @@
 // Link with non-MPI bra objects, excluding bra.o (which defines main).
 #include <stdexcept>
+#include <limits>
 #include <string>
 
 #include <bra/nompi_state.hpp>
@@ -49,4 +50,18 @@ int main()
   state.invoke_assign_operation("INDEX", bra::assign_operation_type::assign, "1");
   state.invoke_assign_operation("VALUES:INDEX", bra::assign_operation_type::divides_assign, "VALUES:0");
   check_value(state, "VALUES:1", "2");
+
+  auto const minimum = std::to_string(std::numeric_limits<bra::int_type>::min());
+  state.invoke_assign_operation("VALUES:1", bra::assign_operation_type::assign, minimum);
+  auto caught = false;
+  try { state.invoke_assign_operation("VALUES:INDEX", bra::assign_operation_type::divides_assign, "-1"); }
+  catch (std::overflow_error const& error)
+  {
+    caught = true;
+    if (std::string{error.what()} != "integer division overflow in LET VALUES:INDEX /= -1")
+      throw std::runtime_error{"unexpected integer division overflow diagnostic"};
+  }
+  if (not caught) throw std::runtime_error{"division overflow check failed"};
+  check_value(state, "VALUES:1", minimum);
+  check_value(state, "VALUES:0", "3");
 }

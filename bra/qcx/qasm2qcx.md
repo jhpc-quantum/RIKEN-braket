@@ -3646,8 +3646,8 @@ integer modulo `-1` produces zero, consistently with constant evaluation, withou
 overflowing an intermediate quotient. Reached native INT addition, subtraction,
 and multiplication throw `std::overflow_error` when the mathematical result is
 out of range, before modifying their QCX destination. Skipped operations do not
-throw. Signed division overflow (`INT_MIN / -1`) remains unchecked; unsigned
-arithmetic wraps at its supported width.
+throw. Reached `INT_MIN / -1` also throws `std::overflow_error` before its
+QCX destination changes. Unsigned arithmetic wraps at its supported width.
 Literal zero-divisor `/` and `%` operations in runtime
 expressions are also deferred so short-circuited operands can skip them.
 Non-integer remainder operands are
@@ -3688,7 +3688,7 @@ operations retain their unsigned width, and complement uses its width's mask
 (`~uint[8](0)` is `255`). Mixed integer operands follow the promotion rules
 above.
 Generated programs assume a backend with the same integer representation as
-the converter host. Signed division overflow remains unchecked.
+the converter host.
 
 Bit complement flips only the single bit: `~bit(false)` is one and
 `~bit(true)` is zero. Scalar bits and individually indexed bit-register
@@ -4003,7 +4003,7 @@ selection shifts are described below; rotations have their own rules above.
 This does not add aliases, concatenation, register
 casts, or register-valued scalar
 conditions/loop bounds. Reached QCX INT addition, subtraction, and multiplication
-in count expressions are checked; signed division overflow remains unchecked.
+in count expressions are checked, as is `INT_MIN / -1`.
 
 ### Static bit-register selections
 
@@ -5789,7 +5789,7 @@ failed operand/condition lowering, without releasing caller-owned storage.
 
 The unary-negation check does not replace checks on operand arithmetic. Reached
 QCX INT addition, subtraction, and multiplication are separately checked;
-signed division overflow and non-native signed-width emulation remain separate work.
+non-native signed-width emulation remains separate work.
 
 ### Integer exponentiation
 
@@ -5818,7 +5818,7 @@ or `bool(...)` cast to become a condition. The integer subset follows these rule
   powers, exponent arithmetic, or element indices in empty loops.
 - Signed literal operands must fit native INT, even when an exponent of zero
   would make the result small. Use an explicit supported cast when UINT input
-  semantics are intended; signed division overflow in operand arithmetic remains unchecked.
+  semantics are intended; reached `INT_MIN / -1` throws an overflow error.
 - Operands are evaluated once, left to right. Parser precedence is retained:
   `2 ** 3 ** 2` means `2 ** (3 ** 2)`, and `-2 ** 2` means `-(2 ** 2)`.
 
@@ -5929,8 +5929,7 @@ complete a checked shift in private storage before writing the destination. Dest
 indices are captured and checked once before the RHS; self-references read the
 original value. Active loop iterators remain read-only. Names, types, and index
 syntax are validated in empty loop bodies without evaluating counts or index
-values there. Signed division overflow, scalar-bit shifts, and signed-width
-emulation remain future work.
+values there. Scalar-bit shifts and signed-width emulation remain future work.
 Whole-register shifts follow the separate policy above.
 
 ### One-dimensional integer arrays
@@ -6025,8 +6024,8 @@ The destination index is captured and checked once before RHS evaluation. Its
 original value is copied for compound computations; explicit RHS reads perform
 their own accesses. Failed runtime checks precede the final destination write.
 Skipped control-flow paths skip runtime operations and checks, while static
-indices retain conversion-time bounds validation. Reached QCX INT addition, subtraction, and multiplication are checked; signed
-division overflow remains unchecked. Direct iteration is described under
+indices retain conversion-time bounds validation. Reached QCX INT addition, subtraction, multiplication, and division overflow
+are checked. Direct iteration is described under
 [Unsigned-integer-array for loops](#unsigned-integer-array-for-loops).
 
 ### One-dimensional floating-point arrays
@@ -6615,9 +6614,8 @@ normalization does not overflow QCX `INT`, including at native integer endpoints
 UINT indices undergo checked conversion to QCX `INT` before these assertions;
 a value above `INT_MAX` throws `std::out_of_range` before the element access.
 Unsigned expression widths are enforced before capture. Reached QCX INT
-addition, subtraction, and multiplication in index expressions are checked;
-signed division overflow remains unchecked and declared signed widths remain
-unenforced.
+addition, subtraction, multiplication, and division overflow in index expressions
+are checked; declared signed widths remain unenforced.
 
 Runtime reads copy the selected element into an expression temporary. For
 assignments, the destination index is captured and checked before evaluating
@@ -6680,8 +6678,7 @@ copy without changing the source variable. Checks precede normalization and
 storage access, including for `bit[1]`, whose valid indices are `-1` and `0`.
 UINT indices first undergo checked conversion to QCX `INT`; values above
 `INT_MAX` throw `std::out_of_range` before index assertions or storage access.
-Accepted normalization is representable. Signed division overflow and
-signed-width emulation remain separate work.
+Accepted normalization is representable. Signed-width emulation remains separate work.
 
 Reads copy the selected bit into an expression temporary. Assignment destination
 indices are captured and checked before the RHS, and their private storage
@@ -8466,8 +8463,8 @@ The iterator is advanced only when another in-range value exists. Negative
 steps are used directly without negating them, including the minimum signed
 integer. Thus both guard arithmetic and iterator advancement avoid overflow
 for representable bounds and steps. Reached QCX INT addition, subtraction, and
-multiplication in bounds, steps, and bodies are checked separately; signed division
-overflow and declared signed widths retain their existing limitations. Unsigned
+multiplication and division overflow in bounds, steps, and bodies are checked
+separately; declared signed widths retain their existing limitations. Unsigned
 calculations follow the width and promotion rules described above.
 
 Bodies support the same statements as constant loops. The iterator is a scoped,
@@ -8640,8 +8637,7 @@ The body is generated once using existing QCX `VAR`, `LET`, labels, `JUMP`, and
 copied iterator value; QCX's existing indexed operands read the source array.
 No new bra instruction is required. A final-index check occurs before advancing,
 so loop-control arithmetic stays within QCX `INT` for an accepted array size.
-This does not enforce declared signed integer widths; signed division overflow
-remains unchecked.
+This does not enforce declared signed integer widths.
 
 Runtime array iteration counts do not consume expansion budgets. Nested
 constant or set-loop body copies still consume their usual budgets, and an
@@ -9898,7 +9894,7 @@ Integer limitations additionally include `uint[n]` widths above native `UINT`,
 UINT range/set iterators, narrowing UINT array iterators,
 fixed-width signed reinterpretation casts from UINT,
 mixed signed/unsigned expressions with non-native signed widths, and general
-signed-width emulation or checked signed division overflow.
+signed-width emulation.
 
 The characterization tests in `bra/test/test_qasm2qcx.py` define the working
 baseline. `bra/test/qasm2qcx_if_else_numerical.py` additionally converts and

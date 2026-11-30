@@ -789,7 +789,11 @@ namespace bra
       {
         if (rhs_value == int_type{0})
           throw ::bra::integer_zero_divisor_error{lhs_variable_name, rhs_literal_or_variable_name};
-        int_variables_.at(variable_name)[index] /= rhs_value;
+        auto& destination = int_variables_.at(variable_name)[index];
+        if (destination == std::numeric_limits<int_type>::min() and rhs_value == int_type{-1})
+          throw std::overflow_error{"integer division overflow in LET " + lhs_variable_name
+                                    + " /= " + rhs_literal_or_variable_name};
+        destination /= rhs_value;
       }
       else if (op == ::bra::assign_operation_type::bit_and_assign)
         int_variables_.at(variable_name)[index] &= rhs_value;
