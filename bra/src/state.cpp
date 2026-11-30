@@ -92,6 +92,32 @@ namespace bra
       return static_cast< ::bra::uint_type >(truncated);
     }
 
+    ::bra::int_type checked_signed_arithmetic(
+      ::bra::int_type const lhs, ::bra::int_type const rhs,
+      ::bra::assign_operation_type const op, std::string const& instruction)
+    {
+      auto const minimum = std::numeric_limits< ::bra::int_type >::min();
+      auto const maximum = std::numeric_limits< ::bra::int_type >::max();
+      auto overflow = false;
+      if (op == ::bra::assign_operation_type::plus_assign)
+        overflow = (rhs > 0 and lhs > maximum - rhs) or (rhs < 0 and lhs < minimum - rhs);
+      else if (op == ::bra::assign_operation_type::minus_assign)
+        overflow = (rhs > 0 and lhs < minimum + rhs) or (rhs < 0 and lhs > maximum + rhs);
+      else
+        overflow = lhs > 0
+          ? (rhs > 0 ? lhs > maximum / rhs : rhs < 0 and rhs < minimum / lhs)
+          : lhs < 0
+            ? (rhs > 0 ? lhs < minimum / rhs : rhs < 0 and lhs < maximum / rhs)
+            : false;
+      if (overflow)
+        throw std::overflow_error{"integer arithmetic overflow in " + instruction};
+      if (op == ::bra::assign_operation_type::plus_assign)
+        return lhs + rhs;
+      if (op == ::bra::assign_operation_type::minus_assign)
+        return lhs - rhs;
+      return lhs * rhs;
+    }
+
     ::bra::int_type checked_signed_left_shift(
       ::bra::int_type const value, unsigned int const count, std::string const& instruction)
     {
@@ -749,12 +775,16 @@ namespace bra
       auto const rhs_value = to_int(rhs_literal_or_variable_name);
       if (op == ::bra::assign_operation_type::assign)
         int_variables_.at(variable_name)[index] = rhs_value;
-      else if (op == ::bra::assign_operation_type::plus_assign)
-        int_variables_.at(variable_name)[index] += rhs_value;
-      else if (op == ::bra::assign_operation_type::minus_assign)
-        int_variables_.at(variable_name)[index] -= rhs_value;
-      else if (op == ::bra::assign_operation_type::multiplies_assign)
-        int_variables_.at(variable_name)[index] *= rhs_value;
+      else if (op == ::bra::assign_operation_type::plus_assign
+               or op == ::bra::assign_operation_type::minus_assign
+               or op == ::bra::assign_operation_type::multiplies_assign)
+      {
+        auto& destination = int_variables_.at(variable_name)[index];
+        auto const symbol = op == ::bra::assign_operation_type::plus_assign ? "+="
+          : op == ::bra::assign_operation_type::minus_assign ? "-=" : "*=";
+        destination = checked_signed_arithmetic(
+          destination, rhs_value, op, "LET " + lhs_variable_name + " " + symbol + " " + rhs_literal_or_variable_name);
+      }
       else if (op == ::bra::assign_operation_type::divides_assign)
       {
         if (rhs_value == int_type{0})
