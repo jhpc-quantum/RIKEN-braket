@@ -4642,11 +4642,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                                               ast.GateModifierName.inv)
                             or (modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int))
                        for modifier in modifiers[:powers[0]])
-                or any(not (modifier.kind == ast.GateModifierName.inv
+                or any(not (modifier.kind in (ast.GateModifierName.inv, ast.GateModifierName.ctrl,
+                                              ast.GateModifierName.negctrl)
                             or (modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int))
                        for modifier in modifiers[powers[0] + 1:])):
             raise UnsupportedOpenQASMError(
                 'certified diagonal gate powers require one floating pow with supported modifier ordering')
+        if any(modifier.kind == ast.GateModifierName.negctrl and modifier.argument != 1
+               for modifier in modifiers[powers[0] + 1:]):
+            raise UnsupportedOpenQASMError('certified diagonal inner negctrl count greater than one')
 
     def visit_QuantumGateDefinition(self, statement: ast.QuantumGateDefinition) -> None:
         if not self.__is_initialization_process:
@@ -4823,6 +4827,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             budget, analysis: _DiagonalFixedGateAnalysis) -> None:
         power_index = next(index for index, modifier in enumerate(info.modifiers)
                            if modifier.kind == ast.GateModifierName.pow and isinstance(modifier.argument, float))
+        if any(modifier.kind in (ast.GateModifierName.ctrl, ast.GateModifierName.negctrl)
+               for modifier in info.modifiers[power_index + 1:]):
+            raise UnsupportedOpenQASMError('certified diagonal inner control lowering is not yet implemented')
         foundation = _load_diagonal_foundation()
         exponent = info.modifiers[power_index].argument
         exponent = Fraction(*exponent.as_integer_ratio())

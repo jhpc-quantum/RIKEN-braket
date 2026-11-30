@@ -473,7 +473,6 @@ class CertifiedDiagonalRoutingTests(unittest.TestCase):
 
     def test_invalid_compositions_and_modifier_chains_are_rejected(self):
         for call in ('pow(0.5) @ offdiag q[0];', 'pow(0.5) @ modified q[0];',
-                     'pow(0.5) @ ctrl @ diagonal q[0],q[1];',
                      'pow(0.5) @ pow(0.25) @ diagonal q[0];',
                      'pow(0.5) @ pow(n) @ diagonal q[0];',
                      'ctrl @ pow(0.5) @ diagonal q[0],q[0];',
@@ -608,7 +607,7 @@ class CertifiedDiagonalInverseTests(unittest.TestCase):
     def test_invalid_inner_and_outer_modifiers_are_rejected_even_when_skipped(self):
         for call in ('pow(0.0) @ non_diagonal q[0];',
                      'pow(0.0) @ unsupported q[0];',
-                     'pow(0.5) @ ctrl @ cancellation q[0],q[1];'):
+                     'pow(0.5) @ negctrl(2) @ cancellation q[0],q[1],q[2];'):
             for skipped in (False, True):
                 body = f'for int i in [1:0] {{ {call} }}' if skipped else call
                 with self.subTest(call=call, skipped=skipped), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -661,7 +660,7 @@ class CertifiedDiagonalOuterInverseValidationTests(unittest.TestCase):
 
     def test_other_invalid_chains_still_fail(self):
         for call in ('inv @ pow(0.5) @ pow(0.25) @ composite q[0];',
-                     'inv @ pow(0.5) @ ctrl @ composite q[0],q[1];',
+                     'inv @ pow(0.5) @ negctrl(2) @ composite q[0],q[1],q[2];',
                      'ctrl @ inv @ pow(0.5) @ composite q[0],q[0];'):
             for skipped in (False, True):
                 body = f'for int i in [1:0] {{ {call} }}' if skipped else call
@@ -779,7 +778,7 @@ class CertifiedDiagonalInnerInverseValidationTests(unittest.TestCase):
                     qasm2qcx.convert(skipped)
 
     def test_controls_and_additional_powers_inside_remain_invalid(self):
-        calls = ('pow(0.5) @ inv @ ctrl @ composite q[0],q[1];',
+        calls = ('pow(0.5) @ inv @ negctrl(2) @ composite q[0],q[1],q[2];',
                  'pow(0.5) @ inv @ pow(0.25) @ composite q[0];',
                  'ctrl @ pow(0.5) @ inv @ composite q[0],q[0];')
         for call in calls:
@@ -866,7 +865,7 @@ class CertifiedDiagonalInnerInverseIntegrationTests(unittest.TestCase):
 
     def test_invalid_inputs_remain_invalid_for_zero_and_skipped_powers(self):
         calls = ('pow(0.0) @ inv @ offdiag q[0];',
-                 'pow(0.0) @ inv @ ctrl @ z_gate q[0],q[1];',
+                 'pow(0.0) @ inv @ negctrl(2) @ z_gate q[0],q[1],q[2];',
                  'pow(0.0) @ inv @ pow(0.25) @ z_gate q[0];',
                  'ctrl @ pow(0.0) @ inv @ z_gate q[0],q[0];')
         for call in calls:
@@ -920,7 +919,7 @@ class CertifiedDiagonalInnerPowerValidationTests(unittest.TestCase):
     def test_unsupported_inner_modifiers_are_rejected_even_when_skipped(self):
         calls = ('pow(0.5) @ pow(n) @ composite q[0];',
                  'pow(0.5) @ pow(0.25) @ composite q[0];',
-                 'pow(0.5) @ pow(0) @ ctrl @ composite q[0],q[1];',
+                 'pow(0.5) @ pow(0) @ negctrl(2) @ composite q[0],q[1],q[2];',
                  'pow(n) @ pow(0.5) @ composite q[0];',
                  'ctrl @ pow(0.5) @ pow(2) @ composite q[0],q[0];')
         for call in calls:
@@ -980,7 +979,7 @@ class CertifiedDiagonalOuterPowerValidationTests(unittest.TestCase):
     def test_unsupported_modifiers_remain_invalid_even_when_skipped(self):
         calls = ('pow(n) @ pow(0.5) @ composite q[0];',
                  'pow(0) @ pow(0.25) @ pow(0.5) @ composite q[0];',
-                 'pow(2) @ pow(0.5) @ ctrl @ composite q[0],q[1];',
+                 'pow(2) @ pow(0.5) @ negctrl(2) @ composite q[0],q[1],q[2];',
                  'ctrl @ pow(2) @ pow(0.5) @ composite q[0],q[0];')
         for call in calls:
             for skipped in (False, True):
@@ -1017,6 +1016,50 @@ class CertifiedDiagonalOuterPowerValidationTests(unittest.TestCase):
         self.assertEqual([line[1:3] for line in phases], [['0#0', '1#0'], ['0#0', '1']])
         for line in phases:
             self.assertAlmostEqual(float(line[3]), -math.pi / 2, places=12)
+
+
+class CertifiedDiagonalInnerControlValidationTests(unittest.TestCase):
+    prefix = ('OPENQASM 3; include "stdgates.inc"; '
+              'gate composite a { t a; t a; t a; t a; } qubit[5] q; int n = 2; ')
+
+    def test_inner_controls_validate_when_skipped_but_do_not_yet_lower(self):
+        calls = ('pow(0.5) @ ctrl @ composite q[0],q[1];',
+                 'pow(0.0) @ ctrl(2) @ composite q[0],q[1],q[2];',
+                 'pow(0.5) @ negctrl(1) @ negctrl @ composite q[0],q[1],q[2];',
+                 'ctrl @ pow(-2) @ pow(0.5) @ inv @ negctrl @ pow(3) @ ctrl @ composite '
+                 'q[0],q[1],q[2],q[3];')
+        for call in calls:
+            with self.subTest(call=call):
+                skipped = self.prefix + f'for int i in [1:0] {{ {call} }}'
+                qasm2qcx.convert(skipped, diagonal_power_error='1e-12')
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'not yet implemented'):
+                    qasm2qcx.convert(self.prefix + call, diagonal_power_error='1e-12')
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'diagonal_power_error'):
+                    qasm2qcx.convert(skipped)
+
+    def test_unsupported_controls_and_other_modifiers_are_rejected_even_when_skipped(self):
+        calls = ('pow(0.5) @ negctrl(2) @ composite q[0],q[1],q[2];',
+                 'pow(0.0) @ pow(0) @ negctrl(2) @ composite q[0],q[1],q[2];',
+                 'pow(0.5) @ ctrl(n) @ composite q[0],q[1],q[2];',
+                 'pow(0.5) @ ctrl(0) @ composite q[0],q[1];',
+                 'pow(0.5) @ ctrl @ pow(0.25) @ composite q[0],q[1];',
+                 'pow(0.5) @ ctrl @ pow(n) @ composite q[0],q[1];',
+                 'pow(0.5) @ ctrl @ composite q[0],q[0];')
+        for call in calls:
+            for skipped in (False, True):
+                body = f'for int i in [1:0] {{ {call} }}' if skipped else call
+                with self.subTest(call=call, skipped=skipped), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    qasm2qcx.convert(self.prefix + body, diagonal_power_error='1e-12')
+
+    def test_existing_outer_group_and_single_operation_wrapper_are_unchanged(self):
+        call = 'negctrl(2) @ pow(0.5) @ composite q[0],q[1],q[2];'
+        self.assertTrue(any(line.startswith('C2U1 ') for line in
+                            qasm2qcx.convert(self.prefix + call, diagonal_power_error='1e-12')))
+        source = ('OPENQASM 3; include "stdgates.inc"; gate wrapper a { t a; } '
+                  'qubit[2] q; pow(0.5) @ ctrl @ wrapper q[0],q[1];')
+        expected = ('OPENQASM 3; include "stdgates.inc"; '
+                    'qubit[2] q; pow(0.5) @ ctrl @ t q[0],q[1];')
+        self.assertEqual(qasm2qcx.convert(source), qasm2qcx.convert(expected))
 
 
 class CertifiedDiagonalOuterPowerIntegrationTests(unittest.TestCase):
@@ -1170,7 +1213,7 @@ class CertifiedDiagonalInnerPowerIntegrationTests(unittest.TestCase):
 
     def test_invalid_inputs_remain_invalid_for_zero_and_skipped_powers(self):
         calls = ('pow(0.0) @ pow(0) @ offdiag q[0];',
-                 'pow(0.0) @ pow(0) @ ctrl @ z_gate q[0],q[1];',
+                 'pow(0.0) @ pow(0) @ negctrl(2) @ z_gate q[0],q[1],q[2];',
                  'pow(0.0) @ pow(0) @ pow(0.25) @ z_gate q[0];',
                  'ctrl @ pow(0.0) @ pow(0) @ z_gate q[0],q[0];')
         for call in calls:
@@ -1236,8 +1279,7 @@ class CertifiedDiagonalIntegerPowerTests(unittest.TestCase):
 
     def test_zero_powers_do_not_hide_invalid_bodies_or_outer_modifiers(self):
         for call in ('pow(0.0) @ masked q[0];', 'pow(0.5) @ invalid q[0];',
-                     'pow(0.5) @ pow(0) @ ctrl @ cancellation q[0],q[1];',
-                     'pow(0.5) @ ctrl @ cancellation q[0],q[1];'):
+                     'pow(0.5) @ pow(0) @ negctrl(2) @ cancellation q[0],q[1],q[2];'):
             for skipped in (False, True):
                 body = f'for int i in [1:0] {{ {call} }}' if skipped else call
                 with self.subTest(call=call, skipped=skipped), self.assertRaises(qasm2qcx.QASM2QCXError):
