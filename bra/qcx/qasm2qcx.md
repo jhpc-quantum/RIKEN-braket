@@ -7234,12 +7234,13 @@ qubit[2] q;
 ctrl @ pow(0.5) @ z_from_t q[0], q[1];
 ```
 
-Run this example with `--diagonal-power-error 1e-12`. Optional `inv`, `ctrl`,
-and `negctrl` modifiers may precede the floating-point `pow`; control counts
-must be constant positive integers. These outer modifiers may be interleaved.
-For example, `ctrl @ inv @ pow(0.5) @ z_from_t q[0], q[1];` applies the
-inverse of the powered gate when the control is active. Repeated outer
-inversions are applied by parity and preserve the inactive control block.
+Run this example with `--diagonal-power-error 1e-12`. Optional `inv`, constant
+integer `pow`, `ctrl`, and `negctrl` modifiers may precede the floating-point
+`pow`; control counts must be constant positive integers. These outer modifiers
+may be interleaved. For example, `ctrl @ inv @ pow(0.5) @ z_from_t q[0], q[1];`
+applies the inverse of the powered gate when the control is active. Outer
+integer powers act on the already-powered operation and preserve the inactive
+control block.
 
 `inv` and constant integer `pow` modifiers may also appear *after* the
 floating-point `pow`. For example, `pow(0.5) @ inv @ z_from_t q[1];` powers
@@ -7250,12 +7251,13 @@ and control modifiers after the floating-point `pow` remain unsupported on
 this path. Static qubit selections and broadcasting follow the existing
 user-gate rules. The floating exponent must evaluate to a finite compile-time
 Python float; its exact binary value determines the power. Positive, negative,
-and zero floating and inner integer powers are supported. Integer-only powers
+and zero floating and constant integer powers are supported. Integer-only powers
 and single-operation wrappers continue to use their existing paths.
 
 For instance, `pow(0.5) @ pow(2) @ z_from_t q[1];` produces identity: the
-inner square is applied before phase selection. Multiplying the exponents
-would instead produce Z and would change the result.
+inner square is applied before phase selection. In contrast,
+`pow(2) @ pow(0.5) @ z_from_t q[1];` produces Z: the outer square acts after
+the floating-point power's phases have been selected.
 
 For example, a nested inverse reverses the complete operation even when its
 gates do not commute:
@@ -7290,9 +7292,9 @@ The converter uses principal eigenphases in $(-\pi, \pi]$, choosing $+\pi$
 for $-1$, and retains both basis phases, including the global phase of a
 scalar gate. Inner inverses and integer powers are applied to the exact matrix
 before selecting principal phases, so an eigenvalue of $-1$ in the resulting
-matrix selects $+\pi$. An outer
-inverse negates the already-selected powered phases; it does not reselect the
-original gate's principal phases. For each broadcast operation, the requested goal bounds the
+matrix selects $+\pi$. Outer inversions and integer powers act on the
+already-selected powered phases; they do not reselect the original gate's
+principal phases. For each broadcast operation, the requested goal bounds the
 operator 2-norm error of the mathematical QCX operation when its serialized
 decimal angles are treated as exact real numbers. Added controls preserve the
 same bound. This is a **converter-only** bound: it does not cover how `bra`
