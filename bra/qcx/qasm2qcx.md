@@ -7241,15 +7241,21 @@ For example, `ctrl @ inv @ pow(0.5) @ z_from_t q[0], q[1];` applies the
 inverse of the powered gate when the control is active. Repeated outer
 inversions are applied by parity and preserve the inactive control block.
 
-One or more `inv` modifiers may also appear *after* the floating-point `pow`:
-`pow(0.5) @ inv @ z_from_t q[1];` powers the inverse of the composed gate.
-Inner and outer inversions can be combined. Additional `pow` modifiers and
-control modifiers after the floating-point `pow` remain unsupported on this
-path. Static qubit selections and broadcasting follow the existing user-gate
-rules. The exponent must evaluate to a finite compile-time Python float; its
-exact binary value determines the power. Positive, negative, and zero floating
-powers are supported. Integer powers and single-operation wrappers continue to
-use their existing paths.
+`inv` and constant integer `pow` modifiers may also appear *after* the
+floating-point `pow`. For example, `pow(0.5) @ inv @ z_from_t q[1];` powers
+the inverse of the composed gate. These inner modifiers apply from right to
+left to the exact matrix before principal phases are selected. Inner and outer
+inversions can be combined. Additional floating-point powers, runtime powers,
+and control modifiers after the floating-point `pow` remain unsupported on
+this path. Static qubit selections and broadcasting follow the existing
+user-gate rules. The floating exponent must evaluate to a finite compile-time
+Python float; its exact binary value determines the power. Positive, negative,
+and zero floating and inner integer powers are supported. Integer-only powers
+and single-operation wrappers continue to use their existing paths.
+
+For instance, `pow(0.5) @ pow(2) @ z_from_t q[1];` produces identity: the
+inner square is applied before phase selection. Multiplying the exponents
+would instead produce Z and would change the result.
 
 For example, a nested inverse reverses the complete operation even when its
 gates do not commute:
@@ -7282,8 +7288,9 @@ can exceed those limits and cause conversion to fail.
 
 The converter uses principal eigenphases in $(-\pi, \pi]$, choosing $+\pi$
 for $-1$, and retains both basis phases, including the global phase of a
-scalar gate. An inner inverse is applied to the exact matrix before selecting
-principal phases, so an eigenvalue of $-1$ still selects $+\pi$. An outer
+scalar gate. Inner inverses and integer powers are applied to the exact matrix
+before selecting principal phases, so an eigenvalue of $-1$ in the resulting
+matrix selects $+\pi$. An outer
 inverse negates the already-selected powered phases; it does not reselect the
 original gate's principal phases. For each broadcast operation, the requested goal bounds the
 operator 2-norm error of the mathematical QCX operation when its serialized
