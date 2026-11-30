@@ -7,6 +7,7 @@ Run: python3 bra/test/integer_arithmetic_numerical.py --bra bra/bin/bra
 import argparse
 import ctypes
 import pathlib
+import resource
 import subprocess
 
 
@@ -14,6 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
     bra = parser.parse_args().bra.resolve()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     width = ctypes.sizeof(ctypes.c_int) * 8
     minimum, maximum = -(1 << (width - 1)), (1 << (width - 1)) - 1
     values = (minimum, minimum + 1, -2, -1, 0, 1, 2, maximum - 1, maximum)
@@ -56,6 +58,20 @@ def main():
                            f'actual={actual[mismatch:mismatch + 1]}, '
                            f'expected={expected[mismatch:mismatch + 1]}, '
                            f'stderr={result.stderr}')
+    for operator, lhs, rhs in (('+=', maximum, 1), ('+=', minimum, -1),
+                               ('-=', minimum, 1), ('-=', maximum, -1),
+                               ('*=', maximum, 2), ('*=', minimum, -1),
+                               ('*=', -1, minimum), ('*=', minimum, 2)):
+        for target, operand in (('A', str(rhs)), ('A', 'B'), ('VALUES:INDEX', 'B')):
+            instruction = f'LET {target} {operator} {operand}'
+            source = ('QUBITS 0\nVAR A INT\nVAR B INT\nVAR VALUES INT 2\n'
+                      f'VAR INDEX INT\nLET INDEX := 1\nLET {target} := {lhs}\n'
+                      f'LET B := {rhs}\n{instruction}\n')
+            failure = subprocess.run([str(bra)], input=source, text=True,
+                                     capture_output=True, timeout=30)
+            if (failure.returncode == 0 or
+                    f'integer arithmetic overflow in {instruction}' not in failure.stderr):
+                raise RuntimeError(f'Missing overflow diagnostic for {instruction}: {failure.stderr}')
     print(f'Checked {len(expected)} representable and skipped-path cases')
 
 
