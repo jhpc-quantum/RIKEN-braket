@@ -1019,6 +1019,105 @@ class CertifiedDiagonalOuterPowerValidationTests(unittest.TestCase):
             self.assertAlmostEqual(float(line[3]), -math.pi / 2, places=12)
 
 
+class CertifiedDiagonalOuterPowerIntegrationTests(unittest.TestCase):
+    prefix = ('OPENQASM 3; include "stdgates.inc"; '
+              'gate z_gate a { t a; t a; t a; t a; } '
+              'gate scalar_i a { z a; y a; x a; } '
+              'gate offdiag a { h a; t a; } qubit[4] q; int n = 2; ')
+
+    def test_outer_factors_reach_certificate_as_exact_rational(self):
+        foundation = qasm2qcx._load_diagonal_foundation()
+        original = foundation.certify_diagonal_power
+        observed = []
+
+        def capture(matrix, exponent, goal, budget, **kwargs):
+            observed.append((matrix, exponent, budget))
+            return original(matrix, exponent, goal, budget, **kwargs)
+
+        cases = (('pow(3) @ inv @ pow(-0.1)', Fraction.from_float(0.1) * 3),
+                 ('pow(-2) @ inv @ pow(0.5) @ pow(2)', Fraction(1)),
+                 ('pow(0) @ pow(-3) @ pow(0.5)', Fraction(0)),
+                 ('pow(-2) @ pow(-3) @ pow(-0.1)', Fraction.from_float(-0.1) * 6))
+        with patch.object(foundation, 'certify_diagonal_power', capture):
+            for modifiers, expected in cases:
+                with self.subTest(modifiers=modifiers):
+                    qasm2qcx.convert(self.prefix + f'{modifiers} @ z_gate q[0];',
+                                     diagonal_power_error='1e-12')
+                    matrix, exponent, budget = observed[-1]
+                    expected_matrix = (foundation.FIXED_GATES['id'] if '@ pow(2)' in modifiers
+                                       else foundation.FIXED_GATES['z'])
+                    self.assertEqual((matrix, exponent), (expected_matrix, expected))
+                    self.assertGreater(budget.gate_steps, 0)
+                    self.assertEqual(budget.output_lines, 2)
+
+    def test_outer_and_inner_integer_power_have_distinct_branch_behavior(self):
+        outer = qasm2qcx.convert(self.prefix + 'pow(2) @ pow(0.5) @ z_gate q[0];',
+                                 diagonal_power_error='1e-12')
+        inner = qasm2qcx.convert(self.prefix + 'pow(0.5) @ pow(2) @ z_gate q[0];',
+                                 diagonal_power_error='1e-12')
+        outer_phase = Fraction([line.split()[-1] for line in outer if line.startswith('U1 ')][-1])
+        inner_phase = Fraction([line.split()[-1] for line in inner if line.startswith('U1 ')][-1])
+        self.assertAlmostEqual(float(outer_phase), math.pi, places=12)
+        self.assertEqual(inner_phase, 0)
+
+    def test_mixed_controls_broadcast_and_scalar_phase(self):
+        call = 'ctrl @ pow(-2) @ inv @ negctrl @ pow(0.5) @ scalar_i q[0],q[1],q[{2,3}];'
+        lines = qasm2qcx.convert(self.prefix + call, diagonal_power_error='1e-12')
+        phases = [line.split() for line in lines if line.startswith('C2U1 ')]
+        self.assertEqual([line[1:4] for line in phases],
+                         [['0', '1#0', '2#0'], ['0', '1#0', '2'],
+                          ['0', '1#0', '3#0'], ['0', '1#0', '3']])
+        for line in phases:
+            self.assertAlmostEqual(float(line[4]), math.pi / 2, places=12)
+
+    def test_invalid_factors_and_operands_are_checked_after_zero_and_when_skipped(self):
+        calls = ('pow(0) @ pow(n) @ pow(0.5) @ z_gate q[0];',
+                 'pow(0) @ pow(0.25) @ pow(0.5) @ z_gate q[0];',
+                 'pow(0) @ pow(0.5) @ offdiag q[0];',
+                 'ctrl @ pow(0) @ pow(0.5) @ z_gate q[0],q[0];')
+        for call in calls:
+            for skipped in (False, True):
+                body = f'for int i in [1:0] {{ {call} }}' if skipped else call
+                with self.subTest(call=call, skipped=skipped), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    qasm2qcx.convert(self.prefix + body, diagonal_power_error='1e-12')
+
+    def test_factor_limit_is_checked_even_after_zero(self):
+        foundation = qasm2qcx._load_diagonal_foundation()
+        original_init = foundation.Budget.__init__
+
+        def limited(budget, limits=None):
+            original_init(budget, foundation.BudgetLimits(input_bits=3))
+
+        with patch.object(foundation.Budget, '__init__', limited):
+            with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'input bits'):
+                qasm2qcx.convert(self.prefix + 'pow(8) @ pow(0) @ pow(0.5) @ z_gate q[0];',
+                                 diagonal_power_error='1e-12')
+
+    def test_factor_work_limit_is_shared_and_cli_output_is_atomic(self):
+        foundation = qasm2qcx._load_diagonal_foundation()
+        source = self.prefix + 'pow(3) @ pow(0.5) @ z_gate q[0];'
+        original_multiply = foundation.multiply_rational_by_integer
+        observed = []
+
+        def capture(value, factor, budget):
+            observed.append(budget.work)
+            return original_multiply(value, factor, budget)
+
+        with patch.object(foundation, 'multiply_rational_by_integer', capture):
+            qasm2qcx.convert(source, diagonal_power_error='1e-12')
+        self.assertEqual(len(observed), 1)
+        original_init = foundation.Budget.__init__
+
+        def limited(budget, limits=None):
+            original_init(budget, foundation.BudgetLimits(work=observed[0] + 1))
+
+        with patch.object(foundation.Budget, '__init__', limited), \
+                patch('builtins.open', mock_open(read_data=source)), \
+                patch('builtins.print') as output, self.assertRaises(SystemExit):
+            qasm2qcx.main(['--diagonal-power-error', '1e-12', 'program.qasm'])
+        output.assert_not_called()
+
+
 class CertifiedDiagonalInnerPowerIntegrationTests(unittest.TestCase):
     prefix = ('OPENQASM 3; include "stdgates.inc"; '
               'gate z_gate a { t a; t a; t a; t a; } '
