@@ -55,10 +55,52 @@ or that the two forms are intended to be equivalent without further evidence.
   discussion specifically resolving this formula. Search results are not proof
   that no such clarification exists.
 
+## Stage 2: observed behavior
+
+The reproducible script
+[`qasm2qcx_negctrl_semantics_numerical.py`](qasm2qcx_negctrl_semantics_numerical.py)
+prepares each two-control basis state with the target initially zero, applies
+`x` with either `negctrl(2)` or `negctrl @ negctrl`, and reads the final target.
+Control labels below are in source operand order: `q[0]`, then `q[1]`.
+
+| Controls | Grouped: converter + bra | Repeated: converter + bra | Grouped: Qiskit | Repeated: Qiskit |
+| --- | --- | --- | --- | --- |
+| `00` | `1` | `1` | `1` | `1` |
+| `01` | `0` | `0` | `0` | `0` |
+| `10` | `0` | `0` | `0` | `0` |
+| `11` | `0` | `0` | `0` | `0` |
+
+For both forms, the converter emitted `C2X 0#0 1#0 2`. The eight basis-state
+checks were executed independently through converter-generated QCX on `bra`
+and through Qiskit's OpenQASM 3 importer and statevector simulator. Both
+implementations exhibited the all-zero behavior in these cases. This is
+implementation evidence, not a determination of the normative interpretation.
+These checks characterize `x` activation; they do not independently test
+relative phase or all combinations of modifiers.
+
+The run used Python 3.10.12, `openqasm3` 1.0.1, Qiskit 2.4.1,
+`qiskit-qasm3-import` 0.6.0, and `typing_extensions` 4.16.0. The converter
+file SHA-256 was
+`60b9b2ba9e2b5bef3cd6a8060474e7af53faa9fa7617978cc9380f6f644d9996`;
+the tested `bra` binary SHA-256 was
+`201560dcc1388431b4762877c08f7623a1669712d7ca5f296b2b1ffd0c3289ea`.
+
+For this run Qiskit 2.4.1 and `openqasm3` 1.0.1 were already installed. The
+importer and newer `typing_extensions` were installed under `/tmp` without
+changing the project environment:
+
+```console
+python3 -m pip install --target /tmp/qasm-negctrl-reference --no-deps 'typing_extensions==4.16.0' 'qiskit-qasm3-import==0.6.0'
+OMP_NUM_THREADS=1 PYTHONPATH=/tmp/qasm-negctrl-reference python3 bra/test/qasm2qcx_negctrl_semantics_numerical.py --bra bra/bin/bra --qiskit
+```
+
+Without `--qiskit`, the script needs only the converter dependencies and
+`bra`. The pinned [Qiskit importer source](https://github.com/Qiskit/qiskit-qasm3-import/blob/v0.6.0/src/qiskit_qasm3_import/converter.py#L267-L276)
+also selects control state zero for a `negctrl` group, consistent with the
+observed result.
+
 ## Remaining investigation
 
-Stage 2 will characterize actual converter behavior and, where practical,
-reference implementation behavior with pinned versions and basis-state tests.
 Stage 3 will assess affected converter paths, compatibility, and possible QCX
 lowerings. Stage 4 will record a recommendation; upstream clarification may be
 needed before choosing a semantic change.
