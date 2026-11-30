@@ -178,6 +178,20 @@ class IntegerMatrixPowerTests(unittest.TestCase):
 
 
 class SharedBudgetTests(unittest.TestCase):
+    def test_rational_integer_factors_use_bounded_exact_arithmetic(self):
+        budget = foundation.Budget()
+        value = foundation.multiply_rational_by_integer(Fraction(1, 10), -3, budget)
+        self.assertEqual(value, Fraction(-3, 10))
+        self.assertEqual(foundation.multiply_rational_by_integer(value, 0, budget), Fraction(0))
+        self.assertGreater(budget.work, 0)
+        with self.assertRaises(foundation.InvalidInput):
+            foundation.multiply_rational_by_integer(value, True, budget)
+        with self.assertRaises(foundation.InvalidInput):
+            foundation.multiply_rational_by_integer(value, 2, None)
+        with self.assertRaisesRegex(foundation.BudgetExceeded, 'input bits'):
+            foundation.multiply_rational_by_integer(Fraction(0), 8,
+                                                     foundation.Budget(foundation.BudgetLimits(input_bits=3)))
+
     def test_gate_and_nesting_budgets_are_shared_and_monotonic(self):
         budget = foundation.Budget(foundation.BudgetLimits(gate_steps=1))
         foundation.compose_fixed_gates(('x',), budget)

@@ -4823,23 +4823,25 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             budget, analysis: _DiagonalFixedGateAnalysis) -> None:
         power_index = next(index for index, modifier in enumerate(info.modifiers)
                            if modifier.kind == ast.GateModifierName.pow and isinstance(modifier.argument, float))
-        if any(modifier.kind == ast.GateModifierName.pow for modifier in info.modifiers[:power_index]):
-            raise UnsupportedOpenQASMError('certified diagonal outer integer power lowering is not yet implemented')
         foundation = _load_diagonal_foundation()
         exponent = info.modifiers[power_index].argument
         exponent = Fraction(*exponent.as_integer_ratio())
-        if sum(modifier.kind == ast.GateModifierName.inv for modifier in info.modifiers[:power_index]) % 2:
-            # Inverting the already-powered operation negates its selected
-            # phases; it does not reselect the original gate's branch.
-            exponent = -exponent
         goal = self.__diagonal_power_error
-        # Leave guard bits for the phase enclosure and decimal rounding. Bound
-        # the requested precision before the certification module allocates it.
-        goal_bits = goal.denominator.bit_length() - goal.numerator.bit_length()
-        exponent_bits = max(0, abs(exponent.numerator).bit_length() - exponent.denominator.bit_length())
-        phase_bits = 48 if not exponent else max(48, goal_bits + exponent_bits + 16)
-        decimal_places = max(24, (phase_bits * 30103 + 99999) // 100000 + 4)
         try:
+            # Outer integer powers and inversions act on already-selected
+            # powered phases. Controls preserve identity in inactive blocks.
+            # Process every factor, even after zero, under the shared budget.
+            for modifier in reversed(info.modifiers[:power_index]):
+                budget.charge_work()
+                if modifier.kind == ast.GateModifierName.inv:
+                    exponent = foundation.multiply_rational_by_integer(exponent, -1, budget)
+                elif modifier.kind == ast.GateModifierName.pow:
+                    exponent = foundation.multiply_rational_by_integer(exponent, modifier.argument, budget)
+            # Leave guard bits for the phase enclosure and decimal rounding.
+            goal_bits = goal.denominator.bit_length() - goal.numerator.bit_length()
+            exponent_bits = max(0, abs(exponent.numerator).bit_length() - exponent.denominator.bit_length())
+            phase_bits = 48 if not exponent else max(48, goal_bits + exponent_bits + 16)
+            decimal_places = max(24, (phase_bits * 30103 + 99999) // 100000 + 4)
             matrix = analysis.matrix
             # Apply inner modifiers in execution order before selecting any
             # principal phases, including at the -1 branch point.

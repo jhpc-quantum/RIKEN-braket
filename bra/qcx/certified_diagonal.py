@@ -409,6 +409,19 @@ def _qmul(left, right, budget):
     return _fraction(numerator, denominator, budget)
 
 
+def multiply_rational_by_integer(value, factor, budget):
+    """Multiply by a bounded integer with checked rational intermediates."""
+    if not isinstance(budget, Budget):
+        raise InvalidInput('expected a shared Budget')
+    if type(factor) is not int:
+        raise InvalidInput('rational factor must be an integer')
+    if factor.bit_length() > budget.limits.input_bits:
+        raise BudgetExceeded('input bits')
+    budget.check_integer_bits(factor.bit_length())
+    budget.charge_work(max(1, factor.bit_length()))
+    return _qmul(value, Fraction(factor), budget)
+
+
 def _qdiv(left, right, budget):
     _validate_rational(left, budget)
     _validate_rational(right, budget)
