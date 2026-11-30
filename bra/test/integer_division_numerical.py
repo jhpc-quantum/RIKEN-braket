@@ -7,8 +7,10 @@ Example:
 """
 
 import argparse
+import ctypes
 import importlib.util
 import pathlib
+import resource
 import subprocess
 
 
@@ -37,6 +39,24 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     arguments = parser.parse_args()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+    width = ctypes.sizeof(ctypes.c_int) * 8
+    minimum, maximum = -(1 << (width - 1)), (1 << (width - 1)) - 1
+    for target, divisor in (('A', '-1'), ('A', 'B'), ('VALUES:INDEX', 'B')):
+        instruction = f'LET {target} /= {divisor}'
+        prefix = ('QUBITS 0\nVAR A INT\nVAR B INT\nVAR VALUES INT 2\nVAR INDEX INT\n'
+                  f'LET INDEX := 1\nLET {target} := {minimum}\nLET B := -1\n')
+        result = subprocess.run([str(arguments.bra)], input=prefix + instruction + '\n',
+                                text=True, capture_output=True, timeout=30)
+        if result.returncode == 0 or f'integer division overflow in {instruction}' not in result.stderr:
+            raise RuntimeError(f'Missing division overflow diagnostic: {result.stderr}')
+        check_program(arguments.bra, prefix + 'JUMP DONE\n' + instruction
+                      + f'\n@DONE\nPRINTLN {target}\n', [str(minimum)])
+    for lhs, rhs, expected in ((minimum, 1, minimum), (minimum + 1, -1, maximum),
+                               (maximum, -1, -maximum), (minimum, 2, minimum // 2)):
+        check_program(arguments.bra, f'QUBITS 0\nVAR A INT\nLET A := {lhs}\n'
+                      f'LET A /= {rhs}\nPRINTLN A\n', [str(expected)])
 
     prefix = 'QUBITS 0\nVAR A INT\nLET A := 7\nVAR B INT\n'
     for divisor in ('0', 'B', 'A'):
@@ -88,6 +108,18 @@ PRINTLN VALUES:1 VALUES:0
     spec = importlib.util.spec_from_file_location('qasm2qcx', converter_path)
     converter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(converter)
+    for statement in ('int result = a / b;', 'a /= b;', 'v[i] /= b;'):
+        source = (f'OPENQASM 3.0; int a={minimum}; int b=-1; '
+                  f'array[int, 1] v={{{minimum}}}; int i=0; ' + statement)
+        lines = converter.convert(source)
+        result = subprocess.run([str(arguments.bra)], input='\n'.join(lines) + '\n',
+                                text=True, capture_output=True, timeout=30)
+        if result.returncode == 0 or 'integer division overflow in LET ' not in result.stderr:
+            raise RuntimeError(f'Missing converted division overflow diagnostic: {result.stderr}')
+    lines = converter.convert(f'OPENQASM 3.0; int a={minimum}; int b=-1; '
+                              'bool run=false; if (run) { a /= b; }')
+    lines.append('PRINTLN A1')
+    check_program(arguments.bra, '\n'.join(lines) + '\n', [str(minimum)])
     for statement in ('a = a / b;', 'a /= b;', 'a = a % b;', 'a %= b;'):
         lines = converter.convert('OPENQASM 3.0; int a = 7; int b = 0; ' + statement)
         operator, operation = ('%=', 'remainder') if '%' in statement else ('/=', 'division')
