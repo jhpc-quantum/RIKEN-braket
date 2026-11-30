@@ -99,8 +99,86 @@ Without `--qiskit`, the script needs only the converter dependencies and
 also selects control state zero for a `negctrl` group, consistent with the
 observed result.
 
+## Stage 3: impact and lowering assessment
+
+This assessment is based on `master` commit
+[`09623788afc55a5cd2e0f3baaacea961083e748b`](https://github.com/jhpc-quantum/RIKEN-braket/commit/09623788afc55a5cd2e0f3baaacea961083e748b).
+
+### Current converter paths
+
+- In [`qasm2qcx.py`](../qcx/qasm2qcx.py), `__control_modifiers` records a
+  polarity and count for each modifier group. `__condition_qubits` then maps
+  each negative-control operand to a QCX `#0` condition. All conditions on a
+  QCX controlled gate must hold, so a group of two negative controls means
+  `00`, consistent with the Stage 2 observation.
+- This representation feeds ordinary built-in and standard-library gates,
+  parameterized and powered gates, `gphase`, and certified diagonal powers.
+  The current certified path rejects an **inner** `negctrl(n)` with `n > 1`;
+  an outer group continues to use the existing all-zero behavior.
+- User-defined gate expansion also flattens groups into individual
+  `(polarity, qubit)` controls and reconstructs individual modifier nodes.
+  If a grouped `negctrl(n)` has semantics different from repeated `negctrl`,
+  retaining group boundaries through nested expansion would be necessary.
+  A local conversion of `gate pair a { s a; t a; }` produced the same
+  `C2S 0#0 1#0 2` and `C2T 0#0 1#0 2` instructions for grouped and repeated
+  negative controls. `ctrl @ negctrl(2) @ gphase(0.5) q[0],q[1],q[2]`
+  produced `C2U1 0 1#0 2#0 0.5`. These are conversion observations; their
+  basis-state execution was not separately measured in Stage 3.
+- [`test_qasm2qcx.py`](test_qasm2qcx.py) asserts QCX forms such as
+  `C2X 4#0 0#0 2`. The existing
+  [`qasm2qcx_negative_control_numerical.py`](qasm2qcx_negative_control_numerical.py)
+  tests a `negctrl(2)` profile against two zero-valued conditions for gates
+  and global phase. The converter documentation also states the all-zero
+  convention. A semantic change would require revisiting these expectations,
+  including wrapper, power, broadcasting, and certified-path tests.
+
+### Compatibility implications
+
+If the literal formula is adopted, `negctrl(2) @ U` changes behavior for
+control states `01` and `10`, including on programs already accepted by the
+converter. A chain of two individual `negctrl` modifiers would still activate
+only on `00` when interpreted as two nested single-control operations. Thus
+grouping would become semantically significant; silently flattening groups
+would be incorrect. Relative phases are observable when a control is in
+superposition, so comparing output probabilities alone is insufficient.
+
+If the all-zero interpretation is confirmed, the existing converter behavior
+and tests can remain. A follow-up could consider accepting inner grouped
+negative controls in the certified path. If the ambiguity cannot be resolved,
+keeping the current behavior for already-supported paths and explicitly
+documenting the discrepancy is an option; rejecting existing grouped calls
+would itself be a compatibility change.
+
+### Candidate QCX strategy for the literal formula
+
+For one negative-control group, let `A` mean that all its control bits are one,
+and let `O` represent any other independent controls. The literal formula
+activates `U` when `O` holds and `A` does not. A possible unitary decomposition
+is:
+
+1. Apply `U` conditioned on `O` (unconditionally if `O` is empty).
+2. Apply `U†` conditioned on `O` and `A`.
+
+Both operations must represent the **complete** gate, including global phase.
+The second cancels the first exactly in the excluded all-one block; other
+blocks get the required operation. For controlled global phase, the analogous
+unconditional or otherwise-conditioned phase and its inverse must both be
+preserved. Existing QCX controls express conjunctions of per-wire conditions;
+the group-complement condition cannot be represented by one such conjunction
+in general.
+
+Several grouped negative modifiers form an intersection of such group
+conditions. An inclusion-exclusion expansion is a possible approach, but can
+require up to `2^g` terms for `g` groups. Any implementation would need explicit
+work/output limits, exact treatment of modifier ordering and powered operations,
+and numerical phase-sensitive validation. This is an architectural sketch,
+not a claim that every existing converter path already supports the necessary
+inverse and conditioned form. We have not established that changing `bra` or
+`ket` is required; a QCX decomposition may suffice for some or all supported
+cases, subject to that audit.
+
 ## Remaining investigation
 
-Stage 3 will assess affected converter paths, compatibility, and possible QCX
-lowerings. Stage 4 will record a recommendation; upstream clarification may be
-needed before choosing a semantic change.
+Stage 4 will record a recommendation and, if appropriate, a draft question for
+upstream clarification. No semantic decision or implementation change has
+been made.
