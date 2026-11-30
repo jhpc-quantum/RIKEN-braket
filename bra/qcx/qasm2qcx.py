@@ -4638,8 +4638,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         powers = [index for index, modifier in enumerate(modifiers)
                   if modifier.kind == ast.GateModifierName.pow and isinstance(modifier.argument, float)]
         if (len(powers) != 1
-                or any(modifier.kind not in (ast.GateModifierName.ctrl, ast.GateModifierName.negctrl,
-                                             ast.GateModifierName.inv)
+                or any(not (modifier.kind in (ast.GateModifierName.ctrl, ast.GateModifierName.negctrl,
+                                              ast.GateModifierName.inv)
+                            or (modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int))
                        for modifier in modifiers[:powers[0]])
                 or any(not (modifier.kind == ast.GateModifierName.inv
                             or (modifier.kind == ast.GateModifierName.pow and type(modifier.argument) is int))
@@ -4822,6 +4823,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             budget, analysis: _DiagonalFixedGateAnalysis) -> None:
         power_index = next(index for index, modifier in enumerate(info.modifiers)
                            if modifier.kind == ast.GateModifierName.pow and isinstance(modifier.argument, float))
+        if any(modifier.kind == ast.GateModifierName.pow for modifier in info.modifiers[:power_index]):
+            raise UnsupportedOpenQASMError('certified diagonal outer integer power lowering is not yet implemented')
         foundation = _load_diagonal_foundation()
         exponent = info.modifiers[power_index].argument
         exponent = Fraction(*exponent.as_integer_ratio())

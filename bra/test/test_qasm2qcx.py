@@ -921,7 +921,7 @@ class CertifiedDiagonalInnerPowerValidationTests(unittest.TestCase):
         calls = ('pow(0.5) @ pow(n) @ composite q[0];',
                  'pow(0.5) @ pow(0.25) @ composite q[0];',
                  'pow(0.5) @ pow(0) @ ctrl @ composite q[0],q[1];',
-                 'pow(2) @ pow(0.5) @ composite q[0];',
+                 'pow(n) @ pow(0.5) @ composite q[0];',
                  'ctrl @ pow(0.5) @ pow(2) @ composite q[0],q[0];')
         for call in calls:
             for skipped in (False, True):
@@ -958,6 +958,42 @@ class CertifiedDiagonalInnerPowerValidationTests(unittest.TestCase):
         self.assertEqual([line[1:3] for line in phases], [['0#0', '1#0'], ['0#0', '1']])
         for line in phases:
             self.assertAlmostEqual(float(line[3]), -math.pi / 4, places=12)
+
+
+class CertifiedDiagonalOuterPowerValidationTests(unittest.TestCase):
+    prefix = ('OPENQASM 3; include "stdgates.inc"; '
+              'gate composite a { t a; t a; t a; t a; } qubit[3] q; int n = 2; ')
+
+    def test_outer_integer_powers_validate_when_skipped_but_do_not_yet_lower(self):
+        calls = ('pow(2) @ pow(0.5) @ composite q[0];',
+                 'pow(0) @ inv @ pow(0.0) @ pow(-3) @ composite q[0];',
+                 'ctrl @ pow(-2) @ inv @ negctrl @ pow(0.5) @ inv @ composite q[0],q[1],q[2];')
+        for call in calls:
+            with self.subTest(call=call):
+                skipped = self.prefix + f'for int i in [1:0] {{ {call} }}'
+                qasm2qcx.convert(skipped, diagonal_power_error='1e-12')
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'not yet implemented'):
+                    qasm2qcx.convert(self.prefix + call, diagonal_power_error='1e-12')
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'diagonal_power_error'):
+                    qasm2qcx.convert(skipped)
+
+    def test_unsupported_modifiers_remain_invalid_even_when_skipped(self):
+        calls = ('pow(n) @ pow(0.5) @ composite q[0];',
+                 'pow(0) @ pow(0.25) @ pow(0.5) @ composite q[0];',
+                 'pow(2) @ pow(0.5) @ ctrl @ composite q[0],q[1];',
+                 'ctrl @ pow(2) @ pow(0.5) @ composite q[0],q[0];')
+        for call in calls:
+            for skipped in (False, True):
+                body = f'for int i in [1:0] {{ {call} }}' if skipped else call
+                with self.subTest(call=call, skipped=skipped), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    qasm2qcx.convert(self.prefix + body, diagonal_power_error='1e-12')
+
+    def test_existing_single_operation_wrapper_is_unchanged(self):
+        source = ('OPENQASM 3; include "stdgates.inc"; gate wrapper a { t a; } '
+                  'qubit q; pow(2) @ pow(0.5) @ wrapper q;')
+        expected = ('OPENQASM 3; include "stdgates.inc"; '
+                    'qubit q; pow(2) @ pow(0.5) @ t q;')
+        self.assertEqual(qasm2qcx.convert(source), qasm2qcx.convert(expected))
 
 
 class CertifiedDiagonalInnerPowerIntegrationTests(unittest.TestCase):
