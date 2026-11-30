@@ -7242,13 +7242,20 @@ applies the inverse of the powered gate when the control is active. Outer
 integer powers act on the already-powered operation and preserve the inactive
 control block.
 
-`inv` and constant integer `pow` modifiers may also appear *after* the
-floating-point `pow`. For example, `pow(0.5) @ inv @ z_from_t q[1];` powers
-the inverse of the composed gate. These inner modifiers apply from right to
-left to the exact matrix before principal phases are selected. Inner and outer
-inversions can be combined. Additional floating-point powers, runtime powers,
-and control modifiers after the floating-point `pow` remain unsupported on
-this path. Static qubit selections and broadcasting follow the existing
+`inv`, constant integer `pow`, `ctrl(n)`, and individual `negctrl` or
+`negctrl(1)` modifiers may also appear *after* the floating-point `pow`. For
+example, `pow(0.5) @ inv @ z_from_t q[1];` powers the inverse of the composed
+gate, and `pow(0.5) @ ctrl @ z_from_t q[0], q[1];` powers a controlled gate.
+Inner powers and inversions apply from right to left to the exact active-block
+matrix before principal phases are selected. Inner controls condition both
+certified phases; the inactive block remains identity. Control operands retain
+their source order and polarity, including when inner and outer controls are
+interleaved.
+
+Inner `negctrl(n)` with `n > 1` is rejected on this path pending clarification
+of its specification semantics. Separate `negctrl` modifiers are supported.
+Additional floating-point powers and runtime powers remain unsupported on this
+path. Static qubit selections and broadcasting follow the existing
 user-gate rules. The floating exponent must evaluate to a finite compile-time
 Python float; its exact binary value determines the power. Positive, negative,
 and zero floating and constant integer powers are supported. Integer-only powers
