@@ -177,8 +177,50 @@ inverse and conditioned form. We have not established that changing `bra` or
 `ket` is required; a QCX decomposition may suffice for some or all supported
 cases, subject to that audit.
 
-## Remaining investigation
+## Stage 4: recommendation
 
-Stage 4 will record a recommendation and, if appropriate, a draft question for
-upstream clarification. No semantic decision or implementation change has
-been made.
+Seek clarification from the OpenQASM maintainers before deciding whether to
+change the converter's treatment of grouped `negctrl(n)`. The published
+multi-control formula is explicit, while the negative-polarity prose and the
+observed behavior of two implementations motivate the question. The observed
+agreement does not override the published formula or establish conformance.
+
+Pending clarification, retain the converter's existing behavior for already
+supported programs and retain the explicit rejection of inner `negctrl(n)`
+with `n > 1` on the certified diagonal path. Do not silently generalize that
+restriction to existing paths: rejecting them would also affect compatibility.
+If the formula is confirmed, assess a separate implementation issue covering
+group boundaries, phase-preserving QCX lowering, resource bounds, migration,
+and affected tests. If individual zero controls are confirmed, a separate
+issue can consider enabling the currently rejected certified-path subset.
+
+The following is a **draft for review**, not a submitted upstream message:
+
+### Draft upstream question: activation semantics of `negctrl(n)`
+
+The [control modifier section](https://openqasm.com/versions/3.0/language/gates.html#control-modifiers)
+describes negative-polarity controls and gives the multi-control negative
+activation exponent as `1 - c1*c2*...*cn`. Could you clarify the intended
+behavior for `negctrl(n)` when `n > 1`, and whether it should be equivalent
+to nesting `n` single-control `negctrl` modifiers?
+
+For example, with target `q[2]` initially zero:
+
+```qasm
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit[3] q;
+negctrl(2) @ x q[0], q[1], q[2];
+```
+
+Reading the displayed formula literally, the target flips for control states
+`00`, `01`, and `10`. Interpreting the group as two individual zero-controls
+would flip it only for `00`, as would `negctrl @ negctrl @ x`. Which behavior
+is intended? Is the same interpretation intended for the 3.0 and 3.1
+specifications? If an existing clarification or conformance test settles this,
+a reference would be appreciated.
+
+In local basis-state experiments, RIKEN-braket's converter plus `bra` and
+Qiskit 2.4.1 with `qiskit-qasm3-import` 0.6.0 both flipped only for `00` in
+the grouped and repeated cases. These implementation observations are offered
+as context, not as evidence that the specification must take either meaning.
