@@ -4827,9 +4827,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             budget, analysis: _DiagonalFixedGateAnalysis) -> None:
         power_index = next(index for index, modifier in enumerate(info.modifiers)
                            if modifier.kind == ast.GateModifierName.pow and isinstance(modifier.argument, float))
-        if any(modifier.kind in (ast.GateModifierName.ctrl, ast.GateModifierName.negctrl)
-               for modifier in info.modifiers[power_index + 1:]):
-            raise UnsupportedOpenQASMError('certified diagonal inner control lowering is not yet implemented')
         foundation = _load_diagonal_foundation()
         exponent = info.modifiers[power_index].argument
         exponent = Fraction(*exponent.as_integer_ratio())
@@ -4856,8 +4853,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 budget.charge_work()
                 if modifier.kind == ast.GateModifierName.inv:
                     matrix = foundation.adjoint_matrix(matrix, budget)
-                else:
+                elif modifier.kind == ast.GateModifierName.pow:
                     matrix = foundation.integer_power_matrix(matrix, modifier.argument, budget)
+                # Controls condition the active block in the emitted QCX;
+                # their inactive identity block remains identity throughout.
             certificate = foundation.certify_diagonal_power(
                 matrix, exponent, goal, budget,
                 phase_bits=phase_bits, decimal_places=decimal_places)
