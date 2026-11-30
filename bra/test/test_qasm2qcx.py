@@ -1081,6 +1081,74 @@ class CertifiedDiagonalInnerControlValidationTests(unittest.TestCase):
             self.assertAlmostEqual(float(line[3]), math.pi / 4, places=12)
 
 
+class CertifiedDiagonalInnerControlIntegrationTests(unittest.TestCase):
+    prefix = ('OPENQASM 3; include "stdgates.inc"; '
+              'gate scalar_i a { z a; y a; x a; } '
+              'gate z_gate a { t a; t a; t a; t a; } '
+              'gate offdiag a { h a; t a; } qubit[7] q; int n = 1; ')
+
+    def test_interleaved_controls_preserve_operand_order_and_scalar_phase(self):
+        call = ('negctrl @ pow(-2) @ ctrl @ inv @ pow(0.5) @ pow(2) @ negctrl @ inv @ ctrl(2) '
+                '@ scalar_i q[0],q[1],q[2],q[3],q[4],q[{5,6}];')
+        lines = qasm2qcx.convert(self.prefix + call, diagonal_power_error='1e-12')
+        phases = [line.split() for line in lines if line.startswith('C5U1 ')]
+        self.assertEqual([line[1:7] for line in phases],
+                         [['0#0', '1', '2#0', '3', '4', '5#0'],
+                          ['0#0', '1', '2#0', '3', '4', '5'],
+                          ['0#0', '1', '2#0', '3', '4', '6#0'],
+                          ['0#0', '1', '2#0', '3', '4', '6']])
+        for line in phases:
+            self.assertAlmostEqual(float(line[7]), math.pi, places=12)
+
+    def test_reordering_controls_preserves_supported_operation(self):
+        first = ('pow(0.5) @ negctrl @ pow(3) @ ctrl @ inv @ z_gate '
+                 'q[0],q[1],q[2];')
+        second = ('negctrl @ ctrl @ pow(0.5) @ pow(3) @ inv @ z_gate '
+                  'q[0],q[1],q[2];')
+        self.assertEqual(qasm2qcx.convert(self.prefix + first, diagonal_power_error='1e-12'),
+                         qasm2qcx.convert(self.prefix + second, diagonal_power_error='1e-12'))
+
+    def test_zero_powers_and_repeated_individual_negative_controls(self):
+        for call in ('pow(0.0) @ negctrl @ negctrl(1) @ z_gate q[0],q[1],q[2];',
+                     'pow(0.5) @ pow(0) @ negctrl @ negctrl @ z_gate q[0],q[1],q[2];'):
+            with self.subTest(call=call):
+                lines = qasm2qcx.convert(self.prefix + call, diagonal_power_error='1e-12')
+                phases = [line.split() for line in lines if line.startswith('C2U1 ')]
+                self.assertEqual([line[1:4] for line in phases],
+                                 [['0#0', '1#0', '2#0'], ['0#0', '1#0', '2']])
+                self.assertEqual([Fraction(line[4]) for line in phases], [0, 0])
+
+    def test_invalid_cases_remain_invalid_when_skipped_or_zero_powered(self):
+        calls = ('pow(0.0) @ ctrl @ offdiag q[0],q[1];',
+                 'pow(0.0) @ pow(0) @ negctrl(2) @ z_gate q[0],q[1],q[2];',
+                 'pow(0.0) @ ctrl(n) @ z_gate q[0],q[1];',
+                 'pow(0.0) @ ctrl @ pow(0.5) @ z_gate q[0],q[1];',
+                 'pow(0.0) @ ctrl @ z_gate q[0],q[0];')
+        for call in calls:
+            for skipped in (False, True):
+                body = f'for int i in [1:0] {{ {call} }}' if skipped else call
+                with self.subTest(call=call, skipped=skipped), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    qasm2qcx.convert(self.prefix + body, diagonal_power_error='1e-12')
+
+    def test_inner_control_work_limit_is_shared_and_cli_output_is_atomic(self):
+        foundation = qasm2qcx._load_diagonal_foundation()
+        program = qasm2qcx.openqasm3.parse(self.prefix)
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        probe = foundation.Budget()
+        converter._QASM2QCXConverter__analyze_diagonal_fixed_gate('z_gate', probe)
+        original_init = foundation.Budget.__init__
+
+        def limited(budget, limits=None):
+            original_init(budget, foundation.BudgetLimits(work=probe.work))
+
+        source = self.prefix + 'pow(0.5) @ ctrl @ z_gate q[0],q[1];'
+        with patch.object(foundation.Budget, '__init__', limited), \
+                patch('builtins.open', mock_open(read_data=source)), \
+                patch('builtins.print') as output, self.assertRaises(SystemExit):
+            qasm2qcx.main(['--diagonal-power-error', '1e-12', 'program.qasm'])
+        output.assert_not_called()
+
+
 class CertifiedDiagonalOuterPowerIntegrationTests(unittest.TestCase):
     prefix = ('OPENQASM 3; include "stdgates.inc"; '
               'gate z_gate a { t a; t a; t a; t a; } '
