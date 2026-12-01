@@ -1074,6 +1074,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__source_identifiers: set[str] = set()
         self.__classical_source_types: dict[str, ast.QASMNode] = {}
         self.__constant_source_types: dict[str, ast.QASMNode] = {}
+        # Capture signed declaration widths in declaration scope, before a
+        # later loop binding can shadow a width constant.
+        self.__signed_declaration_types: dict[str, _SignedIntegerType] = {}
         self.__array_source_sizes: dict[str, int] = {}
         self.__array_element_signatures: dict[str, tuple] = {}
         self.__bit_register_source_sizes: dict[str, int] = {}
@@ -1833,6 +1836,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             source_type = source_type.base_type
         if not isinstance(source_type, ast.IntType) or source_type.size is None:
             return True
+        if not isinstance(expression, ast.Cast):
+            name = (expression.collection.name if isinstance(expression, ast.IndexExpression)
+                    else self.__operand_name(expression))
+            captured = self.__signed_declaration_types.get(name)
+            if captured is not None:
+                return captured.width == ctypes.sizeof(ctypes.c_int) * 8
         if isinstance(expression, ast.Cast):
             names = self.__loop_bound_names(source_type.size)
             active = set(iterators or ()) | {name for scope in self.__loop_bindings for name in scope}
@@ -11287,7 +11296,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         variable_type = statement.type
         variable_name = statement.identifier.name
+        signed_type = self.__signed_integer_type(variable_type) if isinstance(variable_type, ast.IntType) else None
         self.__register_source_identifier(variable_name)
+        if signed_type is not None:
+            self.__signed_declaration_types[variable_name] = signed_type
         if isinstance(variable_type, ast.AngleType):
             self.__declare_constant_angle(statement)
             return
@@ -13598,9 +13610,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def visit_ClassicalDeclaration(self, statement: ast.ClassicalDeclaration) -> None:
         if self.__is_initialization_process:
-            self.__register_source_identifier(statement.identifier.name)
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)
                          else statement.type)
+            signed_type = self.__signed_integer_type(base_type) if isinstance(base_type, ast.IntType) else None
+            self.__register_source_identifier(statement.identifier.name)
+            if signed_type is not None:
+                self.__signed_declaration_types[statement.identifier.name] = signed_type
             if isinstance(base_type, ast.UintType):
                 # Scalar and array element widths are resolved once, before
                 # a later loop iterator can shadow their dimension constants.

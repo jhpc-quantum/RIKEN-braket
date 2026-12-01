@@ -17151,6 +17151,56 @@ class SignedIntegerWidthFoundationTests(unittest.TestCase):
                               qasm2qcx.ValueType.FLOAT, qasm2qcx.ValueKind.TEMPORARY, False))
 
 
+class SignedIntegerDeclarationWidthTests(unittest.TestCase):
+    def test_captures_scalar_constant_and_array_widths(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        converter = UnsignedIntegerFoundationTests().converter(f'''
+            const int N = 8; const int[N] C = 3;
+            int plain; int[{width}] native; int[N] narrow;
+            array[int[N], 2] values = {{1, 2}};
+            for int N in [1:2] {{ narrow += N; }}''')
+        types = converter._QASM2QCXConverter__signed_declaration_types
+        for name, expected in (('N', (width, False)), ('C', (8, True)),
+                               ('plain', (width, False)), ('native', (width, True)),
+                               ('narrow', (8, True)), ('values', (8, True))):
+            with self.subTest(name=name):
+                self.assertEqual(types[name], qasm2qcx._SignedIntegerType(*expected))
+
+    def test_rejects_invalid_scalar_array_and_constant_widths(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        for template in ('int[{}] value;', 'array[int[{}], 2] value;',
+                         'const int[{}] value = 1;'):
+            for expression in ('ZERO', 'NEGATIVE', 'runtime', 'real', 'true', str(width + 1)):
+                error = (qasm2qcx.UnsupportedOpenQASMError if expression == str(width + 1)
+                         else qasm2qcx.InvalidDeclarationException)
+                with self.subTest(template=template, expression=expression), self.assertRaises(error):
+                    convert('OPENQASM 3.0; const int ZERO = 0; const int NEGATIVE = -1; '
+                            'int runtime = 8; float real = 8.0; ' + template.format(expression))
+
+    def test_unknown_and_self_referential_widths_fail(self) -> None:
+        for source in ('int[missing] value;', 'array[int[missing], 2] value;',
+                       'const int[value] value = 1;'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_declaration_width_does_not_follow_shadowing_iterator(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        source = f'''OPENQASM 3.0; const int N = {width};
+            int[N] value = -1; array[int[N], 2] values = {{1, 2}}; uint u = 1;
+            uint a; uint b;
+            for int N in [1:2] {{ a = value + u; b = values[0] + u; }}'''
+        lines = convert(source)
+        self.assertTrue(any(':UINT:VALUE31' in line for line in lines))
+        self.assertTrue(any('VALUES63:0' in line for line in lines))
+
+    def test_width_validation_does_not_enforce_value_range(self) -> None:
+        lines = convert('OPENQASM 3.0; int[8] a = 128; '
+                        'const int[8] C = 128; array[int[8], 2] v = {128, -129};')
+        self.assertIn('LET A1 := 128', lines)
+        self.assertIn('LET V1:0 := 128', lines)
+        self.assertIn('LET V1:1 := -129', lines)
+
+
 class NativeUnsignedExpressionTests(unittest.TestCase):
     def test_native_constants_keep_full_unsigned_range(self) -> None:
         maximum = qasm2qcx.QASM2QCXConverter.QCX_UINT_MAX
