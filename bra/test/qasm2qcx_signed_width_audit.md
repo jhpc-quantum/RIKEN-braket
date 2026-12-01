@@ -126,4 +126,31 @@ Replacing previously accepted native-width behavior with width validation, narro
 
 The direct same-width UINT/INT conversion sketch suggests that no new bra instruction is necessary for that specific subset, but it does **not** establish that all signed-width arithmetic, bit-register casts, arbitrary-width values, or promotions can be supported without bra or QCX changes. For `n > W`, a native `INT` representation is insufficient; multiword support or explicit rejection would be a separate decision. Cross-platform generated QCX also continues to assume compatible converter-host and backend integer widths.
 
-Stage 4 will choose a bounded first follow-up and describe its acceptance criteria; this stage does not implement or promise a general signed-width design.
+This stage does not implement or promise a general signed-width design.
+
+## Stage 4: recommendation
+
+### First follow-up: validate specified signed-integer widths
+
+Start with a focused converter issue to validate `int[n]` widths consistently, before implementing sized signed values or changing numeric conversions. The Stage 2 examples show that a runtime width can currently be accepted in one context and fail only when a later operation inspects it. A shared width-resolution foundation can address this inconsistency independently of the still-unresolved narrowing and promotion design.
+
+Proposed scope and acceptance criteria:
+
+1. Define a shared signed-width resolver that distinguishes unsized `int` from explicitly sized `int[n]`. Require a supported compile-time integer width; for the first implementation, accept `1 <= n <= W`, where `W` is the converter host's native QCX integer width, and explicitly reject larger widths. This is a documented backend limit, not a general OpenQASM width limit. The positive-width rule and acceptance of signed constant width expressions should be checked against the targeted specification version and current parser behavior before finalizing the policy.
+2. Apply validation consistently to scalar and array declarations, constants, explicit cast targets, and supported `for` iterator types. Resolve declaration widths in declaration scope and preserve them against later shadowing; do not treat a runtime variable or loop iterator as a valid type-width constant. Audit other type-bearing paths instead of assuming this list is exhaustive.
+3. Preserve current native `INT` value representation and existing operation restrictions. This issue would **not** implement signed narrowing, same-width bit reinterpretation, signed-width-aware promotions, or non-native signed arithmetic. In particular, passing width validation must not be described as enforcing the declared signed value range.
+4. Add tests for widths 1, `W`, `W + 1`, zero/negative where parser-representable, unsized types, constant expressions, runtime names, loop iterator shadowing, declarations, arrays, constants, casts, and loop types. Distinguish parser errors from converter diagnostics. Validate static types in skipped/empty paths without executing runtime operations, and ensure failed conversion does not leave reusable converter state corrupted.
+5. Update the supported-subset documentation and explain the compatibility change: previously accepted invalid or unsupported widths, such as `int[n]` with runtime `n` or a width above `W`, would be rejected earlier. Do not claim full OpenQASM signed-width support after this issue.
+
+This recommendation requires no new QCX instruction for width validation itself. It is an implementation proposal, not a conclusion that every valid OpenQASM `int[n]` must fit the native backend. If examination of the grammar or type rules shows that an example is invalid for a reason other than width, tests should target the correct layer and diagnostic.
+
+### Subsequent work
+
+After the validator, separately design and implement:
+
+1. **Width-aware values and conversion policy:** propagate signed type metadata through constants, temporaries, declarations, expressions, array elements, iterator scopes, and casts. Define and document behavior for out-of-range narrowing and same-width signed/unsigned round trips. Metadata alone must not be advertised as full semantics.
+2. **A bounded cast subset:** consider explicit same-width `uint[n]`/`int[n]` round trips for `1 <= n <= W`, using checked reconstruction such as the Stage 3 sketch. Handle constants and runtime values consistently and test native minimum, sign boundaries, control flow, and aliasing. Assess bit-register casts separately rather than assuming they come for free.
+3. **Promotions and signed arithmetic:** resolve the targeted OpenQASM rules for width/rank and backend policy before changing intermediate operations, assignments, comparisons, shifts, powers, or arrays. Add tests for cases whose intermediate exceeds native range, and explicitly reject unsupported cases rather than producing silent wrong results.
+4. **Broader widths and remaining types:** evaluate whether wider-than-native signed integers, arrays, iteration, or other contexts justify multiword storage or new bra/QCX capabilities. No such backend change is established as necessary by the present assessment.
+
+These follow-ups may be split differently after implementation details are reviewed. Their order makes the immediate validation defect independently actionable while leaving the consequential numeric semantics for a deliberate design.
