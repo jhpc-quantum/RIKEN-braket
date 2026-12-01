@@ -259,9 +259,9 @@ expression. Shift counts do not determine the shifted UINT's width. Casts
 from supported integer, Boolean, or scalar-bit values to `int[n]` also apply
 the conversion policy. A compile-time float or complex cast uses its real
 component, truncates toward zero after a finite/native-range check, and then
-applies the width conversion. Runtime float/complex-to-`int[n]` casts are
-currently rejected because the general bra REAL-to-INT conversion is not a
-checked conversion. Implicit noninteger assignment is not added.
+applies the width conversion. Runtime float/complex-to-`int[n]` casts remain
+unsupported; bra's checked REAL-to-INT conversion can be considered for a
+separate converter extension. Implicit noninteger assignment is not added.
 
 Runtime conversion snapshots its input and completes before writing the target;
 skipped runtime paths do not execute it. Invalid static types and widths are
