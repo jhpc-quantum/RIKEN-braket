@@ -17199,8 +17199,27 @@ class SignedScalarConversionFoundationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 emit('X1', qasm2qcx.ValueType.INT, bad)
         with self.assertRaises(ValueError):
-            emit('X1', qasm2qcx.ValueType.FLOAT, info)
+            emit('X1', qasm2qcx.ValueType.ANGLE, info)
         self.assertEqual(used, set())
+
+    def test_real_and_complex_foundation_checks_before_narrowing(self) -> None:
+        for source_type, source in ((qasm2qcx.ValueType.FLOAT, ':INT:F1'),
+                                    (qasm2qcx.ValueType.COMPLEX, ':INT::REAL:Z1')):
+            with self.subTest(source_type=source_type):
+                c = UnsignedIntegerFoundationTests().converter('float f; complex z;')
+                emit = c._QASM2QCXConverter__emit_signed_scalar_conversion
+                used = c._QASM2QCXConverter__used_temporary_variables
+                lines = c._QASM2QCXConverter__qcx_lines
+                before = len(lines)
+                result = emit('F1' if source_type == qasm2qcx.ValueType.FLOAT else 'Z1',
+                              source_type, qasm2qcx._SignedIntegerType(8, True))
+                emitted = [line for line in lines[before:] if not line.startswith('VAR ')]
+                self.assertIn(source, emitted[0])
+                self.assertEqual(sum(source in line for line in emitted), 1)
+                self.assertTrue(any(' &= 255' in line for line in emitted[1:]))
+                self.assertEqual(used, {result})
+                c._QASM2QCXConverter__release_temporary_variable(result)
+                self.assertEqual(used, set())
 
 
 class SizedSignedScalarAssignmentTests(unittest.TestCase):

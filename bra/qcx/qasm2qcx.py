@@ -12715,15 +12715,21 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_signed_scalar_conversion(
             self, operand: str, operand_type: ValueType,
             signed_type: _SignedIntegerType) -> str:
-        """Return an owned INT temporary after snapshotting an integer operand."""
+        """Return an owned sized INT temporary after checked conversion and snapshotting."""
         native_width = ctypes.sizeof(ctypes.c_int) * 8
         if not signed_type.is_sized or signed_type.width > native_width:
             raise ValueError('signed scalar conversion requires a supported sized INT')
-        if operand_type not in (ValueType.INT, ValueType.UINT):
-            raise ValueError('signed scalar conversion requires an INT or UINT operand')
+        if operand_type not in (ValueType.INT, ValueType.UINT, ValueType.FLOAT, ValueType.COMPLEX):
+            raise ValueError('signed scalar conversion requires an INT, UINT, FLOAT, or COMPLEX operand')
         owned: set[str] = set()
         result = None
         try:
+            if operand_type in (ValueType.FLOAT, ValueType.COMPLEX):
+                converted = self.__add_new_temporary_variable(ValueType.INT)
+                owned.add(converted)
+                source = f':REAL:{operand}' if operand_type == ValueType.COMPLEX else operand
+                self.__qcx_lines.append(f'LET {converted} := :INT:{source}')
+                operand, operand_type = converted, ValueType.INT
             result = self.__add_new_temporary_variable(ValueType.INT, signed_type=signed_type)
             owned.add(result)
             bits = self.__add_new_temporary_variable(ValueType.UINT)

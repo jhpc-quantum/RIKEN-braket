@@ -21,7 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
     bra = parser.parse_args().bra.resolve()
-    program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; int s; uint u;')
+    program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; int s; uint u; float f; complex z;')
     converter = qasm2qcx.QASM2QCXConverter(program)
     converter.visit(program)
     lines = converter._QASM2QCXConverter__qcx_lines
@@ -46,6 +46,21 @@ def main():
                 lines.append(f'PRINTLN {result} {variable}')
                 release(result)
                 expected.append(f'{expected_value} {value}')
+    for bits in (1, 8, width):
+        for value in (-129.9, -1.9, -0.9, 0.9, 1.9, 128.9, 255.9):
+            truncated = int(value)
+            pattern = truncated % (1 << bits)
+            converted = pattern if pattern < (1 << (bits - 1)) else pattern - (1 << bits)
+            for operand_type, variable in ((qasm2qcx.ValueType.FLOAT, 'F1'),
+                                           (qasm2qcx.ValueType.COMPLEX, 'Z1')):
+                if operand_type == qasm2qcx.ValueType.FLOAT:
+                    lines.append(f'LET F1 := {value}')
+                else:
+                    lines.append(f'APPLY Z1 <- COMPLEX :REAL:{value} :REAL:7.0')
+                result = emit(variable, operand_type, qasm2qcx._SignedIntegerType(bits, True))
+                lines.append(f'PRINTLN {result}')
+                release(result)
+                expected.append(str(converted))
     result = subprocess.run([str(bra)], input='\n'.join(lines) + '\n', text=True,
                             capture_output=True, timeout=60)
     actual = result.stdout.splitlines()
