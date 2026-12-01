@@ -218,12 +218,36 @@ The converter currently covers:
 
 OpenQASM `int` uses QCX `INT`; scalar `uint` uses native QCX `UINT`.
 Narrow `uint[n]` values use the same native storage with explicit masks, as
-described below. Declared signed-integer and floating-point widths generally
+described below. Specified signed-integer widths are validated as described
+below, but their value ranges are not enforced. Floating-point widths generally
 remain unenforced; shifted signed operands and mixed signed/unsigned operations
 have the explicit width restrictions documented below.
 Mutable OpenQASM `bit` values are represented by QCX `INT` variables whose elements
 are restricted to zero or one by the converter. A measurement is emitted as a
 QCX `M` operation followed immediately by assignment from `:OUTCOME`.
+
+### Signed integer widths
+
+Unsized `int` uses native QCX `INT`. For an explicitly sized `int[n]`, the
+converter requires a compile-time integer width satisfying `1 <= n <= W`,
+where `W` is the converter host's native C `int` width (normally 32 bits).
+This is a backend limit, not a general OpenQASM limit. Generated QCX assumes a
+compatible backend integer representation. Previously accepted runtime-dependent
+widths and widths above `W` now fail during conversion; a parser may reject
+some invalid literal widths before converter validation.
+
+The same validation applies to supported scalar and array declarations,
+constants, explicit cast targets, and `for` iterator types. Declaration widths
+are captured in declaration scope, so later iterator shadowing does not change
+them. Widths cannot depend on a runtime variable or an active loop iterator.
+Static width validation also occurs in skipped branches and empty loops.
+
+**Validating a width does not enforce its signed value range.** Storage and
+arithmetic continue to use native QCX `INT`: for example, `int[8] a = 128;`
+is still accepted and stores `128` on a 32-bit backend. Signed narrowing,
+fixed-width signed reinterpretation, width-aware signed promotions, and
+general non-native signed arithmetic remain unsupported. Existing restrictions
+on particular signed operations and casts remain in effect.
 
 ### Scalar angles
 
