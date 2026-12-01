@@ -217,11 +217,10 @@ The converter currently covers:
 - final-state amplitude output through a namespaced pragma.
 
 OpenQASM `int` uses QCX `INT`; scalar `uint` uses native QCX `UINT`.
-Narrow `uint[n]` values use the same native storage with explicit masks, as
-described below. Specified signed-integer widths are validated as described
-below, but their value ranges are not enforced. Floating-point widths generally
-remain unenforced; shifted signed operands and mixed signed/unsigned operations
-have the explicit width restrictions documented below.
+Supported sized signed scalars are normalized to their declared widths, and
+narrow `uint[n]` values use the same native unsigned storage with explicit masks,
+as described below. Signed array element ranges and floating-point widths remain
+unenforced; signed expressions have the explicit restrictions documented below.
 Mutable OpenQASM `bit` values are represented by QCX `INT` variables whose elements
 are restricted to zero or one by the converter. A measurement is emitted as a
 QCX `M` operation followed immediately by assignment from `:OUTCOME`.
@@ -242,12 +241,41 @@ are captured in declaration scope, so later iterator shadowing does not change
 them. Widths cannot depend on a runtime variable or an active loop iterator.
 Static width validation also occurs in skipped branches and empty loops.
 
-**Validating a width does not enforce its signed value range.** Storage and
-arithmetic continue to use native QCX `INT`: for example, `int[8] a = 128;`
-is still accepted and stores `128` on a 32-bit backend. Signed narrowing,
-fixed-width signed reinterpretation, width-aware signed promotions, and
-general non-native signed arithmetic remain unsupported. Existing restrictions
-on particular signed operations and casts remain in effect.
+Sized scalar `int[n]` values use native QCX `INT` storage, with conversion on
+declaration, constant initialization, and ordinary assignment. Integer values
+are reduced modulo `2**n` and interpreted as an `n`-bit two's-complement value.
+For example, `int[8] a = 128;` stores `-128`, and assigning `-129` stores `127`.
+This documented conversion policy is a converter choice; it does not define
+signed arithmetic overflow for OpenQASM generally. Unsized `int` keeps its
+existing native conversion behavior.
+
+Explicit `int[n](uint[n] value)` and `uint[n](int[n] value)` preserve the
+matching-width bit pattern, including at width 1 and native `INT_MIN`.
+The fixed-width signed cast requires an explicitly sized UINT source with the
+same effective width; a mismatched or unsized UINT source is rejected. Casts
+from UINT arithmetic expressions require matching explicitly sized operands;
+an explicit `uint[n](...)` can establish the source type after a mixed-width
+expression. Shift counts do not determine the shifted UINT's width. Casts
+from supported integer, Boolean, or scalar-bit values to `int[n]` also apply
+the conversion policy. A compile-time float or complex cast uses its real
+component, truncates toward zero after a finite/native-range check, and then
+applies the width conversion. Runtime float/complex-to-`int[n]` casts are
+currently rejected because the general bra REAL-to-INT conversion is not a
+checked conversion. Implicit noninteger assignment is not added.
+
+Runtime conversion snapshots its input and completes before writing the target;
+skipped runtime paths do not execute it. Invalid static types and widths are
+still diagnosed in skipped branches and empty loops. Constant folding and
+runtime conversion use the same integer policy.
+
+Signed array element values are not yet normalized, and a narrow signed-array
+read cannot be used as input to a sized signed scalar assignment or cast.
+Non-native signed scalar arithmetic and compound assignments, narrow signed
+`for` iterators, and mixed-width signed promotions remain unsupported; some
+previously accepted forms are now rejected rather than using native-width
+semantics. Native-width sized scalar compound operations with UINT operands are
+also rejected, except shifts whose UINT operand is a count. These restrictions
+do not change unsigned arithmetic or implement general signed-width arithmetic.
 
 ### Scalar angles
 
@@ -3177,11 +3205,12 @@ bool narrow = a > n;                          // true: signed comparison
 bool native = uint(-1) == n;                   // true: unsigned comparison
 ```
 
-Mixing UINT with an explicitly sized, non-native signed operand is rejected
-because signed-width emulation is not implemented. `int[n](unsigned_value)`
-is also rejected, including at the native width: this converter does not yet
-implement fixed-width signed bit reinterpretation. Unsized `int(unsigned_value)`
-and assignment to QCX `INT` are checked conversions, not bit reinterpretation;
+Mixing UINT with an explicitly sized, non-native signed operand in arithmetic
+is rejected because signed-width promotion is not implemented. An explicit
+`int[n](unsigned_value)` is supported when the UINT source is explicitly sized
+to the same width; mismatched and unsized UINT sources are rejected for this
+fixed-width signed cast. Unsized `int(unsigned_value)` and assignment to an
+unsized QCX `INT` are checked conversions, not bit reinterpretation;
 values above `INT_MAX` produce an error. Compound assignments compute using
 the operand promotion rules (or the left operand's type for shifts) before converting and, for narrow UINT targets,
 masking the completed result.
@@ -3707,7 +3736,9 @@ Signed integer operations use the backend's native two's-complement `INT`
 representation, including negative values. Literal integer operands, including
 folded constant expressions, must fit the host-derived QCX `INT` range when
 used in signed bitwise operations. Signed complement flips the native-width
-bits (`~0` is `-1`); declared `int[n]` widths remain unenforced. Unsigned
+bits (`~0` is `-1`); supported sized scalar values are normalized as described
+above, while narrow signed scalar binary bitwise expressions and compound
+assignments are currently rejected. Unsigned
 operations retain their unsigned width, and complement uses its width's mask
 (`~uint[8](0)` is `255`). Mixed integer operands follow the promotion rules
 above.
@@ -6638,8 +6669,8 @@ normalization does not overflow QCX `INT`, including at native integer endpoints
 UINT indices undergo checked conversion to QCX `INT` before these assertions;
 a value above `INT_MAX` throws `std::out_of_range` before the element access.
 Unsigned expression widths are enforced before capture. Reached QCX INT
-addition, subtraction, multiplication, and division overflow in index expressions
-are checked; declared signed widths remain unenforced.
+addition, subtraction, multiplication, and division overflow in supported index
+expressions are checked; sized signed array element ranges remain unenforced.
 
 Runtime reads copy the selected element into an expression temporary. For
 assignments, the destination index is captured and checked before evaluating
@@ -8201,7 +8232,8 @@ such ranges use the runtime lowering described below instead of unrolling.
 Only `int` iteration variables are supported. UINT bounds and steps are accepted
 when their evaluated values fit QCX `INT`; an unrepresentable constant UINT
 operand is rejected during conversion, including for an empty range.
-Declared signed iterator widths remain unenforced.
+Explicitly sized signed iterators narrower than native `INT` are rejected;
+unsized and explicitly native-width signed iterators are supported.
 
 Following the [OpenQASM range-loop rules](https://openqasm.com/versions/3.0/language/classical.html#for-loops),
 the step defaults to one and the stop is inclusive when reached. Negative steps
@@ -8232,7 +8264,8 @@ single-statement or braced body. Each element must evaluate to an integer during
 conversion. Integer literals, previously declared constants, supported constant
 expressions, explicit integer casts, and outer iteration values are accepted.
 As with ranges, only `int` iterators are supported. Constant UINT elements must
-fit QCX `INT`; declared signed iterator widths remain unenforced.
+fit QCX `INT`. Explicitly sized signed iterators narrower than native `INT`
+are rejected; unsized and explicitly native-width signed iterators are supported.
 
 Elements are visited in the listed order, including duplicates. They are not
 sorted or deduplicated:
@@ -8604,7 +8637,7 @@ Every generated body copy consumes the expansion budgets described above,
 whether or not it executes. Nested generated statements and instructions also
 count, even when their iterator is runtime-valued or shadows an outer iterator.
 Runtime reentry into an already generated loop does not charge additional
-conversion-time iterations. Signed widths remain unenforced; unsigned expressions
+conversion-time iterations. Narrow signed iterators are rejected; unsigned expressions
 follow the normalization and promotion rules above. Signed/unsigned integer-array,
 floating-point-array, Boolean-array, complex-array, angle-array, and bit-register
 iteration are described below; alias iteration remains unsupported.
@@ -9915,10 +9948,10 @@ The current prototype does not reliably support:
 - arithmetic operators other than `+`, `-`, `*`, `/`, and integer `%` and `**`.
 
 Integer limitations additionally include `uint[n]` widths above native `UINT`,
-UINT range/set iterators, narrowing UINT array iterators,
-fixed-width signed reinterpretation casts from UINT,
-mixed signed/unsigned expressions with non-native signed widths, and general
-signed-width emulation.
+UINT range/set iterators, narrowing UINT array iterators, mismatched-width or
+unsized UINT sources for fixed-width signed casts, sized signed bit-register
+casts, mixed signed/unsigned expressions with non-native signed widths, narrow
+signed scalar arithmetic and loop iterators, and sized signed array semantics.
 
 The characterization tests in `bra/test/test_qasm2qcx.py` define the working
 baseline. `bra/test/qasm2qcx_if_else_numerical.py` additionally converts and

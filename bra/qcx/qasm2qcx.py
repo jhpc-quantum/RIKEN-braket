@@ -279,6 +279,11 @@ class _SignedIntegerType:
         if self.width <= 0:
             raise ValueError('signed integer width must be positive')
 
+    def normalize(self, value: int) -> int:
+        bits = value & ((1 << self.width) - 1)
+        sign = 1 << (self.width - 1)
+        return bits if bits < sign else bits - (1 << self.width)
+
 
 @dataclasses.dataclass(frozen=True)
 class _UnsignedIntegerType:
@@ -1085,6 +1090,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__uint_variable_name_size_map: dict[str, int] = {}
         self.__uint_variable_types: dict[str, _UnsignedIntegerType] = {}
         self.__temporary_uint_types: dict[str, _UnsignedIntegerType] = {}
+        self.__temporary_signed_types: dict[str, _SignedIntegerType] = {}
         # Retain the node as well as its id: synthetic compound-assignment
         # expressions must not leave entries whose ids can later be reused.
         self.__uint_expression_types: dict[int, tuple[ast.Expression, _UnsignedIntegerType]] = {}
@@ -1130,6 +1136,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__angle_trigonometric_index: int = 0
         self.__population_count_index: int = 0
         self.__power_index: int = 0
+        self.__signed_conversion_index: int = 0
         self.__gate_power_index: int = 0
         self.__condition_index: int = 0
         self.__branch_depth: int = 0
@@ -1169,6 +1176,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         return self.__qcx_lines[self.__current - 1]
 
     def visit(self, node: ast.QASMNode, context=None):
+        if (isinstance(node, ast.BinaryExpression)
+                and node.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
+                and self.__mentions_sized_signed_scalar(node.lhs if node.op.name in ('<<', '>>') else node)):
+            raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         inside_loop = self.__inside_expanded_loop()
         if inside_loop and isinstance(node, ast.Statement):
             self.__expanded_loop_statements += 1
@@ -1262,13 +1273,57 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise DuplicateIdentifierException(identifier)
         self.__source_identifiers.add(identifier)
 
+    def __mentions_sized_signed_scalar(
+            self, node: ast.QASMNode | list,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> bool:
+        if isinstance(node, list):
+            return any(self.__mentions_sized_signed_scalar(value, iterators) for value in node
+                       if isinstance(value, (ast.QASMNode, list)))
+        if isinstance(node, ast.Identifier):
+            if (iterators is not None and node.name in iterators) or any(
+                    node.name in scope for scope in self.__loop_bindings):
+                return False
+            source = self.__classical_source_types.get(node.name) or self.__constant_source_types.get(node.name)
+            info = self.__signed_declaration_types.get(node.name)
+            return (isinstance(source, ast.IntType) and info is not None and info.is_sized
+                    and info.width < ctypes.sizeof(ctypes.c_int) * 8)
+        if isinstance(node, ast.Cast) and isinstance(node.type, ast.IntType) and node.type.size is not None:
+            return self.__signed_integer_type(node.type, iterators).width < ctypes.sizeof(ctypes.c_int) * 8
+        if isinstance(node, ast.BinaryExpression) and node.op.name in ('<<', '>>'):
+            return self.__mentions_sized_signed_scalar(node.lhs, iterators)
+        return any(self.__mentions_sized_signed_scalar(value, iterators)
+                   for field in dataclasses.fields(node)
+                   if isinstance((value := getattr(node, field.name)), (ast.QASMNode, list)))
+
+    def __mentions_narrow_signed_array(
+            self, node: ast.QASMNode | list,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> bool:
+        if isinstance(node, list):
+            return any(self.__mentions_narrow_signed_array(value, iterators) for value in node
+                       if isinstance(value, (ast.QASMNode, list)))
+        if isinstance(node, ast.Identifier):
+            if (iterators is not None and node.name in iterators) or any(
+                    node.name in scope for scope in self.__loop_bindings):
+                return False
+            source = self.__classical_source_types.get(node.name)
+            info = self.__signed_declaration_types.get(node.name)
+            return (isinstance(source, ast.ArrayType) and isinstance(source.base_type, ast.IntType)
+                    and info is not None and info.is_sized
+                    and info.width < ctypes.sizeof(ctypes.c_int) * 8)
+        return any(self.__mentions_narrow_signed_array(value, iterators)
+                   for field in dataclasses.fields(node)
+                   if isinstance((value := getattr(node, field.name)), (ast.QASMNode, list)))
+
     def __add_new_temporary_variable(
             self, value_type: ValueType,
-            uint_type: _UnsignedIntegerType | None = None) -> str:
+            uint_type: _UnsignedIntegerType | None = None, *,
+            signed_type: _SignedIntegerType | None = None) -> str:
         if value_type == ValueType.ANGLE:
             raise UnsupportedOpenQASMError('angle temporaries require UINT storage and angle width metadata')
         if uint_type is not None and value_type != ValueType.UINT:
             raise ValueError('unsigned width supplied for a non-UINT temporary')
+        if signed_type is not None and value_type != ValueType.INT:
+            raise ValueError('signed width supplied for a non-INT temporary')
         match value_type:
             case ValueType.INT | ValueType.BOOL | ValueType.BIT:
                 type_str = 'INT'
@@ -1287,6 +1342,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             temporary_variable = f'QASM2QCX_{type_str}_{temporary_variable_index}'
 
         self.__used_temporary_variables.add(temporary_variable)
+        self.__temporary_signed_types.pop(temporary_variable, None)
+        if signed_type is not None:
+            self.__temporary_signed_types[temporary_variable] = signed_type
         if value_type == ValueType.UINT:
             self.__temporary_uint_types[temporary_variable] = (
                 uint_type if uint_type is not None
@@ -1299,6 +1357,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __release_temporary_variable(self, temporary_variable: str) -> None:
         self.__used_temporary_variables.remove(temporary_variable)
+        self.__temporary_signed_types.pop(temporary_variable, None)
 
     def visit_Identifier(self, expression: ast.Identifier) -> None:
         if self.__expression_kind is None:
@@ -6142,6 +6201,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             ) -> tuple[ValueType, bool]:
         # Inspect types and dependency without evaluating values or emitting
         # instructions. Unknown names are errors, not a runtime fallback.
+        if (isinstance(expression, ast.BinaryExpression)
+                and expression.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
+                and self.__mentions_sized_signed_scalar(
+                    expression.lhs if expression.op.name in ('<<', '>>') else expression, iterators)):
+            raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         selection = self.__angle_bit_selection(expression, iterators)
         if selection is not None:
             return ValueType.BIT_REGISTER, selection.runtime
@@ -6300,6 +6364,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             ) -> tuple[ValueType, bool]:
         if isinstance(expression.type, ast.IntType):
             self.__signed_integer_type(expression.type, iterators)
+            if expression.type.size is not None and self.__mentions_narrow_signed_array(expression.argument, iterators):
+                raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
         uint_info = self.__uint_bit_cast_info(expression, iterators)
         if uint_info is not None:
             return uint_info.result_type, uint_info.runtime
@@ -6309,6 +6375,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if isinstance(expression.type, ast.UintType):
             self.__unsigned_integer_type(expression.type, iterators)
         operand_type, runtime = self.__loop_expression_info(expression.argument, iterators)
+        if isinstance(expression.type, ast.IntType) and expression.type.size is not None:
+            if operand_type == ValueType.UINT:
+                signed_type = self.__signed_integer_type(expression.type, iterators)
+                _, uint_type, _ = self.__integer_operand_info(expression.argument, iterators)
+                self.__validate_signed_uint_cast_width(signed_type, uint_type)
+                self.__validate_signed_uint_cast_expression(expression.argument, signed_type, iterators)
+                return ValueType.INT, runtime
+            if operand_type in (ValueType.FLOAT, ValueType.COMPLEX) and not runtime:
+                return ValueType.INT, False
+            if operand_type not in (ValueType.INT, ValueType.BOOL, ValueType.BIT):
+                raise UnsupportedOpenQASMError('sized signed cast requires a supported integer value')
         if operand_type == ValueType.BIT_REGISTER:
             # Supported same-width reinterpretations were resolved above. Register
             # values must not fall through scalar numeric/Boolean cast typing.
@@ -6610,7 +6687,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, statement: ast.ForInLoop,
             iterators: set[str] | dict[str, ValueType] | None = None) -> None:
         if isinstance(statement.type, ast.IntType):
-            self.__signed_integer_type(statement.type, iterators)
+            signed_type = self.__signed_integer_type(statement.type, iterators)
+            if signed_type.is_sized and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
+                raise UnsupportedOpenQASMError('sized signed for-loop iterator')
         if self.__runtime_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
             return
         if self.__static_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
@@ -6780,6 +6859,20 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
             if isinstance(child, ast.ClassicalAssignment):
                 source_type = self.__classical_source_types.get(self.__operand_name(child.lvalue))
+                signed_type = self.__signed_declaration_types.get(self.__operand_name(child.lvalue))
+                if isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
+                    if child.op.name != '=' and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
+                        raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
+                    if child.op.name not in ('=', '<<=', '>>='):
+                        rhs_type, _ = self.__loop_expression_info(child.rvalue, iterators)
+                        if rhs_type == ValueType.UINT:
+                            raise UnsupportedOpenQASMError('sized signed compound assignment with UINT operand')
+                    if child.op.name == '=' and self.__mentions_narrow_signed_array(child.rvalue, iterators):
+                        raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
+                    if child.op.name == '=':
+                        value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
+                        if value_type not in (ValueType.INT, ValueType.UINT):
+                            raise UnsupportedOpenQASMError('sized signed assignment requires an integer value')
                 if isinstance(source_type, ast.ArrayType):
                     self.__validate_array_assignment_operator(
                         self.__source_value_type(source_type.base_type), child.op.name)
@@ -7029,7 +7122,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__validate_bitwise_types(element, iterators)
             return
         if isinstance(node, ast.Cast) and isinstance(node.type, ast.IntType):
-            self.__signed_integer_type(node.type, iterators)
+            self.__loop_cast_info(node, iterators)
+        if (isinstance(node, ast.BinaryExpression)
+                and node.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
+                and self.__mentions_sized_signed_scalar(
+                    node.lhs if node.op.name in ('<<', '>>') else node, iterators)):
+            raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         # Nested for bodies need their own typed iterator scope and are checked
         # by __validate_loop_body. Never invent values for an empty loop.
         if isinstance(node, ast.ForInLoop):
@@ -8688,7 +8786,55 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return
 
         if isinstance(expression.type, ast.IntType):
-            self.__signed_integer_type(expression.type)
+            signed_type = self.__signed_integer_type(expression.type)
+            if signed_type.is_sized:
+                if self.__mentions_narrow_signed_array(expression.argument):
+                    raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
+                previous_used = self.__used_temporary_variables.copy()
+                try:
+                    self.visit(expression.argument)
+                    value, value_type, value_kind = self.__value, self.__value_type, self.__value_kind
+                    if value is None or value_type is None or value_kind is None:
+                        raise UninitializedValueException
+                    if value_type == ValueType.UINT:
+                        uint_type = self.__uint_expression_type(expression.argument)
+                        if uint_type is None:
+                            _, uint_type, _ = self.__integer_operand_info(expression.argument, None)
+                        self.__validate_signed_uint_cast_width(signed_type, uint_type)
+                        self.__validate_signed_uint_cast_expression(expression.argument, signed_type, None)
+                        if value_kind == ValueKind.LITERAL:
+                            self.__value = signed_type.normalize(int(value)) if self.__evaluate_constant else 0
+                            self.__value_type, self.__value_kind = ValueType.INT, ValueKind.LITERAL
+                        else:
+                            result = self.__emit_signed_scalar_conversion(str(value), ValueType.UINT, signed_type)
+                            self.__value, self.__value_type, self.__value_kind = result, ValueType.INT, ValueKind.TEMPORARY
+                            previous_used.add(result)
+                        return
+                    if value_type in (ValueType.FLOAT, ValueType.COMPLEX) and value_kind == ValueKind.LITERAL:
+                        if self.__evaluate_constant:
+                            component = value.real if isinstance(value, complex) else value
+                            if not math.isfinite(component):
+                                raise UnsupportedOpenQASMError('sized signed cast from nonfinite real value')
+                            truncated = math.trunc(component)
+                            if not self.QCX_INT_MIN <= truncated <= self.QCX_INT_MAX:
+                                raise UnsupportedOpenQASMError('sized signed cast outside native INT range')
+                            self.__value = signed_type.normalize(truncated)
+                        else:
+                            self.__value = 0
+                        self.__value_type, self.__value_kind = ValueType.INT, ValueKind.LITERAL
+                    elif value_type not in (ValueType.INT, ValueType.BOOL, ValueType.BIT):
+                        raise UnsupportedOpenQASMError('sized signed cast requires a supported integer value')
+                    elif value_kind == ValueKind.LITERAL:
+                        self.__value = signed_type.normalize(int(value)) if self.__evaluate_constant else 0
+                        self.__value_type, self.__value_kind = ValueType.INT, ValueKind.LITERAL
+                    else:
+                        result = self.__emit_signed_scalar_conversion(str(value), ValueType.INT, signed_type)
+                        self.__value, self.__value_type, self.__value_kind = result, ValueType.INT, ValueKind.TEMPORARY
+                        previous_used.add(result)
+                finally:
+                    for temporary in self.__used_temporary_variables - previous_used:
+                        self.__release_temporary_variable(temporary)
+                return
 
         uint_info = self.__uint_bit_cast_info(expression)
         if uint_info is not None:
@@ -10343,6 +10489,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 value = int(self.__value)
                 if isinstance(variable_type, ast.UintType):
                     value = self.__const_uint_types[variable_name].normalize(value)
+                elif self.__signed_declaration_types[variable_name].is_sized:
+                    value = self.__signed_declaration_types[variable_name].normalize(value)
                 elif self.__value_type == ValueType.UINT and value > self.QCX_INT_MAX:
                     raise UnsupportedOpenQASMError('UINT to INT conversion outside QCX INT range')
                 values_map[variable_name][0] = value
@@ -12539,6 +12687,82 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
 
+    @staticmethod
+    def __validate_signed_uint_cast_width(
+            signed_type: _SignedIntegerType, uint_type: _UnsignedIntegerType | None) -> None:
+        if uint_type is None or not uint_type.is_sized or uint_type.width != signed_type.width:
+            raise UnsupportedOpenQASMError('fixed-width signed cast from uint requires matching explicit widths')
+
+    def __validate_signed_uint_cast_expression(
+            self, expression: ast.Expression, signed_type: _SignedIntegerType,
+            iterators: set[str] | dict[str, ValueType] | None) -> None:
+        # An explicit UINT cast establishes its result type. Otherwise do not
+        # infer explicit signed-cast compatibility through mixed-width UINT
+        # operands: result sizedness for those promotions is separate work.
+        if isinstance(expression, ast.BinaryExpression):
+            operands = (expression.lhs,) if expression.op.name in ('<<', '>>') else (expression.lhs, expression.rhs)
+            for operand in operands:
+                value_type, info, _ = self.__integer_operand_info(operand, iterators)
+                if value_type != ValueType.UINT:
+                    raise UnsupportedOpenQASMError('fixed-width signed cast from uint requires matching explicit widths')
+                self.__validate_signed_uint_cast_width(signed_type, info)
+                self.__validate_signed_uint_cast_expression(operand, signed_type, iterators)
+        elif isinstance(expression, ast.UnaryExpression):
+            self.__validate_signed_uint_cast_expression(expression.expression, signed_type, iterators)
+        elif isinstance(expression, ast.FunctionCall) and expression.name.name in ('rotl', 'rotr'):
+            self.__validate_signed_uint_cast_expression(expression.arguments[0], signed_type, iterators)
+
+    def __emit_signed_scalar_conversion(
+            self, operand: str, operand_type: ValueType,
+            signed_type: _SignedIntegerType) -> str:
+        """Return an owned INT temporary after snapshotting an integer operand."""
+        native_width = ctypes.sizeof(ctypes.c_int) * 8
+        if not signed_type.is_sized or signed_type.width > native_width:
+            raise ValueError('signed scalar conversion requires a supported sized INT')
+        if operand_type not in (ValueType.INT, ValueType.UINT):
+            raise ValueError('signed scalar conversion requires an INT or UINT operand')
+        owned: set[str] = set()
+        result = None
+        try:
+            result = self.__add_new_temporary_variable(ValueType.INT, signed_type=signed_type)
+            owned.add(result)
+            bits = self.__add_new_temporary_variable(ValueType.UINT)
+            owned.add(bits)
+            magnitude = self.__add_new_temporary_variable(ValueType.UINT)
+            owned.add(magnitude)
+            index = self.__signed_conversion_index
+            self.__signed_conversion_index += 1
+            prefix = f'QASM2QCX_SIGNED_CONVERSION_{index}'
+            mask = (1 << signed_type.width) - 1
+            sign = 1 << (signed_type.width - 1)
+            source = f':UINT:{operand}' if operand_type == ValueType.INT else operand
+            self.__qcx_lines.extend([
+                f'LET {bits} := {source}', f'LET {bits} &= {mask}',
+                f'JUMPIF {prefix}_POSITIVE {bits} < {sign}',
+                f'LET {magnitude} := {mask}', f'LET {magnitude} ^= {bits}',
+                f'LET {magnitude} += 1',
+            ])
+            if signed_type.width == native_width:
+                self.__qcx_lines.append(f'JUMPIF {prefix}_MINIMUM {magnitude} == {sign}')
+            self.__qcx_lines.extend([
+                f'LET {result} := :INT:{magnitude}', f'LET {result} *= -1',
+                f'JUMP {prefix}_END',
+            ])
+            if signed_type.width == native_width:
+                self.__qcx_lines.extend([
+                    f'@{prefix}_MINIMUM', f'LET {result} := {self.QCX_INT_MIN}',
+                    f'JUMP {prefix}_END',
+                ])
+            self.__qcx_lines.extend([
+                f'@{prefix}_POSITIVE', f'LET {result} := :INT:{bits}',
+                f'@{prefix}_END',
+            ])
+            owned.remove(result)
+            return result
+        finally:
+            for name in owned:
+                self.__release_temporary_variable(name)
+
     def __unsigned_integer_type(
             self, variable_type: ast.UintType,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _UnsignedIntegerType:
@@ -13686,6 +13910,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__emit_angle_copy(variable_name, self.__angle_variable_types[variable_name], statement.init_expression)
             return
 
+        signed_type = self.__signed_declaration_types.get(statement.identifier.name)
+        if isinstance(variable_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
+            if not isinstance(statement.init_expression, ast.Expression):
+                raise UnsupportedOpenQASMError('sized signed initializer other than an expression')
+            self.__emit_sized_signed_scalar_assignment(variable_name, statement.init_expression, signed_type)
+            return
+
         match statement.init_expression:
             case ast.Expression():
                 if isinstance(variable_type, ast.BitType):
@@ -14540,9 +14771,47 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for temporary in self.__used_temporary_variables - previous_used:
                 self.__release_temporary_variable(temporary)
 
+    def __emit_sized_signed_scalar_assignment(
+            self, target: str, expression: ast.Expression, signed_type: _SignedIntegerType) -> None:
+        if self.__mentions_narrow_signed_array(expression):
+            raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
+        previous_kind = self.__expression_kind
+        previous_used = self.__used_temporary_variables.copy()
+        try:
+            self.__expression_kind = ExpressionKind.ARITHMETIC
+            self.visit(expression)
+            value, value_type, value_kind = self.__value, self.__value_type, self.__value_kind
+            if value is None or value_type is None or value_kind is None:
+                raise UninitializedValueException
+            if value_type not in (ValueType.INT, ValueType.UINT):
+                raise UnsupportedOpenQASMError('sized signed assignment requires an integer value')
+            if value_kind == ValueKind.LITERAL:
+                self.__qcx_lines.append(f'LET {target} := {signed_type.normalize(int(value))}')
+            else:
+                result = self.__emit_signed_scalar_conversion(str(value), value_type, signed_type)
+                self.__qcx_lines.append(f'LET {target} := {result}')
+        finally:
+            self.__expression_kind = previous_kind
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
+
     def __emit_classical_value_assignment(
             self, statement: ast.ClassicalAssignment, variable_name: str,
             variable_type: ValueType, *, runtime_array: bool = False) -> None:
+        source_name = self.__operand_name(statement.lvalue)
+        source_type = self.__classical_source_types.get(source_name)
+        signed_type = self.__signed_declaration_types.get(source_name)
+        if (isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized
+                and statement.op.name not in ('=', '<<=', '>>=')):
+            rhs_type, _ = self.__loop_expression_info(statement.rvalue)
+            if rhs_type == ValueType.UINT:
+                raise UnsupportedOpenQASMError('sized signed compound assignment with UINT operand')
+        if (isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized
+                and (statement.op.name == '=' or signed_type.width < ctypes.sizeof(ctypes.c_int) * 8)):
+            if statement.op.name != '=':
+                raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
+            self.__emit_sized_signed_scalar_assignment(variable_name, statement.rvalue, signed_type)
+            return
         if statement.op.name == '**=':
             self.__emit_power_assignment(statement, variable_name, variable_type)
             return
