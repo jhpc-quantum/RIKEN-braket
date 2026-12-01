@@ -6377,7 +6377,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         operand_type, runtime = self.__loop_expression_info(expression.argument, iterators)
         if isinstance(expression.type, ast.IntType) and expression.type.size is not None:
             if operand_type == ValueType.UINT:
-                raise UnsupportedOpenQASMError('fixed-width signed cast from uint')
+                signed_type = self.__signed_integer_type(expression.type, iterators)
+                _, uint_type, _ = self.__integer_operand_info(expression.argument, iterators)
+                self.__validate_signed_uint_cast_width(signed_type, uint_type)
+                return ValueType.INT, runtime
             if operand_type in (ValueType.FLOAT, ValueType.COMPLEX) and not runtime:
                 return ValueType.INT, False
             if operand_type not in (ValueType.INT, ValueType.BOOL, ValueType.BIT):
@@ -7114,9 +7117,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__validate_bitwise_types(element, iterators)
             return
         if isinstance(node, ast.Cast) and isinstance(node.type, ast.IntType):
-            self.__signed_integer_type(node.type, iterators)
-            if node.type.size is not None and self.__mentions_narrow_signed_array(node.argument, iterators):
-                raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
+            self.__loop_cast_info(node, iterators)
         if (isinstance(node, ast.BinaryExpression)
                 and node.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
                 and self.__mentions_sized_signed_scalar(
@@ -8791,7 +8792,18 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     if value is None or value_type is None or value_kind is None:
                         raise UninitializedValueException
                     if value_type == ValueType.UINT:
-                        raise UnsupportedOpenQASMError('fixed-width signed cast from uint')
+                        uint_type = self.__uint_expression_type(expression.argument)
+                        if uint_type is None:
+                            _, uint_type, _ = self.__integer_operand_info(expression.argument, None)
+                        self.__validate_signed_uint_cast_width(signed_type, uint_type)
+                        if value_kind == ValueKind.LITERAL:
+                            self.__value = signed_type.normalize(int(value)) if self.__evaluate_constant else 0
+                            self.__value_type, self.__value_kind = ValueType.INT, ValueKind.LITERAL
+                        else:
+                            result = self.__emit_signed_scalar_conversion(str(value), ValueType.UINT, signed_type)
+                            self.__value, self.__value_type, self.__value_kind = result, ValueType.INT, ValueKind.TEMPORARY
+                            previous_used.add(result)
+                        return
                     if value_type in (ValueType.FLOAT, ValueType.COMPLEX) and value_kind == ValueKind.LITERAL:
                         if self.__evaluate_constant:
                             component = value.real if isinstance(value, complex) else value
@@ -12668,6 +12680,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         finally:
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
+
+    @staticmethod
+    def __validate_signed_uint_cast_width(
+            signed_type: _SignedIntegerType, uint_type: _UnsignedIntegerType | None) -> None:
+        if uint_type is None or not uint_type.is_sized or uint_type.width != signed_type.width:
+            raise UnsupportedOpenQASMError('fixed-width signed cast from uint requires matching explicit widths')
 
     def __emit_signed_scalar_conversion(
             self, operand: str, operand_type: ValueType,

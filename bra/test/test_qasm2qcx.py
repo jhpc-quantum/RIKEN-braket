@@ -17258,6 +17258,40 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
         convert(prefix + 'for int values in [1:0] { out = values; }')
 
 
+class SignedUnsignedSameWidthCastTests(unittest.TestCase):
+    def test_constant_round_trips_at_small_and_native_widths(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        for n in (1, 4, 8, width):
+            mask = (1 << n) - 1
+            sign = 1 << (n - 1)
+            for value in sorted({0, sign - 1, sign, mask}):
+                signed = value if value < sign else value - (1 << n)
+                lines = convert(f'''OPENQASM 3.0; const uint[{n}] U = {value};
+                    const int[{n}] S = int[{n}](U);
+                    const uint[{n}] R = uint[{n}](S); int out = S; uint back = R;''')
+                with self.subTest(width=n, value=value):
+                    self.assertIn(f'LET OUT7 := {signed}', lines)
+                    self.assertIn(f'LET BACK15 := {value}', lines)
+
+    def test_unsized_and_mismatched_uint_sources_are_rejected(self) -> None:
+        native = ctypes.sizeof(ctypes.c_int) * 8
+        for source, cast in (('uint[4] u=1;', 'int[8](u)'),
+                             ('uint[8] u=1;', 'int[4](u)'),
+                             ('uint u=1;', f'int[{native}](u)'),
+                             ('uint[8] u=1;', 'int[8](uint(u))')):
+            for wrapper in ('out = {};', 'if (false) {{ out = {}; }}',
+                            'for int i in [1:0] {{ out = {}; }}'):
+                with self.subTest(source=source, cast=cast, wrapper=wrapper), self.assertRaisesRegex(
+                        qasm2qcx.UnsupportedOpenQASMError, 'matching explicit widths'):
+                    convert('OPENQASM 3.0; int out; ' + source + wrapper.format(cast))
+
+    def test_runtime_cast_chain_releases_temporary_metadata(self) -> None:
+        c = UnsignedIntegerFoundationTests().converter('''uint[8] u=255;
+            uint[8] result=uint[8](int[8](u));''')
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+        self.assertEqual(c._QASM2QCXConverter__temporary_signed_types, {})
+
+
 class SignedIntegerDeclarationWidthTests(unittest.TestCase):
     def test_captures_scalar_constant_and_array_widths(self) -> None:
         width = ctypes.sizeof(ctypes.c_int) * 8
@@ -17361,8 +17395,7 @@ class SignedIntegerCastAndLoopWidthTests(unittest.TestCase):
     def test_signed_cast_normalizes_integer_input(self) -> None:
         lines = convert('OPENQASM 3.0; int[8] a = int[8](128);')
         self.assertIn('LET A1 := -128', lines)
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'fixed-width signed cast'):
-            convert('OPENQASM 3.0; uint[8] u=255; int[8] a=int[8](u);')
+        convert('OPENQASM 3.0; uint[8] u=255; int[8] a=int[8](u);')
 
 
 class NativeUnsignedExpressionTests(unittest.TestCase):
@@ -17446,8 +17479,8 @@ class NativeUnsignedExpressionTests(unittest.TestCase):
                 convert(f'OPENQASM 3.0; const uint a = uint({value});')
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'INT range'):
             convert('OPENQASM 3.0; const int a = int(uint(-1));')
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'fixed-width signed cast'):
-            convert('OPENQASM 3.0; uint[8] a = 255; int b = int[8](a);')
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'matching explicit widths'):
+            convert('OPENQASM 3.0; uint[4] a = 15; int b = int[8](a);')
 
     def test_runtime_invalid_literal_casts_stay_in_control_flow(self) -> None:
         lines = convert('''OPENQASM 3.0; uint a = 7; int b = 3;
