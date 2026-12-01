@@ -17247,11 +17247,30 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
                     convert('OPENQASM 3.0; int[8] a = 1; int out; ' + wrapper.format(body))
 
     def test_runtime_real_and_complex_sources_fail_without_unsafe_conversion(self) -> None:
-        for body in ('a = f;', 'a = int[8](f);', 'a = int[8](z);'):
+        for body in ('a = f;', 'a = z;'):
             for wrapper in ('{}', 'if (false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; int[8] a = 0; float f = 1.5; '
                             'complex z = 1.0im; ' + wrapper.format(body))
+
+    def test_runtime_real_and_complex_explicit_casts(self) -> None:
+        for source, expected in (('f', ':INT:F1'), ('z', ':INT::REAL:Z1')):
+            with self.subTest(source=source):
+                c = UnsignedIntegerFoundationTests().converter(
+                    f'float f = 128.9; complex z = 1.0im; int[8] a = int[8]({source});')
+                lines = list(c)
+                checked = next(i for i, line in enumerate(lines) if expected in line)
+                destination = next(i for i, line in enumerate(lines) if line.startswith('LET A1 :='))
+                self.assertLess(checked, destination)
+                self.assertEqual(sum(expected in line for line in lines), 1)
+                self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_runtime_real_casts_in_guarded_paths_and_loop_bounds(self) -> None:
+        for body in ('if (false) { a = int[8](f); }',
+                     'for int i in [1:0] { a = int[8](f); }',
+                     'for int i in [0:int[8](f)] { a = 1; }'):
+            with self.subTest(body=body):
+                convert('OPENQASM 3.0; int[8] a = 0; float f = 1.5; ' + body)
 
     def test_constant_real_cast_checks_native_range_before_narrowing(self) -> None:
         lines = convert('''OPENQASM 3.0; const int[8] C = int[8](128.9);

@@ -6382,8 +6382,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__validate_signed_uint_cast_width(signed_type, uint_type)
                 self.__validate_signed_uint_cast_expression(expression.argument, signed_type, iterators)
                 return ValueType.INT, runtime
-            if operand_type in (ValueType.FLOAT, ValueType.COMPLEX) and not runtime:
-                return ValueType.INT, False
+            if operand_type in (ValueType.FLOAT, ValueType.COMPLEX):
+                return ValueType.INT, runtime
             if operand_type not in (ValueType.INT, ValueType.BOOL, ValueType.BIT):
                 raise UnsupportedOpenQASMError('sized signed cast requires a supported integer value')
         if operand_type == ValueType.BIT_REGISTER:
@@ -8822,6 +8822,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         else:
                             self.__value = 0
                         self.__value_type, self.__value_kind = ValueType.INT, ValueKind.LITERAL
+                    elif value_type in (ValueType.FLOAT, ValueType.COMPLEX):
+                        result = self.__emit_signed_scalar_conversion(str(value), value_type, signed_type)
+                        self.__value, self.__value_type, self.__value_kind = result, ValueType.INT, ValueKind.TEMPORARY
+                        previous_used.add(result)
                     elif value_type not in (ValueType.INT, ValueType.BOOL, ValueType.BIT):
                         raise UnsupportedOpenQASMError('sized signed cast requires a supported integer value')
                     elif value_kind == ValueKind.LITERAL:

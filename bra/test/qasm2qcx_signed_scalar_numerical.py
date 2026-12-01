@@ -38,12 +38,19 @@ def main():
         int[{width}] minimum = sign;
         int zero = 0;
         if (false) {{ a = 1 / zero; }}
+        float realvalue = -129.9;
+        complex complexvalue = 128.9 + 7.0im;
+        int[8] fromreal = int[8](realvalue);
+        int[8] fromcomplex = int[8](complexvalue);
+        float outofrange = 1e100;
+        if (false) {{ fromreal = int[8](outofrange); }}
     '''
     lines = qasm2qcx.convert(source)
     lines.extend(f'PRINTLN {name}' for name in ('A1', 'B1', 'C1', 'D1', 'E1', 'F1', 'MINIMUM127', 'S1', 'U1'))
+    lines.extend(f'PRINTLN {name}' for name in ('FROMREAL255', 'FROMCOMPLEX2047'))
     result = subprocess.run([str(bra)], input='\n'.join(lines) + '\n', text=True,
                             capture_output=True, timeout=30)
-    expected = ['-128', '127', '-1', '-1', '-1', '-1', str(minimum), '255', str(maximum)]
+    expected = ['-128', '127', '-1', '-1', '-1', '-1', str(minimum), '255', str(maximum), '127', '-128']
     if result.returncode or result.stdout.splitlines() != expected:
         raise RuntimeError(f'Signed scalar test failed: exit={result.returncode}\n'
                            f'stdout={result.stdout}\nstderr={result.stderr}\n'
