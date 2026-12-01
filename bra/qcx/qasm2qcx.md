@@ -317,7 +317,7 @@ rounding to `2^n` wraps to zero. Both signs of zero become zero. For example,
 
 Constant evaluation uses Python's binary64 values and `math.tau`. Executable
 float-to-angle conversions, including literal inputs, use
-`APPLY temporary <- ANGLEBITS :REAL:operand n` at bra's configured REAL precision,
+`APPLY temporary <- RADIANS2ANGLEBITS :REAL:operand n` at bra's configured REAL precision,
 with its stored `:TWO_PI` as the full turn. Consequently, constants and runtime
 conversions can differ when their input values or backend precision differ.
 The native conversion uses integer significands and remainders, avoiding a
@@ -1314,7 +1314,7 @@ once and copied into private UINT storage. Integer bit tests and `JUMPIF`
 conditionally execute each contribution. Register broadcasting reuses the same
 snapshot, and neither bit testing nor power evaluation changes the source.
 Executable float-to-angle casts, including literal inputs, retain native
-`ANGLEBITS` evaluation rather than substituting host constant folding.
+`RADIANS2ANGLEBITS` evaluation rather than substituting host constant folding.
 
 `inv`, `ctrl`, `negctrl`, and constant/runtime integer `pow` modifiers are
 supported, including nested combinations and controls added to `cp`/`cphase`.
@@ -1458,7 +1458,7 @@ exponents. For an angle equal to `pi`:
 | `pow(0.5) @ pow(2) @` | Zero: the inner square is identity |
 
 The converter captures the raw angle bits once, then invokes native
-`APPLY phase <- ANGLEBITS2PHASE bits width ...` for the complete chain. Use a bra
+`APPLY phase <- ANGLEBITS2RADIANS bits width ...` for the complete chain. Use a bra
 version providing this native function. Literal
 `INV` and `POW` descriptors are serialized in evaluation order, opposite to
 OpenQASM source order. Exact dyadic arithmetic preserves the initial and every
@@ -6854,7 +6854,7 @@ unsigned shift-and-add, retaining carries into the turn bit.
 
 Finite compile-time floating-point powers select the spectral path, even for
 `0.0` or `2.0`. The captured angle bits are evaluated twice with bra's
-`ANGLEBITS2PHASE` `NEG_HALF` and `HALF` selectors, one for each rotation
+`ANGLEBITS2RADIANS` `NEG_HALF` and `HALF` selectors, one for each rotation
 eigenphase. Each evaluator applies the complete modifier chain in evaluation
 order and selects the principal phase exactly before each power. The resulting
 phases are applied separately, retaining global and controlled relative phase.
@@ -9969,7 +9969,7 @@ array inputs, iterator shadowing, and skipped execution. It executes the scalar
 angle example above. Unit tests additionally check declaration visibility,
 read-only constants, unsupported uses, empty-loop validation, and temporary
 cleanup. `bra/test/classical_function_angle_numerical.py` checks native
-`ANGLEBITS` against an independent exact-rational oracle across float, double,
+`RADIANS2ANGLEBITS` against an independent exact-rational oracle across float, double,
 and long-double REAL builds in debug, release, and mixed-release modes. It covers
 rounding directions, stored subnormals, invalid inputs, and unchanged
 floating-point controls; `--sanitize` repeats the matrix with UBSan.

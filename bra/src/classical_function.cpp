@@ -43,7 +43,7 @@ namespace bra
       if (boost::math::fpclassify(magnitude) == FP_SUBNORMAL)
       {
         if (not limits::is_iec559)
-          throw std::domain_error{"ANGLEBITS cannot normalize subnormal input with this REAL representation"};
+          throw std::domain_error{"RADIANS2ANGLEBITS cannot normalize subnormal input with this REAL representation"};
         // Normalize a stored subnormal without arithmetic on it: DAZ must
         // not erase its representation before extracting the significand.
         auto const unit = ::bra::real_type{1};
@@ -77,11 +77,11 @@ namespace bra
     auto angle_bits(::bra::real_type const value, ::bra::int_type const width) -> ::bra::uint_type
     {
       if (width < 1 or width > std::numeric_limits< ::bra::uint_type >::digits)
-        throw std::domain_error{"ANGLEBITS width must be in [1, native UINT width]"};
+        throw std::domain_error{"RADIANS2ANGLEBITS width must be in [1, native UINT width]"};
       if (not boost::math::isfinite(value))
-        throw std::domain_error{"ANGLEBITS domain error: nonfinite input"};
+        throw std::domain_error{"RADIANS2ANGLEBITS domain error: nonfinite input"};
       if (std::numeric_limits< ::bra::real_type >::radix != 2)
-        throw std::domain_error{"ANGLEBITS requires binary REAL storage"};
+        throw std::domain_error{"RADIANS2ANGLEBITS requires binary REAL storage"};
       if (zero(value)) return ::bra::uint_type{0u};
       volatile auto const negative = boost::math::signbit(value);
       auto const magnitude = negative ? boost::math::changesign(value) : value;
@@ -330,11 +330,11 @@ namespace bra
     using namespace anglebits2phase_detail;
     using limits = std::numeric_limits< ::bra::real_type >;
     if (width < 1 or width > std::numeric_limits< ::bra::uint_type >::digits)
-      throw std::domain_error{"ANGLEBITS2PHASE width must be in [1, native UINT width]"};
+      throw std::domain_error{"ANGLEBITS2RADIANS width must be in [1, native UINT width]"};
     if (integer{bits} >= (integer{1} << width))
-      throw std::domain_error{"ANGLEBITS2PHASE bits exceed the specified width"};
+      throw std::domain_error{"ANGLEBITS2RADIANS bits exceed the specified width"};
     if (limits::radix != 2 or not limits::is_iec559)
-      throw std::domain_error{"ANGLEBITS2PHASE requires IEC 559 binary REAL storage"};
+      throw std::domain_error{"ANGLEBITS2RADIANS requires IEC 559 binary REAL storage"};
     auto phase = dyadic{integer{bits}, static_cast<unsigned>(width) + (chain.initial_half_sign != 0 ? 1u : 0u)};
     if (chain.initial_half_sign < 0) phase.numerator = -phase.numerator;
     principal(phase);

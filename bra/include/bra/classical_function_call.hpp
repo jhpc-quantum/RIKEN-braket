@@ -83,7 +83,7 @@ namespace bra
         phase_chain_{std::move(phase_chain)}
     {
       if (phase_chain_ and signature_.function != ::bra::classical_function_id::anglebits2phase)
-        throw std::invalid_argument{"unexpected ANGLEBITS2PHASE metadata"};
+        throw std::invalid_argument{"unexpected ANGLEBITS2RADIANS metadata"};
       if (destinations_.size() != signature_.result_types.size())
         throw std::invalid_argument{"wrong destination count"};
       if (operands_.size() != signature_.operand_types.size())

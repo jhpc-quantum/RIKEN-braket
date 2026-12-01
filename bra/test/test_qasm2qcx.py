@@ -1599,7 +1599,7 @@ class AngleGateParameterCallTests(unittest.TestCase):
                   'gate inner(t) q { inv @ pow(0.5) @ pow(2) @ rx(t+t) q; } '
                   'qubit q; angle[3] a=pi/4; inner(a) q;')
         lines = convert(source)
-        calls = [line for line in lines if '<- ANGLEBITS2PHASE ' in line]
+        calls = [line for line in lines if '<- ANGLEBITS2RADIANS ' in line]
         self.assertEqual(len(calls), 2)
         self.assertTrue(calls[0].endswith('NEG_HALF POW 2 POW 0.5 INV'))
         self.assertTrue(calls[1].endswith('HALF POW 2 POW 0.5 INV'))
@@ -1618,7 +1618,7 @@ class AngleGateParameterCallTests(unittest.TestCase):
                 self.assertRaises(qasm2qcx.QASM2QCXError):
             convert(prefix + 'pow(0.5) @ inv @ rx(a) q[0];')
         lines = convert(prefix + 'for int i in [1:0] { pow(0.5) @ rx(angle[3](1.0/0.0)) q[0]; }')
-        self.assertFalse(any('<- ANGLEBITS2PHASE ' in line for line in lines))
+        self.assertFalse(any('<- ANGLEBITS2RADIANS ' in line for line in lines))
         program = qasm2qcx.openqasm3.parser.parse(prefix)
         converter = qasm2qcx.QASM2QCXConverter(program)
         converter.visit(program)
@@ -2050,7 +2050,7 @@ class FloatingUserGateWrapperFoundationTests(unittest.TestCase):
                   'qubit q; const float t=0.5; angle[3] theta=pi/4; '
                   'pow(t) @ g(theta) q;')
         lines = convert(source)
-        self.assertTrue(any('ANGLEBITS2PHASE' in line and 'POW 0.5' in line for line in lines))
+        self.assertTrue(any('ANGLEBITS2RADIANS' in line and 'POW 0.5' in line for line in lines))
 
     def test_zero_power_still_captures_arguments_and_checks_aliases(self):
         prefix = ('OPENQASM 3; include "stdgates.inc"; gate g(t) a { p(t) a; } '
@@ -2891,7 +2891,7 @@ class ConstantAnglePhaseGateTests(unittest.TestCase):
             with self.subTest(source=source):
                 converter = self.converter(self.prefix + source)
                 lines = list(converter)
-                self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), calls)
+                self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), calls)
                 self.assertEqual(sum(line.startswith('R ') for line in lines), 4)
                 self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
 
@@ -2956,7 +2956,7 @@ class RuntimeAnglePhaseGateTests(unittest.TestCase):
         converter = self.converter(self.prefix + '''array[float, 2] values = {0.1, 0.2}; int index = 1;
             p(angle[8](angle[4](values[index] + 0.1))) q;''')
         lines = list(converter)
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
         self.assertEqual(sum(' <<= 4' in line for line in lines), 1)
         self.assertEqual(sum(line.startswith('R ') for line in lines), 24)
         self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
@@ -3045,7 +3045,7 @@ class AnglePhaseModifierTests(unittest.TestCase):
         lines = list(converter)
         name = converter._QASM2QCXConverter__capitalize_variable_name('exponent')
         self.assertEqual(sum(line.endswith(' := ' + name) for line in lines), 1)
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
         self.assertEqual(sum(line.startswith('R ') for line in lines), 20)
         self.assertFalse(any('_LOOP' in line for line in lines))
         self.assertLess(len(lines), 150)
@@ -3056,7 +3056,7 @@ class AnglePhaseModifierTests(unittest.TestCase):
                                    'pow(0) @ pow(1 / zero) @ p(angle[4](1e309)) q[0];')
         lines = list(converter)
         self.assertTrue(any(' /= ' in line for line in lines))
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
 
     def test_invalid_modifiers_are_rejected_on_skipped_paths(self):
         for modifiers in ('pow(true) @', 'pow(A) @', 'ctrl(0) @', 'negctrl(true) @'):
@@ -3215,13 +3215,13 @@ class RuntimeAngleGlobalPhaseTests(unittest.TestCase):
         converter = self.converter('''qubit[3] q; array[float, 2] values = {0.1, 0.2}; int index = 1;
             negctrl @ gphase(angle[8](angle[4](values[index] + 0.1))) q;''')
         lines = list(converter)
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
         self.assertEqual(sum(' <<= 4' in line for line in lines), 1)
         self.assertEqual(sum(line.startswith('R ') for line in lines), 24)
         self.assertFalse(any(line.startswith('PHASE ') for line in lines))
         self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
         converter = self.converter('gphase(angle[4](0.1));')
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in converter), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in converter), 1)
 
     def test_controlled_runtime_global_phase_has_no_extra_target(self):
         converter = self.converter('''qubit[3] q; angle[2] a;
@@ -3312,7 +3312,7 @@ class AngleGlobalPhaseModifierTests(unittest.TestCase):
         lines = list(converter)
         exponent = converter._QASM2QCXConverter__capitalize_variable_name('exponent')
         self.assertEqual(sum(line.endswith(' := ' + exponent) for line in lines), 1)
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
         self.assertEqual(sum(line.startswith('R ') for line in lines), 12)
         self.assertFalse(any('_LOOP' in line for line in lines))
         self.assertLess(len(lines), 120)
@@ -3327,7 +3327,7 @@ class AngleGlobalPhaseModifierTests(unittest.TestCase):
         converter = self.converter('int zero = 0; pow(0) @ pow(1 / zero) @ gphase(angle[4](1e309));')
         lines = list(converter)
         self.assertTrue(any(' /= ' in line for line in lines))
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
 
     def test_zero_identity_does_not_hide_invalid_control_operands(self):
         for body in ('pow(0) @ gphase(A) q;', 'ctrl @ pow(0) @ gphase(A);',
@@ -3411,7 +3411,7 @@ class ScalarAngleConversionTests(unittest.TestCase):
         converter = self.converter('''float value = 0.3; angle[4] a = angle[4](value);
             angle[8] b = a; angle[2] c = b; bool nonzero = bool(c);''')
         lines = list(converter)
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
         self.assertTrue(any(' <<= 4' in line for line in lines))
         self.assertTrue(any(' >>= 6' in line for line in lines))
         self.assertFalse(any(' <<= 0' in line or ' >>= 0' in line for line in lines))
@@ -26251,7 +26251,7 @@ class AngleArrayDeclarationTests(unittest.TestCase):
             name = converter._QASM2QCXConverter__capitalize_variable_name(source)
             for index, value in enumerate(values):
                 self.assertIn(f'LET {name}:{index} := {value}', lines)
-        self.assertFalse(any(' <- ANGLEBITS ' in line for line in lines))
+        self.assertFalse(any(' <- RADIANS2ANGLEBITS ' in line for line in lines))
 
     def test_runtime_initializers_use_scalar_angle_conversion_and_release_scratch(self):
         converter = self.converter('angle[4] seed = pi / 4; float radians = -pi / 2; '
@@ -37256,8 +37256,8 @@ class RuntimeAngleArithmeticTests(unittest.TestCase):
             array[float, 2] data = {0.1, 0.2}; int index = 1;
             pow(0.5) @ p(angle[4](data[index]) + angle[8](data[index] + 0.1)) q;''')
         lines = list(converter)
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 2)
-        self.assertEqual(sum('<- ANGLEBITS2PHASE ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 2)
+        self.assertEqual(sum('<- ANGLEBITS2RADIANS ' in line for line in lines), 1)
         self.assertEqual(sum(line.startswith('U1 ') for line in lines), 3)
         self.assertTrue(any(line.endswith(' <<= 4') for line in lines))
 
@@ -37326,7 +37326,7 @@ class AngleCompoundAssignmentTests(unittest.TestCase):
                 lines = list(converter)
                 self.assertEqual(lines[0], 'QUBITS 3')
                 self.assertEqual(lines[-1], 'DO AMPLITUDES')
-                self.assertEqual(sum('<- ANGLEBITS2PHASE ' in line for line in lines), 1)
+                self.assertEqual(sum('<- ANGLEBITS2RADIANS ' in line for line in lines), 1)
 
     def test_addition_and_subtraction_use_the_promoted_binary_result(self):
         for operator in ('+=', '-='):
@@ -37360,7 +37360,7 @@ class AngleCompoundAssignmentTests(unittest.TestCase):
         start = len(converter._QASM2QCXConverter__qcx_lines)
         converter.visit(self.program('a -= angle[8](data[index] + 0.1);').statements[0])
         lines = converter._QASM2QCXConverter__qcx_lines[start:]
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
         self.assertEqual(sum(line.endswith(' := ' + name) for line in lines), 1)
         self.assertEqual(sum(line.startswith(f'LET {name} ') for line in lines), 1)
         self.assertTrue(lines[-1].startswith(f'LET {name} := '))
@@ -43031,7 +43031,7 @@ class RuntimeAngleRangeCastLoweringTests(unittest.TestCase):
         c.visit(expression)
         self.assertEqual(c._QASM2QCXConverter__angle_expression_type(expression), qasm2qcx._AngleType(width, False))
         lines = c._QASM2QCXConverter__qcx_lines[start:]
-        self.assertFalse(any('FLOAT' in line or ' <- ANGLEBITS ' in line for line in lines))
+        self.assertFalse(any('FLOAT' in line or ' <- RADIANS2ANGLEBITS ' in line for line in lines))
         self.assertEqual(sum(' >>= QASM2QCX_INT_' in line for line in lines), width)
         self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {c._QASM2QCXConverter__value})
 
@@ -43101,7 +43101,7 @@ class RuntimeRangeAngleCastLoweringTests(unittest.TestCase):
                 results.append(c._QASM2QCXConverter__qcx_lines[start:])
             with self.subTest(operand=operand):
                 self.assertEqual(*results)
-                self.assertFalse(any('FLOAT' in line or ' <- ANGLEBITS ' in line for line in results[0]))
+                self.assertFalse(any('FLOAT' in line or ' <- RADIANS2ANGLEBITS ' in line for line in results[0]))
 
     def test_native_unsized_result_and_scalar_composition(self):
         width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
@@ -43361,7 +43361,7 @@ class AngleBitCastRuntimeTests(unittest.TestCase):
                                    'a = angle[4](bits | bit[4](a));')
         self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
         # Exact bit copying never invokes float-to-angle quantization.
-        self.assertFalse(any(' <- ANGLEBITS ' in line for line in converter))
+        self.assertFalse(any(' <- RADIANS2ANGLEBITS ' in line for line in converter))
 
     def test_empty_loops_validate_register_cast_sources_as_registers(self):
         converter = self.converter('bit[4] bits; angle[4] a; int count = -1; '
@@ -44039,7 +44039,7 @@ class RuntimeAngleShiftTests(unittest.TestCase):
             converter = self.clean('array[float, 2] data = {0.1, 0.2}; int index = 1; '
                                    f'angle[4] result = angle[4](data[index]) << {count};')
             lines = list(converter)
-            self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+            self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
             self.assertFalse(any(' <<= ' in line for line in lines))
 
     def test_executable_negative_literal_checks_are_emitted_and_skippable(self):
@@ -44366,7 +44366,7 @@ class RuntimeAngleBitwiseTests(unittest.TestCase):
     def test_executable_casts_and_array_accesses_are_evaluated_once(self):
         converter = self.clean('''array[float, 2] data = {0.1, 0.2}; int index = 1;
             angle[8] result = angle[4](data[index]) | ~angle[8](data[index] + 0.1);''')
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in converter), 2)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in converter), 2)
 
     def test_failed_emission_releases_owned_storage_without_updating_destination(self):
         converter = self.converter('angle[4] a; angle[8] b; angle[8] result;')
@@ -44435,7 +44435,7 @@ class AngleBitwiseAssignmentTests(unittest.TestCase):
         for operator in ('&=', '|=', '^='):
             converter = self.clean('''angle[4] a; array[float, 2] values = {0.1, 0.2}; int index = 1;
                 ''' + f'a {operator} angle[8](values[index]);')
-            self.assertEqual(sum('<- ANGLEBITS ' in line for line in converter), 1)
+            self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in converter), 1)
 
     def test_invalid_types_and_read_only_targets_are_rejected_on_skipped_paths(self):
         for operator in ('&=', '|=', '^='):
@@ -44920,7 +44920,7 @@ class FloatingAnglePhaseGateTests(unittest.TestCase):
             lines = convert(examples[0])
             self.assertEqual(lines[0], f'QUBITS {qubits}')
             self.assertEqual(lines[-1], 'DO AMPLITUDES')
-            self.assertEqual(sum('<- ANGLEBITS2PHASE ' in line for line in lines), calls)
+            self.assertEqual(sum('<- ANGLEBITS2RADIANS ' in line for line in lines), calls)
 
     def test_all_phase_aliases_use_one_native_call_and_real_phase_gate(self):
         for gate, operands, mnemonic in (('p', 'q[0]', 'U1'), ('phase', 'q[0]', 'U1'),
@@ -44929,10 +44929,10 @@ class FloatingAnglePhaseGateTests(unittest.TestCase):
             for expression in ('A', 'live', 'angle[8](A)', 'angle[8](live)', 'angle[4](radians)'):
                 lines = self.clean(f'angle[4] live = A; float radians = 0.1; '
                                    f'pow(0.5) @ {gate}({expression}) {operands};')
-                self.assertEqual(sum('<- ANGLEBITS2PHASE ' in line for line in lines), 1)
+                self.assertEqual(sum('<- ANGLEBITS2RADIANS ' in line for line in lines), 1)
                 self.assertEqual(sum(line.startswith(mnemonic + ' ') for line in lines), 1)
                 self.assertFalse(any('<- EXP ' in line or '<- ARG ' in line for line in lines))
-                call = next(line for line in lines if '<- ANGLEBITS2PHASE ' in line)
+                call = next(line for line in lines if '<- ANGLEBITS2RADIANS ' in line)
                 width = 8 if expression.startswith('angle[8]') else 4
                 self.assertTrue(call.endswith(f' {width} POW 0.5'), call)
 
@@ -44945,7 +44945,7 @@ class FloatingAnglePhaseGateTests(unittest.TestCase):
                 ('pow(0.5) @ pow(9007199254740993)', 'POW 9007199254740993 POW 0.5'),
                 ('pow(0.5) @ pow(9007199254740993.0)', 'POW 9007199254740992.0 POW 0.5')):
             lines = self.clean(f'negctrl @ {modifiers} @ ctrl @ cp(A) q[3], q[2], q[1], q[0];')
-            call = next(line for line in lines if '<- ANGLEBITS2PHASE ' in line)
+            call = next(line for line in lines if '<- ANGLEBITS2RADIANS ' in line)
             self.assertTrue(call.endswith(' 4 ' + descriptors), call)
             self.assertTrue(any(line.startswith('C3U1 3#0 2 1 0 ') for line in lines), lines)
 
@@ -44961,8 +44961,8 @@ class FloatingAnglePhaseGateTests(unittest.TestCase):
         converter = self.converter(self.prefix + '''array[float, 2] data = {0.1, 0.2}; int index = 1;
             pow(0.5) @ p(angle[8](angle[4](data[index] + 0.1))) q;''')
         lines = list(converter)
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
-        calls = [line for line in lines if '<- ANGLEBITS2PHASE ' in line]
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
+        calls = [line for line in lines if '<- ANGLEBITS2RADIANS ' in line]
         self.assertEqual(len(calls), 1)
         phase = calls[0].split()[1]
         gates = [line for line in lines if line.startswith('U1 ')]
@@ -44978,7 +44978,7 @@ class FloatingAnglePhaseGateTests(unittest.TestCase):
 
     def test_zero_powers_still_emit_and_validate_the_whole_chain(self):
         lines = self.clean('pow(0.0) @ pow(0.5) @ p(angle[4](1e309)) q[0];')
-        self.assertEqual(sum('<- ANGLEBITS ' in line for line in lines), 1)
+        self.assertEqual(sum('<- RADIANS2ANGLEBITS ' in line for line in lines), 1)
         self.assertTrue(any(line.endswith('POW 0.5 POW 0.0') for line in lines))
         self.assertEqual(sum(line.startswith('U1 ') for line in lines), 1)
 

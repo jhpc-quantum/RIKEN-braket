@@ -45,8 +45,8 @@ namespace bra
     case ::bra::classical_function_id::ceiling: return "CEILING";
     case ::bra::classical_function_id::floor: return "FLOOR";
     case ::bra::classical_function_id::mod: return "MOD";
-    case ::bra::classical_function_id::anglebits: return "ANGLEBITS";
-    case ::bra::classical_function_id::anglebits2phase: return "ANGLEBITS2PHASE";
+    case ::bra::classical_function_id::anglebits: return "RADIANS2ANGLEBITS";
+    case ::bra::classical_function_id::anglebits2phase: return "ANGLEBITS2RADIANS";
     }
     throw std::invalid_argument{"unknown classical function identifier"};
   }
@@ -86,6 +86,8 @@ namespace bra
 
   inline auto classical_function_from_name(std::string const& name) -> ::bra::classical_function_id
   {
+    if (name == "ANGLEBITS") return ::bra::classical_function_id::anglebits;
+    if (name == "ANGLEBITS2PHASE") return ::bra::classical_function_id::anglebits2phase;
     for (auto const& signature: classical_function_signatures())
       if (name == classical_function_name(signature.function))
         return signature.function;

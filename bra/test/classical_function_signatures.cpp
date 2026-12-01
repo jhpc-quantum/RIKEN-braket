@@ -21,9 +21,11 @@ int main()
   auto const& signatures = bra::classical_function_signatures();
   require(signatures.size() == 19u);
   require(bra::classical_function_from_name("ANGLEBITS2PHASE") == function::anglebits2phase);
+  require(bra::classical_function_from_name("ANGLEBITS2RADIANS") == function::anglebits2phase);
   require(bra::resolve_classical_function(function::anglebits2phase, {type::unsigned_integer, type::integer}).result_types
           == std::vector<type>{type::real});
   require(bra::classical_function_from_name("ANGLEBITS") == function::anglebits);
+  require(bra::classical_function_from_name("RADIANS2ANGLEBITS") == function::anglebits);
   require(bra::resolve_classical_function(function::anglebits, {type::real, type::integer}).result_types
             == std::vector<type>{type::unsigned_integer});
   for (auto const& operands: {std::vector<type>{}, std::vector<type>{type::real},
