@@ -257,16 +257,23 @@ from UINT arithmetic expressions require matching explicitly sized operands;
 an explicit `uint[n](...)` can establish the source type after a mixed-width
 expression. Shift counts do not determine the shifted UINT's width. Casts
 from supported integer, Boolean, or scalar-bit values to `int[n]` also apply
-the conversion policy. A compile-time float or complex cast uses its real
-component, truncates toward zero after a finite/native-range check, and then
-applies the width conversion. Runtime float/complex-to-`int[n]` casts remain
-unsupported; bra's checked REAL-to-INT conversion can be considered for a
-separate converter extension. Implicit noninteger assignment is not added.
+the conversion policy. Explicit float or complex casts to `int[n]` use the real
+component, truncate toward zero, and require a finite truncated result in the
+native QCX INT range before applying the width conversion. This applies to
+constant and runtime operands, including supported array reads and expressions.
+For example, `int[8](128.9)` yields `-128`, and `int[8](-129.9)` yields `127`.
+At runtime bra reports an error if the checked conversion fails. The imaginary
+component of a complex operand does not affect the result. Implicit float or
+complex assignment to a sized integer remains unsupported.
 
 Runtime conversion snapshots its input and completes before writing the target;
 skipped runtime paths do not execute it. Invalid static types and widths are
 still diagnosed in skipped branches and empty loops. Constant folding and
 runtime conversion use the same integer policy.
+
+`bra/test/qasm2qcx_runtime_real_to_sized_int_numerical.py` executes runtime
+REAL and COMPLEX casts with bra, including native boundaries, narrowing, array
+reads, skipped conversions, and out-of-range or nonfinite inputs.
 
 Signed array element values are not yet normalized, and a narrow signed-array
 read cannot be used as input to a sized signed scalar assignment or cast.
