@@ -270,6 +270,17 @@ class _BuiltinFunctionSignature:
 
 
 @dataclasses.dataclass(frozen=True)
+class _SignedIntegerType:
+    # A native-sized explicit type remains distinct from unsized int.
+    width: int
+    is_sized: bool
+
+    def __post_init__(self) -> None:
+        if self.width <= 0:
+            raise ValueError('signed integer width must be positive')
+
+
+@dataclasses.dataclass(frozen=True)
 class _UnsignedIntegerType:
     # Keep specified and target-defined widths distinct even when both use
     # the same number of bits. All runtime storage will use native QCX UINT.
@@ -1063,6 +1074,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__source_identifiers: set[str] = set()
         self.__classical_source_types: dict[str, ast.QASMNode] = {}
         self.__constant_source_types: dict[str, ast.QASMNode] = {}
+        # Capture signed declaration widths in declaration scope, before a
+        # later loop binding can shadow a width constant.
+        self.__signed_declaration_types: dict[str, _SignedIntegerType] = {}
         self.__array_source_sizes: dict[str, int] = {}
         self.__array_element_signatures: dict[str, tuple] = {}
         self.__bit_register_source_sizes: dict[str, int] = {}
@@ -1822,6 +1836,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             source_type = source_type.base_type
         if not isinstance(source_type, ast.IntType) or source_type.size is None:
             return True
+        if not isinstance(expression, ast.Cast):
+            name = (expression.collection.name if isinstance(expression, ast.IndexExpression)
+                    else self.__operand_name(expression))
+            captured = self.__signed_declaration_types.get(name)
+            if captured is not None:
+                return captured.width == ctypes.sizeof(ctypes.c_int) * 8
         if isinstance(expression, ast.Cast):
             names = self.__loop_bound_names(source_type.size)
             active = set(iterators or ()) | {name for scope in self.__loop_bindings for name in scope}
@@ -6278,6 +6298,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __loop_cast_info(
             self, expression: ast.Cast, iterators: set[str] | dict[str, ValueType] | None
             ) -> tuple[ValueType, bool]:
+        if isinstance(expression.type, ast.IntType):
+            self.__signed_integer_type(expression.type, iterators)
         uint_info = self.__uint_bit_cast_info(expression, iterators)
         if uint_info is not None:
             return uint_info.result_type, uint_info.runtime
@@ -6587,6 +6609,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_loop_header(
             self, statement: ast.ForInLoop,
             iterators: set[str] | dict[str, ValueType] | None = None) -> None:
+        if isinstance(statement.type, ast.IntType):
+            self.__signed_integer_type(statement.type, iterators)
         if self.__runtime_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
             return
         if self.__static_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
@@ -7004,6 +7028,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(element, (ast.QASMNode, list)):
                     self.__validate_bitwise_types(element, iterators)
             return
+        if isinstance(node, ast.Cast) and isinstance(node.type, ast.IntType):
+            self.__signed_integer_type(node.type, iterators)
         # Nested for bodies need their own typed iterator scope and are checked
         # by __validate_loop_body. Never invent values for an empty loop.
         if isinstance(node, ast.ForInLoop):
@@ -8660,6 +8686,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def visit_Cast(self, expression: ast.Cast) -> None:
         if self.__expression_kind is None:
             return
+
+        if isinstance(expression.type, ast.IntType):
+            self.__signed_integer_type(expression.type)
 
         uint_info = self.__uint_bit_cast_info(expression)
         if uint_info is not None:
@@ -11276,7 +11305,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         variable_type = statement.type
         variable_name = statement.identifier.name
+        signed_type = self.__signed_integer_type(variable_type) if isinstance(variable_type, ast.IntType) else None
         self.__register_source_identifier(variable_name)
+        if signed_type is not None:
+            self.__signed_declaration_types[variable_name] = signed_type
         if isinstance(variable_type, ast.AngleType):
             self.__declare_constant_angle(statement)
             return
@@ -12474,6 +12506,39 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for temporary in self.__used_temporary_variables - previous_used:
                 self.__release_temporary_variable(temporary)
 
+    def __signed_integer_type(
+            self, variable_type: ast.IntType,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _SignedIntegerType:
+        native_width = ctypes.sizeof(ctypes.c_int) * 8
+        if variable_type.size is None:
+            return _SignedIntegerType(native_width, False)
+        names = self.__loop_bound_names(variable_type.size)
+        iterator_names = set(iterators or ()) | {name for scope in self.__loop_bindings for name in scope}
+        if names & iterator_names:
+            raise InvalidDeclarationException('INT width must be a constant integer, not a loop iterator')
+        value_type, runtime = self.__loop_expression_info(variable_type.size)
+        if value_type not in (ValueType.INT, ValueType.UINT) or runtime:
+            raise InvalidDeclarationException('INT width must be a constant integer')
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        try:
+            self.__expression_kind = ExpressionKind.CONST_ARITHMETIC
+            self.__value = self.__value_type = self.__value_kind = None
+            self.__evaluate_constant = True
+            self.visit(variable_type.size)
+            if self.__value_kind != ValueKind.LITERAL or self.__value_type not in (ValueType.INT, ValueType.UINT):
+                raise InvalidDeclarationException('INT width must be a constant integer')
+            width = int(self.__value)
+            if width <= 0:
+                raise InvalidDeclarationException('INT width must be positive')
+            if width > native_width:
+                raise UnsupportedOpenQASMError(
+                    f'INT width {width} exceeds native QCX INT width {native_width}')
+            return _SignedIntegerType(width, True)
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
+
     def __unsigned_integer_type(
             self, variable_type: ast.UintType,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _UnsignedIntegerType:
@@ -13554,9 +13619,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def visit_ClassicalDeclaration(self, statement: ast.ClassicalDeclaration) -> None:
         if self.__is_initialization_process:
-            self.__register_source_identifier(statement.identifier.name)
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)
                          else statement.type)
+            signed_type = self.__signed_integer_type(base_type) if isinstance(base_type, ast.IntType) else None
+            self.__register_source_identifier(statement.identifier.name)
+            if signed_type is not None:
+                self.__signed_declaration_types[statement.identifier.name] = signed_type
             if isinstance(base_type, ast.UintType):
                 # Scalar and array element widths are resolved once, before
                 # a later loop iterator can shadow their dimension constants.
