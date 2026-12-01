@@ -17272,6 +17272,13 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
             with self.subTest(body=body):
                 convert('OPENQASM 3.0; int[8] a = 0; float f = 1.5; ' + body)
 
+    def test_runtime_real_casts_validate_types_and_widths(self) -> None:
+        for source in ('int n = 8; float f = 1.5; int a = int[n](f);',
+                       'float f = 1.5; int a = int[9999](f);',
+                       'bit[8] b; int a = int[4](b);'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + source)
+
     def test_constant_real_cast_checks_native_range_before_narrowing(self) -> None:
         lines = convert('''OPENQASM 3.0; const int[8] C = int[8](128.9);
             int a = C; int b = int[8](-129.9);''')
