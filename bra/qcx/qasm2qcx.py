@@ -6298,6 +6298,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __loop_cast_info(
             self, expression: ast.Cast, iterators: set[str] | dict[str, ValueType] | None
             ) -> tuple[ValueType, bool]:
+        if isinstance(expression.type, ast.IntType):
+            self.__signed_integer_type(expression.type, iterators)
         uint_info = self.__uint_bit_cast_info(expression, iterators)
         if uint_info is not None:
             return uint_info.result_type, uint_info.runtime
@@ -6607,6 +6609,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_loop_header(
             self, statement: ast.ForInLoop,
             iterators: set[str] | dict[str, ValueType] | None = None) -> None:
+        if isinstance(statement.type, ast.IntType):
+            self.__signed_integer_type(statement.type, iterators)
         if self.__runtime_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
             return
         if self.__static_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
@@ -7024,6 +7028,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(element, (ast.QASMNode, list)):
                     self.__validate_bitwise_types(element, iterators)
             return
+        if isinstance(node, ast.Cast) and isinstance(node.type, ast.IntType):
+            self.__signed_integer_type(node.type, iterators)
         # Nested for bodies need their own typed iterator scope and are checked
         # by __validate_loop_body. Never invent values for an empty loop.
         if isinstance(node, ast.ForInLoop):
@@ -8680,6 +8686,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def visit_Cast(self, expression: ast.Cast) -> None:
         if self.__expression_kind is None:
             return
+
+        if isinstance(expression.type, ast.IntType):
+            self.__signed_integer_type(expression.type)
 
         uint_info = self.__uint_bit_cast_info(expression)
         if uint_info is not None:

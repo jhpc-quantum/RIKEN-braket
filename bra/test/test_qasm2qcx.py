@@ -17201,6 +17201,57 @@ class SignedIntegerDeclarationWidthTests(unittest.TestCase):
         self.assertIn('LET V1:1 := -129', lines)
 
 
+class SignedIntegerCastAndLoopWidthTests(unittest.TestCase):
+    def test_cast_widths_in_ordinary_and_skipped_paths(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        for expression in ('1', 'N', str(width)):
+            for body in (f'out = int[{expression}](3);',
+                         f'if (false) {{ out = int[{expression}](3); }}',
+                         f'for int i in [1:0] {{ out = int[{expression}](3); }}'):
+                with self.subTest(body=body):
+                    convert('OPENQASM 3.0; const int N = 8; int out; ' + body)
+        for expression in ('ZERO', 'runtime', 'true', str(width + 1)):
+            for body in (f'out = int[{expression}](3);',
+                         f'if (false) {{ out = int[{expression}](3); }}',
+                         f'for int i in [1:0] {{ out = int[{expression}](3); }}'):
+                with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    convert('OPENQASM 3.0; const int ZERO = 0; int runtime = 8; int out; ' + body)
+        for declaration in ('bool result', 'const bool result'):
+            with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert(f'OPENQASM 3.0; {declaration} = false && bool(int[{width + 1}](1));')
+
+    def test_loop_widths_for_ranges_sets_arrays_and_empty_nesting(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        prefix = 'OPENQASM 3.0; const int N = 8; int runtime = 8; array[int, 2] a = {1, 2}; '
+        for expression in ('1', 'N', str(width)):
+            for source in ('[0:1]', '{1, 2}', 'a'):
+                with self.subTest(expression=expression, source=source):
+                    convert(prefix + f'for int[{expression}] item in {source} {{ }}')
+        for expression in ('runtime', 'true', str(width + 1)):
+            for body in (f'for int[{expression}] item in [0:1] {{ }}',
+                         f'for int[{expression}] item in a {{ }}',
+                         f'for int outer in [1:0] {{ for int[{expression}] item in [0:1] {{ }} }}'):
+                with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    convert(prefix + body)
+
+    def test_iterator_shadowing_in_widths(self) -> None:
+        prefix = 'OPENQASM 3.0; const int N = 8; int out; '
+        # A loop's own type is resolved before that iterator is introduced.
+        convert(prefix + 'for int[N] N in [0:1] { out = N; }')
+        for body in ('for int N in [0:1] { out = int[N](1); }',
+                     'for int N in [1:0] { out = int[N](1); }',
+                     'for int N in [1:0] { for int[N] i in [0:1] { } }'):
+            with self.subTest(body=body), self.assertRaisesRegex(
+                    qasm2qcx.InvalidDeclarationException, 'loop iterator'):
+                convert(prefix + body)
+
+    def test_existing_signed_cast_semantics_are_unchanged(self) -> None:
+        lines = convert('OPENQASM 3.0; int[8] a = int[8](128);')
+        self.assertIn('LET A1 := 128', lines)
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'fixed-width signed cast'):
+            convert('OPENQASM 3.0; uint[8] u=255; int[8] a=int[8](u);')
+
+
 class NativeUnsignedExpressionTests(unittest.TestCase):
     def test_native_constants_keep_full_unsigned_range(self) -> None:
         maximum = qasm2qcx.QASM2QCXConverter.QCX_UINT_MAX
