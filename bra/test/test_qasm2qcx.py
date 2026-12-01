@@ -17199,8 +17199,27 @@ class SignedScalarConversionFoundationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 emit('X1', qasm2qcx.ValueType.INT, bad)
         with self.assertRaises(ValueError):
-            emit('X1', qasm2qcx.ValueType.FLOAT, info)
+            emit('X1', qasm2qcx.ValueType.ANGLE, info)
         self.assertEqual(used, set())
+
+    def test_real_and_complex_foundation_checks_before_narrowing(self) -> None:
+        for source_type, source in ((qasm2qcx.ValueType.FLOAT, ':INT:F1'),
+                                    (qasm2qcx.ValueType.COMPLEX, ':INT::REAL:Z1')):
+            with self.subTest(source_type=source_type):
+                c = UnsignedIntegerFoundationTests().converter('float f; complex z;')
+                emit = c._QASM2QCXConverter__emit_signed_scalar_conversion
+                used = c._QASM2QCXConverter__used_temporary_variables
+                lines = c._QASM2QCXConverter__qcx_lines
+                before = len(lines)
+                result = emit('F1' if source_type == qasm2qcx.ValueType.FLOAT else 'Z1',
+                              source_type, qasm2qcx._SignedIntegerType(8, True))
+                emitted = [line for line in lines[before:] if not line.startswith('VAR ')]
+                self.assertIn(source, emitted[0])
+                self.assertEqual(sum(source in line for line in emitted), 1)
+                self.assertTrue(any(' &= 255' in line for line in emitted[1:]))
+                self.assertEqual(used, {result})
+                c._QASM2QCXConverter__release_temporary_variable(result)
+                self.assertEqual(used, set())
 
 
 class SizedSignedScalarAssignmentTests(unittest.TestCase):
@@ -17228,11 +17247,37 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
                     convert('OPENQASM 3.0; int[8] a = 1; int out; ' + wrapper.format(body))
 
     def test_runtime_real_and_complex_sources_fail_without_unsafe_conversion(self) -> None:
-        for body in ('a = f;', 'a = int[8](f);', 'a = int[8](z);'):
+        for body in ('a = f;', 'a = z;'):
             for wrapper in ('{}', 'if (false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; int[8] a = 0; float f = 1.5; '
                             'complex z = 1.0im; ' + wrapper.format(body))
+
+    def test_runtime_real_and_complex_explicit_casts(self) -> None:
+        for source, expected in (('f', ':INT:F1'), ('z', ':INT::REAL:Z1')):
+            with self.subTest(source=source):
+                c = UnsignedIntegerFoundationTests().converter(
+                    f'float f = 128.9; complex z = 1.0im; int[8] a = int[8]({source});')
+                lines = list(c)
+                checked = next(i for i, line in enumerate(lines) if expected in line)
+                destination = next(i for i, line in enumerate(lines) if line.startswith('LET A1 :='))
+                self.assertLess(checked, destination)
+                self.assertEqual(sum(expected in line for line in lines), 1)
+                self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_runtime_real_casts_in_guarded_paths_and_loop_bounds(self) -> None:
+        for body in ('if (false) { a = int[8](f); }',
+                     'for int i in [1:0] { a = int[8](f); }',
+                     'for int i in [0:int[8](f)] { a = 1; }'):
+            with self.subTest(body=body):
+                convert('OPENQASM 3.0; int[8] a = 0; float f = 1.5; ' + body)
+
+    def test_runtime_real_casts_validate_types_and_widths(self) -> None:
+        for source in ('int n = 8; float f = 1.5; int a = int[n](f);',
+                       'float f = 1.5; int a = int[9999](f);',
+                       'bit[8] b; int a = int[4](b);'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + source)
 
     def test_constant_real_cast_checks_native_range_before_narrowing(self) -> None:
         lines = convert('''OPENQASM 3.0; const int[8] C = int[8](128.9);

@@ -6382,8 +6382,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__validate_signed_uint_cast_width(signed_type, uint_type)
                 self.__validate_signed_uint_cast_expression(expression.argument, signed_type, iterators)
                 return ValueType.INT, runtime
-            if operand_type in (ValueType.FLOAT, ValueType.COMPLEX) and not runtime:
-                return ValueType.INT, False
+            if operand_type in (ValueType.FLOAT, ValueType.COMPLEX):
+                return ValueType.INT, runtime
             if operand_type not in (ValueType.INT, ValueType.BOOL, ValueType.BIT):
                 raise UnsupportedOpenQASMError('sized signed cast requires a supported integer value')
         if operand_type == ValueType.BIT_REGISTER:
@@ -8822,6 +8822,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         else:
                             self.__value = 0
                         self.__value_type, self.__value_kind = ValueType.INT, ValueKind.LITERAL
+                    elif value_type in (ValueType.FLOAT, ValueType.COMPLEX):
+                        result = self.__emit_signed_scalar_conversion(str(value), value_type, signed_type)
+                        self.__value, self.__value_type, self.__value_kind = result, ValueType.INT, ValueKind.TEMPORARY
+                        previous_used.add(result)
                     elif value_type not in (ValueType.INT, ValueType.BOOL, ValueType.BIT):
                         raise UnsupportedOpenQASMError('sized signed cast requires a supported integer value')
                     elif value_kind == ValueKind.LITERAL:
@@ -12715,15 +12719,21 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_signed_scalar_conversion(
             self, operand: str, operand_type: ValueType,
             signed_type: _SignedIntegerType) -> str:
-        """Return an owned INT temporary after snapshotting an integer operand."""
+        """Return an owned sized INT temporary after checked conversion and snapshotting."""
         native_width = ctypes.sizeof(ctypes.c_int) * 8
         if not signed_type.is_sized or signed_type.width > native_width:
             raise ValueError('signed scalar conversion requires a supported sized INT')
-        if operand_type not in (ValueType.INT, ValueType.UINT):
-            raise ValueError('signed scalar conversion requires an INT or UINT operand')
+        if operand_type not in (ValueType.INT, ValueType.UINT, ValueType.FLOAT, ValueType.COMPLEX):
+            raise ValueError('signed scalar conversion requires an INT, UINT, FLOAT, or COMPLEX operand')
         owned: set[str] = set()
         result = None
         try:
+            if operand_type in (ValueType.FLOAT, ValueType.COMPLEX):
+                converted = self.__add_new_temporary_variable(ValueType.INT)
+                owned.add(converted)
+                source = f':REAL:{operand}' if operand_type == ValueType.COMPLEX else operand
+                self.__qcx_lines.append(f'LET {converted} := :INT:{source}')
+                operand, operand_type = converted, ValueType.INT
             result = self.__add_new_temporary_variable(ValueType.INT, signed_type=signed_type)
             owned.add(result)
             bits = self.__add_new_temporary_variable(ValueType.UINT)
