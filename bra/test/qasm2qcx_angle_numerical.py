@@ -157,7 +157,7 @@ class BackendTests(unittest.TestCase):
                        'angle[4] out = angle[4](1e309);', 'angle[4] out = -1e309;'):
             result = self.execute(self.program(source))
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('ANGLEBITS', result.stderr)
+            self.assertIn('RADIANS2ANGLEBITS', result.stderr)
             self.assertIn('nonfinite', result.stderr)
             self.assertEqual(result.stdout, '')
             type(self).checked += 1

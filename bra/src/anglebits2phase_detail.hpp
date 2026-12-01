@@ -42,7 +42,7 @@ namespace bra
       integer const magnitude = value.numerator < 0 ? -value.numerator : value.numerator;
       if (value.denominator_power >= max_exact_bits
           or (magnitude != 0 and boost::multiprecision::msb(magnitude) >= max_exact_bits))
-        throw std::length_error{"ANGLEBITS2PHASE exact arithmetic exceeds 65536 bits"};
+        throw std::length_error{"ANGLEBITS2RADIANS exact arithmetic exceeds 65536 bits"};
     }
 
     inline void principal(dyadic& value)
@@ -88,7 +88,7 @@ namespace bra
     inline auto decode_exponent(std::string const& token) -> dyadic
     {
       if (token.size() > max_literal_chars)
-        throw std::length_error{"ANGLEBITS2PHASE exponent exceeds 4096 characters"};
+        throw std::length_error{"ANGLEBITS2RADIANS exponent exceeds 4096 characters"};
       auto position = std::size_t{0u};
       auto negative = false;
       if (position < token.size() and (token[position] == '+' or token[position] == '-'))
@@ -119,11 +119,11 @@ namespace bra
           // Saturate only the decimal scale, after checking every character.
           decimal_exponent = std::min(100000, decimal_exponent * 10 + token[position++] - '0');
         }
-        if (position == start) throw std::invalid_argument{"ANGLEBITS2PHASE invalid exponent literal: " + token};
+        if (position == start) throw std::invalid_argument{"ANGLEBITS2RADIANS invalid exponent literal: " + token};
         if (exponent_negative) decimal_exponent = -decimal_exponent;
       }
       if (digits.empty() or position != token.size())
-        throw std::invalid_argument{"ANGLEBITS2PHASE invalid/nonfinite exponent literal: " + token};
+        throw std::invalid_argument{"ANGLEBITS2RADIANS invalid/nonfinite exponent literal: " + token};
       auto result = dyadic{0, 0u};
       if (not point and not scientific) result.numerator = decimal_integer(digits);
       else
@@ -132,7 +132,7 @@ namespace bra
         if (first == std::string::npos) return result;
         decimal_exponent -= after_point;
         auto const decimal_size = decimal_exponent + static_cast<int>(digits.size() - first);
-        if (decimal_size > 309) throw std::domain_error{"ANGLEBITS2PHASE nonfinite binary64 exponent"};
+        if (decimal_size > 309) throw std::domain_error{"ANGLEBITS2RADIANS nonfinite binary64 exponent"};
         if (decimal_size < -324) return result;
         auto numerator = decimal_integer(digits);
         integer denominator = 1;
@@ -144,7 +144,7 @@ namespace bra
         if (result.numerator != 0
             and static_cast<int>(boost::multiprecision::msb(result.numerator))
                 - static_cast<int>(result.denominator_power) > 1023)
-          throw std::domain_error{"ANGLEBITS2PHASE nonfinite binary64 exponent"};
+          throw std::domain_error{"ANGLEBITS2RADIANS nonfinite binary64 exponent"};
       }
       if (negative) result.numerator = -result.numerator;
       check_size(result);
@@ -181,15 +181,15 @@ namespace bra
     for (; position < descriptors.size(); ++position)
     {
       if (chain->factors.size() >= max_modifiers)
-        throw std::length_error{"ANGLEBITS2PHASE chain exceeds 1024 modifiers"};
+        throw std::length_error{"ANGLEBITS2RADIANS chain exceeds 1024 modifiers"};
       auto const name = uppercase(descriptors[position]);
       if (name == "INV") chain->factors.push_back({-1, 0u});
       else if (name == "POW")
       {
-        if (++position == descriptors.size()) throw std::invalid_argument{"ANGLEBITS2PHASE POW requires an exponent"};
+        if (++position == descriptors.size()) throw std::invalid_argument{"ANGLEBITS2RADIANS POW requires an exponent"};
         chain->factors.push_back(decode_exponent(descriptors[position]));
       }
-      else throw std::invalid_argument{"ANGLEBITS2PHASE unknown modifier: " + descriptors[position]};
+      else throw std::invalid_argument{"ANGLEBITS2RADIANS unknown modifier: " + descriptors[position]};
     }
     return chain;
   }

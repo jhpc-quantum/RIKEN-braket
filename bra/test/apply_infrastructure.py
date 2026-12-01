@@ -23,6 +23,19 @@ def main():
         return subprocess.run([str(bra)], input=program, text=True, capture_output=True, timeout=10)
 
     setup = 'QUBITS 1\nVAR R REAL\nVAR N INT\nLET R := 2.0\n'
+    # Both historical spellings execute the same operations as the new names.
+    for bits_name, radians_name in (('ANGLEBITS', 'ANGLEBITS2PHASE'),
+                                    ('RADIANS2ANGLEBITS', 'ANGLEBITS2RADIANS')):
+        result = run(f'''QUBITS 1
+VAR U UINT
+VAR R REAL
+APPLY U <- {bits_name} :REAL:0.0 2
+APPLY R <- {radians_name} U 2
+PRINTLN U
+PRINTLN R
+''')
+        if result.returncode or result.stdout.split() != ['0', '0']:
+            raise RuntimeError(f'angle conversion aliases failed: {result}')
     # Known function calls on skipped classical paths must not resolve invalid
     # operands, destination indices, counts, or types.
     for jump in ('JUMP DONE', 'JUMPIF DONE N == 0'):
@@ -43,7 +56,7 @@ APPLY R:N:999 <- ARCTAN nonexistent
 APPLY R:N:999 <- CEILING nonexistent
 APPLY R:N:999 <- FLOOR nonexistent
 APPLY R:N:999 <- MOD nonexistent R:N:999
-APPLY R:N:999 <- ANGLEBITS2PHASE nonexistent R:N:999 INV POW 0.5
+APPLY R:N:999 <- ANGLEBITS2RADIANS nonexistent R:N:999 INV POW 0.5
 @DONE
 PRINTLN R
 ''')
@@ -68,35 +81,35 @@ PRINTLN R
     for suffix in ('INV extra', 'POW', 'POW N', 'POW 0 POW NaN', 'POW 1e9999',
                    'HALF HALF', 'HALF NEG_HALF', 'INV HALF', 'POW 2 NEG_HALF',
                    'POW ' + '0' * 4097, 'INV ' * 1025):
-        instruction = 'APPLY R <- ANGLEBITS2PHASE missing missing ' + suffix
+        instruction = 'APPLY R <- ANGLEBITS2RADIANS missing missing ' + suffix
         result = run(setup + f'JUMP DONE\n{instruction}\n@DONE\n')
-        if result.returncode == 0 or 'APPLY R <- ANGLEBITS2PHASE' not in result.stderr:
+        if result.returncode == 0 or 'APPLY R <- ANGLEBITS2RADIANS' not in result.stderr:
             raise RuntimeError(f'invalid skipped descriptor accepted: {result}')
-    for instruction in ('APPLY R <- ANGLEBITS2PHASE missing',
-                        'APPLY R R <- ANGLEBITS2PHASE missing missing'):
+    for instruction in ('APPLY R <- ANGLEBITS2RADIANS missing',
+                        'APPLY R R <- ANGLEBITS2RADIANS missing missing'):
         result = run(setup + f'JUMP DONE\n{instruction}\n@DONE\n')
         if result.returncode == 0 or instruction.upper() not in result.stderr:
-            raise RuntimeError(f'invalid ANGLEBITS2PHASE shape accepted: {result}')
+            raise RuntimeError(f'invalid ANGLEBITS2RADIANS shape accepted: {result}')
 
     result = run(setup + '''VAR U UINT
 LET U := 4
 apply r <- anglebits2phase u 3 inv pow 0.5
 PRINTLN R
-APPLY R <- ANGLEBITS2PHASE :UINT:4 :INT:3 POW 0.5 INV
+APPLY R <- ANGLEBITS2RADIANS :UINT:4 :INT:3 POW 0.5 INV
 PRINTLN R
-APPLY R <- ANGLEBITS2PHASE U 3 POW 2 POW 0.5
+APPLY R <- ANGLEBITS2RADIANS U 3 POW 2 POW 0.5
 PRINTLN R
 ''')
     if result.returncode or len(result.stdout.splitlines()) != 3:
-        raise RuntimeError(f'ANGLEBITS2PHASE CLI failed: {result}')
+        raise RuntimeError(f'ANGLEBITS2RADIANS CLI failed: {result}')
     for actual, expected in zip(map(float, result.stdout.splitlines()), (math.pi / 2, -math.pi / 2, 0)):
         if not math.isclose(actual, expected, rel_tol=1e-5, abs_tol=1e-7):
-            raise RuntimeError(f'ANGLEBITS2PHASE CLI phase: {actual} != {expected}')
+            raise RuntimeError(f'ANGLEBITS2RADIANS CLI phase: {actual} != {expected}')
 
     result = run(setup + '''
 apply r <- anglebits2phase :UINT:3 :INT:2 half pow 2 pow 0.5
 PRINTLN R
-APPLY R <- ANGLEBITS2PHASE :UINT:3 :INT:2 NEG_HALF POW 2 POW 0.5
+APPLY R <- ANGLEBITS2RADIANS :UINT:3 :INT:2 NEG_HALF POW 2 POW 0.5
 PRINTLN R
 ''')
     if result.returncode or len(result.stdout.splitlines()) != 2:
@@ -108,13 +121,13 @@ PRINTLN R
     document = (pathlib.Path(__file__).parents[2] / 'docs' / 'bra.md').read_text()
     examples = re.findall(r'<!-- anglebits2phase-example -->\s*```text\n(.*?)\n```', document, flags=re.DOTALL)
     if len(examples) != 1:
-        raise RuntimeError('expected one documented ANGLEBITS2PHASE example')
+        raise RuntimeError('expected one documented ANGLEBITS2RADIANS example')
     result = run(examples[0] + '\n')
     if result.returncode or len(result.stdout.splitlines()) != 3:
-        raise RuntimeError(f'documented ANGLEBITS2PHASE example failed: {result}')
+        raise RuntimeError(f'documented ANGLEBITS2RADIANS example failed: {result}')
     for actual, expected in zip(map(float, result.stdout.splitlines()), (math.pi / 2, -math.pi / 2, 0)):
         if not math.isclose(actual, expected, rel_tol=1e-5, abs_tol=1e-7):
-            raise RuntimeError(f'documented ANGLEBITS2PHASE phase: {actual} != {expected}')
+            raise RuntimeError(f'documented ANGLEBITS2RADIANS phase: {actual} != {expected}')
 
     result = run(setup + 'apply r <- exp r\nPRINTLN R\n')
     if result.returncode != 0 or not math.isclose(float(result.stdout.strip()), math.exp(2), rel_tol=1e-5):

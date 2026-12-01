@@ -239,7 +239,7 @@ namespace bra
       auto operand_count = operands.size();
       if (function == ::bra::classical_function_id::anglebits2phase)
       {
-        if (operand_count < 2u) throw std::invalid_argument{"wrong operand count for ANGLEBITS2PHASE"};
+        if (operand_count < 2u) throw std::invalid_argument{"wrong operand count for ANGLEBITS2RADIANS"};
         if (not phase_chain)
           phase_chain = ::bra::parse_anglebits2phase_chain({operands.begin() + 2, operands.end()});
         operand_count = 2u;

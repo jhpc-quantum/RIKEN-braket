@@ -946,7 +946,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     MAX_GATE_DEFINITION_OUTPUT_LINES = 100000
     MAX_GATE_DEFINITION_EXPANSION_STEPS = 100000
     MAX_GATE_DEFINITION_NESTING = 128
-    # Keep literal instruction metadata within bra's ANGLEBITS2PHASE limits.
+    # Keep literal instruction metadata within bra's ANGLEBITS2RADIANS limits.
     MAX_ANGLE_PHASE_MODIFIERS = 1024
     MAX_ANGLE_PHASE_LITERAL_CHARS = 4096
     default_gates_qcx_map: dict[str, str] = {'U': 'U3'}
@@ -3697,7 +3697,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             count += 1
             if count > cls.MAX_ANGLE_PHASE_MODIFIERS:
                 raise UnsupportedOpenQASMError(
-                    f'ANGLEBITS2PHASE chain exceeds {cls.MAX_ANGLE_PHASE_MODIFIERS} modifiers')
+                    f'ANGLEBITS2RADIANS chain exceeds {cls.MAX_ANGLE_PHASE_MODIFIERS} modifiers')
             if modifier.kind == ast.GateModifierName.inv:
                 descriptors.append('INV')
                 continue
@@ -3708,10 +3708,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 # str preserves integer factors beyond binary64/native INT.
                 literal = repr(modifier.argument) if isinstance(modifier.argument, float) else str(modifier.argument)
             except ValueError as error:
-                raise UnsupportedOpenQASMError('ANGLEBITS2PHASE exponent literal exceeds host serialization limits') from error
+                raise UnsupportedOpenQASMError('ANGLEBITS2RADIANS exponent literal exceeds host serialization limits') from error
             if len(literal) > cls.MAX_ANGLE_PHASE_LITERAL_CHARS:
                 raise UnsupportedOpenQASMError(
-                    f'ANGLEBITS2PHASE exponent exceeds {cls.MAX_ANGLE_PHASE_LITERAL_CHARS} characters')
+                    f'ANGLEBITS2RADIANS exponent exceeds {cls.MAX_ANGLE_PHASE_LITERAL_CHARS} characters')
             descriptors.extend(('POW', literal))
         return tuple(descriptors)
 
@@ -3722,7 +3722,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         with self.__captured_angle_bits(expression) as (snapshot, angle_type):
             phase = self.__add_new_temporary_variable(ValueType.FLOAT)
             self.__qcx_lines.append(
-                f'APPLY {phase} <- ANGLEBITS2PHASE {snapshot} {angle_type.width} {" ".join(descriptors)}')
+                f'APPLY {phase} <- ANGLEBITS2RADIANS {snapshot} {angle_type.width} {" ".join(descriptors)}')
             yield phase
 
     def __constant_angle_gate_value(
@@ -4174,7 +4174,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 minus = self.__add_new_temporary_variable(ValueType.FLOAT)
                 for destination, selector in ((plus, 'NEG_HALF'), (minus, 'HALF')):
                     self.__qcx_lines.append(
-                        f'APPLY {destination} <- ANGLEBITS2PHASE {snapshot} {angle_type.width} '
+                        f'APPLY {destination} <- ANGLEBITS2RADIANS {snapshot} {angle_type.width} '
                         f'{selector} {" ".join(descriptors)}')
                 yield plus, minus
             return
@@ -12628,7 +12628,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 operand = str(value)
                 if value_kind == ValueKind.LITERAL and not math.isfinite(float(value)):
                     operand = '+nan' if math.isnan(float(value)) else '-inf' if float(value) < 0 else '+inf'
-                self.__qcx_lines.append(f'APPLY {result} <- ANGLEBITS :REAL:{operand} {angle_type.width}')
+                self.__qcx_lines.append(f'APPLY {result} <- RADIANS2ANGLEBITS :REAL:{operand} {angle_type.width}')
             else:
                 self.__qcx_lines.append(f'LET {result} := {value}')
                 difference = angle_type.width - source_angle_type.width

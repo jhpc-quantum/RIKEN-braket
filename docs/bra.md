@@ -257,7 +257,7 @@ general expressions are operands; use temporary variables for intermediate
 results. Destinations are mutable classical variables or indexed elements,
 not literals, casts, or built-in constants.
 
-`ANGLEBITS2PHASE` additionally accepts an optional literal half-angle selector
+`ANGLEBITS2RADIANS` additionally accepts an optional literal half-angle selector
 and `INV`/`POW` chain after its two typed operands. These are instruction metadata;
 their grammar and precision rules are described below.
 
@@ -282,8 +282,8 @@ their grammar and precision rules are described below.
 | `FLOOR` | `REAL` | `REAL` |
 | `MOD` | `REAL`, `REAL` | `REAL` |
 | `COMPLEX` | `REAL`, `REAL` | `COMPLEX` |
-| `ANGLEBITS` | `REAL`, `INT` | `UINT` |
-| `ANGLEBITS2PHASE` | `UINT`, `INT`, followed by optional literal descriptors | `REAL` |
+| `RADIANS2ANGLEBITS` | `REAL`, `INT` | `UINT` |
+| `ANGLEBITS2RADIANS` | `UINT`, `INT`, followed by optional literal descriptors | `REAL` |
 
 Only operand types select an overload. Destination types must then match the
 result types exactly; they never select an overload. There is no implicit
@@ -488,8 +488,11 @@ Final subnormal results may still flush to signed zero according to the existing
 underflow environment, and operands already flushed by earlier arithmetic cannot
 be recovered. No compiler options or floating-point control modes are changed.
 
-`ANGLEBITS` converts a finite radian value to an unsigned fixed-point angle bit
-pattern: `APPLY BITS <- ANGLEBITS RADIANS WIDTH`. Its signature is
+`ANGLEBITS` and `ANGLEBITS2PHASE` remain accepted as compatibility aliases for
+`RADIANS2ANGLEBITS` and `ANGLEBITS2RADIANS`, respectively.
+
+`RADIANS2ANGLEBITS` converts a finite radian value to an unsigned fixed-point angle bit
+pattern: `APPLY BITS <- RADIANS2ANGLEBITS RADIANS WIDTH`. Its signature is
 `(REAL, INT) -> UINT`, with width in `[1, native UINT width]`. It does not declare
 a native ANGLE storage type. A stored result `m` represents a fraction
 `m / 2^WIDTH` of a full turn.
@@ -500,7 +503,7 @@ with ties to even, and wraps modulo `2^WIDTH`. Negative inputs and rounding
 across the full-turn boundary wrap naturally. Integer significand arithmetic
 avoids a prematurely rounded floating-point quotient, including for huge finite
 values. Both signs of zero produce zero. Invalid widths and nonfinite inputs
-are errors, leave the destination unchanged, and identify `ANGLEBITS` in the
+are errors, leave the destination unchanged, and identify `RADIANS2ANGLEBITS` in the
 diagnostic. Calls do not change rounding direction or floating-point controls.
 
 `bra/test/classical_function_angle_numerical.py` compares the kernel with an
@@ -509,11 +512,11 @@ release, and mixed-release modes; `--sanitize` adds UBSan. It covers rounding
 ties and adjacent inputs, wraparound, huge values, stored subnormals, invalid
 inputs, and preservation of floating-point controls.
 
-`ANGLEBITS2PHASE` evaluates ordered powers and inversions of a fixed-point
+`ANGLEBITS2RADIANS` evaluates ordered powers and inversions of a fixed-point
 angle and returns its principal phase in radians:
 
 ```text
-APPLY RESULT <- ANGLEBITS2PHASE BITS WIDTH [HALF | NEG_HALF] [INV | POW exponent]...
+APPLY RESULT <- ANGLEBITS2RADIANS BITS WIDTH [HALF | NEG_HALF] [INV | POW exponent]...
 ```
 
 `BITS` must be a `UINT` in `[0, 2^WIDTH)` and `WIDTH` an `INT` in
@@ -530,8 +533,8 @@ before any `INV` or `POW`. It is case-insensitive and does not count toward
 the modifier limit. For example, with `BITS = 3` and `WIDTH = 2`:
 
 ```text
-APPLY PLUS <- ANGLEBITS2PHASE BITS WIDTH HALF POW 2 POW 0.5
-APPLY MINUS <- ANGLEBITS2PHASE BITS WIDTH NEG_HALF POW 2 POW 0.5
+APPLY PLUS <- ANGLEBITS2RADIANS BITS WIDTH HALF POW 2 POW 0.5
+APPLY MINUS <- ANGLEBITS2RADIANS BITS WIDTH NEG_HALF POW 2 POW 0.5
 ```
 
 The results are `-pi/4` and `pi/4`. Each selected phase is processed through
@@ -576,11 +579,11 @@ QUBITS 0
 VAR BITS UINT
 VAR RESULT REAL
 LET BITS := :UINT:1
-APPLY RESULT <- ANGLEBITS2PHASE BITS 1 INV POW 0.5
+APPLY RESULT <- ANGLEBITS2RADIANS BITS 1 INV POW 0.5
 PRINTLN RESULT
-APPLY RESULT <- ANGLEBITS2PHASE BITS 1 POW 0.5 INV
+APPLY RESULT <- ANGLEBITS2RADIANS BITS 1 POW 0.5 INV
 PRINTLN RESULT
-APPLY RESULT <- ANGLEBITS2PHASE BITS 1 POW 2 POW 0.5
+APPLY RESULT <- ANGLEBITS2RADIANS BITS 1 POW 2 POW 0.5
 PRINTLN RESULT
 ```
 

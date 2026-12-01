@@ -20,7 +20,7 @@ namespace bra
       {
         try
         {
-          if (operands_.size() < 2u) throw std::invalid_argument{"wrong operand count for ANGLEBITS2PHASE"};
+          if (operands_.size() < 2u) throw std::invalid_argument{"wrong operand count for ANGLEBITS2RADIANS"};
           if (destinations_.size() != 1u) throw std::invalid_argument{"wrong destination count"};
           phase_chain_ = ::bra::parse_anglebits2phase_chain({operands_.begin() + 2, operands_.end()});
         }

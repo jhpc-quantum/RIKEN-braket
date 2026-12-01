@@ -30,7 +30,7 @@ namespace
       bra::classical_function_id::anglebits, {bra::variable_type::real, bra::variable_type::integer});
     auto const call = bra::classical_function_call{signature, {&result}, {value, width}};
     try { call.commit_results(bra::evaluate_classical_function(call)); }
-    catch (...) { require(result == 77u, "failed ANGLEBITS changed its destination"); throw; }
+    catch (...) { require(result == 77u, "failed RADIANS2ANGLEBITS changed its destination"); throw; }
     return result;
   }
 
@@ -61,15 +61,15 @@ namespace
     auto const controls = _mm_getcsr() & 0xe040u;
 #endif
     auto const actual = invoke(value, width);
-    require(std::fegetround() == rounding, "ANGLEBITS changed rounding mode");
+    require(std::fegetround() == rounding, "RADIANS2ANGLEBITS changed rounding mode");
 #if defined(__SSE__) && (defined(__i386__) || defined(__x86_64__))
-    require((_mm_getcsr() & 0xe040u) == controls, "ANGLEBITS changed floating-point controls");
+    require((_mm_getcsr() & 0xe040u) == controls, "RADIANS2ANGLEBITS changed floating-point controls");
 #endif
     auto const expected = reference(value, width);
     if (actual != expected)
     {
       auto message = std::ostringstream{};
-      message << "ANGLEBITS(" << std::hexfloat << value << ", " << width << ") = "
+      message << "RADIANS2ANGLEBITS(" << std::hexfloat << value << ", " << width << ") = "
               << actual << ", expected " << expected;
       throw std::runtime_error{message.str()};
     }
@@ -116,14 +116,14 @@ int main()
     auto rejected = false;
     try { invoke(real{1}, invalid); }
     catch (std::domain_error const&) { rejected = true; }
-    require(rejected, "invalid ANGLEBITS width accepted");
+    require(rejected, "invalid RADIANS2ANGLEBITS width accepted");
   }
   for (auto const invalid: {infinity, -infinity, limits::quiet_NaN()})
   {
     auto rejected = false;
     try { invoke(invalid, 4); }
     catch (std::domain_error const&) { rejected = true; }
-    require(rejected, "nonfinite ANGLEBITS input accepted");
+    require(rejected, "nonfinite RADIANS2ANGLEBITS input accepted");
   }
-  std::cout << checked << " exact ANGLEBITS comparisons passed\n";
+  std::cout << checked << " exact RADIANS2ANGLEBITS comparisons passed\n";
 }

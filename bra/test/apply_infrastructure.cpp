@@ -319,18 +319,18 @@ int main()
   excessive_precision.push_back("POW");
   excessive_precision.push_back("0");
   expect_failure([&] { state.invoke_apply_operation({"R:N"}, function::anglebits2phase, excessive_precision); },
-                 bra::apply_instruction({"R:N"}, function::anglebits2phase, excessive_precision) + ": ANGLEBITS2PHASE exact arithmetic");
+                 bra::apply_instruction({"R:N"}, function::anglebits2phase, excessive_precision) + ": ANGLEBITS2RADIANS exact arithmetic");
   state.invoke_assert_operation("R:1", bra::compare_operation_type::equal_to, "7");
   for (auto const& input: {":REAL:+inf", ":REAL:-inf", ":REAL:+nan", ":REAL:+INF", ":REAL:-INF", ":REAL:+NAN"})
   {
     expect_failure([&] { state.invoke_apply_operation({"ANGLE_OUT"}, function::anglebits, {input, "4"}); },
-                   "ANGLEBITS domain error: nonfinite input");
+                   "RADIANS2ANGLEBITS domain error: nonfinite input");
     state.invoke_assert_operation("ANGLE_OUT", bra::compare_operation_type::equal_to, "4");
   }
   for (auto const& width: {"0", "-1", "999"})
   {
     expect_failure([&] { state.invoke_apply_operation({"ANGLE_OUT"}, function::anglebits, {":PI", width}); },
-                   "ANGLEBITS width must be");
+                   "RADIANS2ANGLEBITS width must be");
     state.invoke_assert_operation("ANGLE_OUT", bra::compare_operation_type::equal_to, "4");
   }
   // Bare names are still variables, not special nonfinite literals.
@@ -352,7 +352,7 @@ int main()
   auto phase_stream = std::istringstream{"QUBITS 1\napply result:index <- anglebits2phase source:index width inv pow .5\n"};
   auto const phase_interpreter = bra::interpreter{phase_stream};
   require(tokens(phase_interpreter.back_circuit().back()->representation()) == std::vector<std::string>{
-    "APPLY", "RESULT:INDEX", "<-", "ANGLEBITS2PHASE", "SOURCE:INDEX", "WIDTH", "INV", "POW", ".5"});
+    "APPLY", "RESULT:INDEX", "<-", "ANGLEBITS2RADIANS", "SOURCE:INDEX", "WIDTH", "INV", "POW", ".5"});
   auto sqrt_stream = std::istringstream{"QUBITS 1\napply result:index <- sqrt source:index\n"};
   auto const sqrt_interpreter = bra::interpreter{sqrt_stream};
   require(tokens(sqrt_interpreter.back_circuit().back()->representation()) == std::vector<std::string>{
