@@ -17092,6 +17092,65 @@ class UnsignedIntegerFoundationTests(unittest.TestCase):
             converter._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT, narrow)
 
 
+class SignedIntegerWidthFoundationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.converter = UnsignedIntegerFoundationTests().converter(
+            'const int N = 8; const uint M = 2; int runtime = 3; float real = 4.0;')
+        self.resolve = self.converter._QASM2QCXConverter__signed_integer_type
+        self.width = ctypes.sizeof(ctypes.c_int) * 8
+
+    @staticmethod
+    def int_type(expression: str):
+        program = qasm2qcx.openqasm3.parser.parse(
+            f'OPENQASM 3.0; int[{expression}] value;')
+        return program.statements[0].type
+
+    def test_unsized_and_sized_native_are_distinct(self) -> None:
+        unsized = self.resolve(qasm2qcx.ast.IntType())
+        sized = self.resolve(self.int_type(str(self.width)))
+        self.assertEqual(unsized, qasm2qcx._SignedIntegerType(self.width, False))
+        self.assertEqual(sized, qasm2qcx._SignedIntegerType(self.width, True))
+        self.assertNotEqual(unsized, sized)
+        for width in range(1, self.width + 1):
+            with self.subTest(width=width):
+                self.assertEqual(self.resolve(self.int_type(str(width))),
+                                 qasm2qcx._SignedIntegerType(width, True))
+        self.assertEqual(self.resolve(self.int_type('N + M')), qasm2qcx._SignedIntegerType(10, True))
+        with self.assertRaises(ValueError):
+            qasm2qcx._SignedIntegerType(0, True)
+
+    def test_reject_invalid_widths_and_iterator_shadowing(self) -> None:
+        for expression in ('N - N', 'N - N - 1', 'true', '2.5', 'runtime', 'real'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.InvalidDeclarationException):
+                self.resolve(self.int_type(expression))
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'exceeds native QCX INT width'):
+            self.resolve(self.int_type(str(self.width + 1)))
+        with self.assertRaisesRegex(qasm2qcx.InvalidDeclarationException, 'loop iterator'):
+            self.resolve(self.int_type('N'), {'N'})
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            self.resolve(self.int_type('missing'))
+
+    def test_expression_state_is_restored_on_success_and_failure(self) -> None:
+        c = self.converter
+        c._QASM2QCXConverter__expression_kind = qasm2qcx.ExpressionKind.ARITHMETIC
+        c._QASM2QCXConverter__value = 'SENTINEL'
+        c._QASM2QCXConverter__value_type = qasm2qcx.ValueType.FLOAT
+        c._QASM2QCXConverter__value_kind = qasm2qcx.ValueKind.TEMPORARY
+        c._QASM2QCXConverter__evaluate_constant = False
+        for expression in ('N', 'N - N', str(self.width + 1)):
+            try:
+                self.resolve(self.int_type(expression))
+            except qasm2qcx.QASM2QCXError:
+                pass
+            self.assertEqual((c._QASM2QCXConverter__expression_kind,
+                              c._QASM2QCXConverter__value,
+                              c._QASM2QCXConverter__value_type,
+                              c._QASM2QCXConverter__value_kind,
+                              c._QASM2QCXConverter__evaluate_constant),
+                             (qasm2qcx.ExpressionKind.ARITHMETIC, 'SENTINEL',
+                              qasm2qcx.ValueType.FLOAT, qasm2qcx.ValueKind.TEMPORARY, False))
+
+
 class NativeUnsignedExpressionTests(unittest.TestCase):
     def test_native_constants_keep_full_unsigned_range(self) -> None:
         maximum = qasm2qcx.QASM2QCXConverter.QCX_UINT_MAX

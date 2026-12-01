@@ -270,6 +270,17 @@ class _BuiltinFunctionSignature:
 
 
 @dataclasses.dataclass(frozen=True)
+class _SignedIntegerType:
+    # A native-sized explicit type remains distinct from unsized int.
+    width: int
+    is_sized: bool
+
+    def __post_init__(self) -> None:
+        if self.width <= 0:
+            raise ValueError('signed integer width must be positive')
+
+
+@dataclasses.dataclass(frozen=True)
 class _UnsignedIntegerType:
     # Keep specified and target-defined widths distinct even when both use
     # the same number of bits. All runtime storage will use native QCX UINT.
@@ -12473,6 +12484,39 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__expression_kind = previous
             for temporary in self.__used_temporary_variables - previous_used:
                 self.__release_temporary_variable(temporary)
+
+    def __signed_integer_type(
+            self, variable_type: ast.IntType,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _SignedIntegerType:
+        native_width = ctypes.sizeof(ctypes.c_int) * 8
+        if variable_type.size is None:
+            return _SignedIntegerType(native_width, False)
+        names = self.__loop_bound_names(variable_type.size)
+        iterator_names = set(iterators or ()) | {name for scope in self.__loop_bindings for name in scope}
+        if names & iterator_names:
+            raise InvalidDeclarationException('INT width must be a constant integer, not a loop iterator')
+        value_type, runtime = self.__loop_expression_info(variable_type.size)
+        if value_type not in (ValueType.INT, ValueType.UINT) or runtime:
+            raise InvalidDeclarationException('INT width must be a constant integer')
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        try:
+            self.__expression_kind = ExpressionKind.CONST_ARITHMETIC
+            self.__value = self.__value_type = self.__value_kind = None
+            self.__evaluate_constant = True
+            self.visit(variable_type.size)
+            if self.__value_kind != ValueKind.LITERAL or self.__value_type not in (ValueType.INT, ValueType.UINT):
+                raise InvalidDeclarationException('INT width must be a constant integer')
+            width = int(self.__value)
+            if width <= 0:
+                raise InvalidDeclarationException('INT width must be positive')
+            if width > native_width:
+                raise UnsupportedOpenQASMError(
+                    f'INT width {width} exceeds native QCX INT width {native_width}')
+            return _SignedIntegerType(width, True)
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
 
     def __unsigned_integer_type(
             self, variable_type: ast.UintType,
