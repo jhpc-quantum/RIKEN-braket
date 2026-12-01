@@ -10,6 +10,7 @@
 #include <boost/math/special_functions/fpclassify.hpp>
 
 #include <bra/state.hpp>
+#include <bra/utility/checked_real_to_int.hpp>
 
 
 namespace bra
@@ -98,11 +99,7 @@ namespace bra
             throw std::out_of_range{"UINT to INT conversion out of range"};
           return static_cast< ::bra::int_type >(*pointer);
         }
-        auto const real = scalar_real(value);
-        auto const limit = std::ldexp(::bra::real_type{1}, std::numeric_limits< ::bra::int_type >::digits);
-        if (not boost::math::isfinite(real) or std::trunc(real) < -limit or std::trunc(real) >= limit)
-          throw std::out_of_range{"REAL to INT conversion out of range"};
-        return static_cast< ::bra::int_type >(real);
+        return ::bra::utility::checked_real_to_int(scalar_real(value));
       }
       if (auto const pointer = boost::get< ::bra::uint_type >(&value)) return *pointer;
       if (auto const pointer = boost::get< ::bra::int_type >(&value)) return static_cast< ::bra::uint_type >(*pointer);

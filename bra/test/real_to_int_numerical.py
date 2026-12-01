@@ -7,6 +7,7 @@ Run: python3 bra/test/real_to_int_numerical.py --bra bra/bin/bra
 import argparse
 import math
 import pathlib
+import resource
 import subprocess
 
 
@@ -14,6 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
     bra = parser.parse_args().bra.resolve()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     source = '''QUBITS 0
 VAR R REAL 2
 VAR Z COMPLEX
@@ -48,7 +50,14 @@ PRINTLN E
             or not math.isclose(float(lines[6]), math.exp(-3), rel_tol=1e-5)):
         raise RuntimeError(f'REAL-to-INT characterization failed: '
                            f'exit={result.returncode}, stdout={result.stdout!r}, stderr={result.stderr!r}')
-    print('In-range and skipped REAL-to-INT characterization passed')
+    for setup, operand in (('', ':INT:1e100'), ('LET R := 1e100\n', ':INT:R'),
+                           ('LET Z := :COMPLEX:1e100\n', ':INT:Z')):
+        failure = subprocess.run([str(bra)], input=('QUBITS 0\nVAR R REAL\nVAR Z COMPLEX\nVAR N INT\n'
+                                 + setup + f'LET N := {operand}\n'), text=True,
+                                 capture_output=True, timeout=30)
+        if failure.returncode == 0 or 'REAL to INT conversion out of range' not in failure.stderr:
+            raise RuntimeError(f'Missing REAL-to-INT diagnostic for {operand}: {failure.stderr!r}')
+    print('In-range, skipped, and out-of-range REAL-to-INT checks passed')
 
 
 if __name__ == '__main__':

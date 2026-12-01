@@ -36,6 +36,7 @@
 
 #include <bra/types.hpp>
 #include <bra/state.hpp>
+#include <bra/utility/checked_real_to_int.hpp>
 
 #ifndef BRA_NO_MPI
 # define BRA_clock yampi::wall_clock
@@ -1142,7 +1143,7 @@ namespace bra
         if (std::isdigit(static_cast<unsigned char>(new_colon_separated_string.front()))
             or new_colon_separated_string.front() == '+' or new_colon_separated_string.front() == '-'
             or new_colon_separated_string.front() == '.')
-          return static_cast<int_type>(boost::lexical_cast<real_type>(new_colon_separated_string));
+          return ::bra::utility::checked_real_to_int(boost::lexical_cast<real_type>(new_colon_separated_string));
 
         auto const variable_name
           = new_colon_separated_string.substr(
@@ -1155,11 +1156,11 @@ namespace bra
         else if (is_uint_symbol(variable_name))
           return checked_uint_to_int(to_uint(new_colon_separated_string), new_colon_separated_string);
         else if (is_real_symbol(variable_name))
-          return static_cast<int_type>(to_real(new_colon_separated_string));
+          return ::bra::utility::checked_real_to_int(to_real(new_colon_separated_string));
         else if (is_complex_symbol(variable_name))
         {
           using std::real;
-          return static_cast<int>(real(to_complex(new_colon_separated_string)));
+          return ::bra::utility::checked_real_to_int(real(to_complex(new_colon_separated_string)));
         }
 
         using std::end;
@@ -1168,11 +1169,11 @@ namespace bra
         else if (uint_variables_.find(variable_name) != end(uint_variables_))
           return checked_uint_to_int(to_uint(new_colon_separated_string), new_colon_separated_string);
         else if (real_variables_.find(variable_name) != end(real_variables_))
-          return static_cast<int>(to_real(new_colon_separated_string));
+          return ::bra::utility::checked_real_to_int(to_real(new_colon_separated_string));
         else if (complex_variables_.find(variable_name) != end(complex_variables_))
         {
           using std::real;
-          return static_cast<int>(real(to_complex(new_colon_separated_string)));
+          return ::bra::utility::checked_real_to_int(real(to_complex(new_colon_separated_string)));
         }
       }
 
