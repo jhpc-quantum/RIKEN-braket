@@ -88,4 +88,42 @@ The emitted storage was native `INT`; observed output was `128`, `-129`, `128`, 
 
 The current behavior has both explicit unsupported cases and silent width loss. Out-of-range source conversions can be implementation-specific under the reviewed specification, so the concrete defect is not that the converter chose the wrong wrapping result; rather, these paths do not enforce or consistently validate the declared type width or document a coherent per-width conversion policy. The 8-bit values above cannot be represented as values of that declared type. Dynamic-width acceptance and same-width round-trip omissions are separate findings.
 
-Stages 3–4 will assess QCX representation options, compatibility, and a bounded first implementation. The Stage 2 observations are characterization evidence, not a commitment to preserve out-of-range behavior.
+The Stage 2 observations are characterization evidence, not a commitment to preserve out-of-range behavior.
+
+## Stage 3: representation and compatibility assessment
+
+### Available QCX building blocks
+
+QCX `INT` is a native signed C++ `int`, and `UINT` is the corresponding native unsigned type. QCX does not encode an OpenQASM width in either declaration. `UINT` arithmetic wraps at native width; `:UINT:INT` converts modulo that width; `:INT:UINT` is a checked numerical conversion and cannot reinterpret a UINT above `INT_MAX`. QCX supplies masks, shifts, integer comparisons, conditional jumps, and assertions. Native signed `+=`, `-=`, `*=`, and `/=` have overflow checks. See [bra's UINT documentation](../../docs/bra.md#unsigned-integers) and its `LET` instruction documentation.
+
+One possible design is to keep values as native `INT` together with converter-side metadata `(width, is_sized)`, and use private `UINT` temporaries when bit-level reconstruction is needed. For `1 <= n <= W` on a `W`-bit backend, all two's-complement `int[n]` values fit native `INT`. Retaining whether a type was explicitly sized is necessary even when `n == W`, because the specification distinguishes sized and unsized types for casting. Width metadata would need to follow declarations, constants, scalar and array reads, casts, temporaries, iterator bindings, and scope/shadowing; attaching it only to destination variables would lose information in nested expressions.
+
+An alternative is to keep each `int[n]` as a `UINT` bit pattern and interpret it as signed where required. That makes masking and bitwise casts natural, but existing signed comparisons, division, printing, `INT` indices, and gate parameters would need conversions or new lowering. Neither representation was selected by this investigation. Both require a defined policy for intermediate result types, narrowing, and overflow.
+
+### Same-width unsigned-to-signed reconstruction
+
+For a `UINT` bit pattern `u` and target width `n`, a possible lowering is:
+
+1. Copy `u` to a private UINT and mask it to `n` bits, with `mask = 2**n - 1`.
+2. If the masked value is less than `sign = 2**(n-1)`, convert it to `INT`: it fits.
+3. Otherwise compute the negative magnitude in UINT as `(mask XOR u) + 1`.
+4. If that magnitude equals the native `INT_MIN` magnitude at `n == W`, assign `INT_MIN` directly. Otherwise convert the magnitude to `INT` and multiply by `-1`.
+
+The reverse direction can use `:UINT:signed_value` followed by an `n`-bit mask. This sketch avoids unchecked UINT-to-INT narrowing, negating native `INT_MIN`, and forming `2**W` in native storage. At `n = 1`, the two bit patterns map to `0` and `-1`; at native width the minimum requires the special path. Temporary variables must be private and released, and emitted checks and writes must respect control flow and aliasing.
+
+**Experiment:** a hand-written QCX generator exercised this unsigned-to-signed sketch with 14 boundary and nearby bit patterns at widths 1, 8, and 32 on the local native-32-bit `bra`. Its results matched the independent integer model `u` for `u < sign`, otherwise `u - 2**n`, including `INT_MIN` and `-1`. This is evidence that existing QCX instructions can express these sample conversions, not a proof of correctness across every width, backend, expression, or aliasing case. The existing signed-power lowering also reconstructs a signed result from an unsigned magnitude with a native-minimum special case (`__emit_power_expression` in `bra/qcx/qasm2qcx.py`), providing a related implementation pattern.
+
+### Widths, promotions, and intermediate arithmetic
+
+- A width validator analogous to `__unsigned_integer_type` could capture a constant width once in declaration scope, retain sizedness, and reject runtime widths and unsupported widths. Limiting an initial implementation to `1 <= n <= W` is a backend subset choice, not an OpenQASM-wide limit. Width one, native width, constant declarations, shadowing, casts, and loop metadata need explicit coverage.
+- Storage conversion and expression typing must be designed separately. For example, `int[8]` operands do not establish that every intermediate must be computed at 8 bits; promotions must be resolved before deciding the result type. Conversion at the destination then follows a documented narrowing policy. Stage 1 found no basis for assuming universal signed wrapping.
+- Checked native arithmetic is insufficient if a promoted expression mathematically needs an intermediate wider than native `INT` even though a later result might fit; silently overflowing and then checking is invalid. The supported subset should either prove intermediates representable, compute safely in suitable unsigned or multiword storage, or reject cases it cannot implement. Signed division's `INT_MIN / -1` case and skipped paths also need to retain their existing safe behavior.
+- Array reads, writes, and iterator values must preserve element width and type through runtime selection. Index capture and RHS evaluation must precede final writes where needed to preserve aliasing and error behavior. Conversion and validation must not execute on skipped runtime paths, while invalid static types and widths should be diagnosed consistently.
+
+### Compatibility and scope
+
+Replacing previously accepted native-width behavior with width validation, narrowing, or rejection can change results or reject programs. In particular, the Stage 2 examples that store `128` in `int[8]` currently succeed; a correct declared-width implementation cannot leave that as an 8-bit signed value. The exact treatment of out-of-range standard-type conversion is an implementation policy to decide and document, constrained by the explicit same-width signed/unsigned round-trip expectation. A migration note and focused tests would make the change reviewable. Literal and constant-folding behavior must agree with reached runtime behavior where the same policy applies.
+
+The direct same-width UINT/INT conversion sketch suggests that no new bra instruction is necessary for that specific subset, but it does **not** establish that all signed-width arithmetic, bit-register casts, arbitrary-width values, or promotions can be supported without bra or QCX changes. For `n > W`, a native `INT` representation is insufficient; multiword support or explicit rejection would be a separate decision. Cross-platform generated QCX also continues to assume compatible converter-host and backend integer widths.
+
+Stage 4 will choose a bounded first follow-up and describe its acceptance criteria; this stage does not implement or promise a general signed-width design.
