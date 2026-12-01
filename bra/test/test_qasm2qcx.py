@@ -17257,6 +17257,17 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
                 convert(prefix + 'int sink; ' + body)
         convert(prefix + 'for int values in [1:0] { out = values; }')
 
+    def test_native_sized_compound_uint_operand_is_rejected(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        prefix = f'OPENQASM 3.0; int[{width}] a = 1; uint u = 1; '
+        for operator in ('+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '**='):
+            for wrapper in ('{}', 'if (false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
+                with self.subTest(operator=operator, wrapper=wrapper), self.assertRaisesRegex(
+                        qasm2qcx.UnsupportedOpenQASMError, 'sized signed compound assignment with UINT'):
+                    convert(prefix + wrapper.format(f'a {operator} u;'))
+        # A shift's UINT RHS is a count, not a result-type operand.
+        convert(prefix + 'a <<= u; a >>= u;')
+
 
 class SignedUnsignedSameWidthCastTests(unittest.TestCase):
     def test_constant_round_trips_at_small_and_native_widths(self) -> None:
@@ -17290,6 +17301,19 @@ class SignedUnsignedSameWidthCastTests(unittest.TestCase):
             uint[8] result=uint[8](int[8](u));''')
         self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
         self.assertEqual(c._QASM2QCXConverter__temporary_signed_types, {})
+
+    def test_uint_expression_sources_require_unambiguous_sized_operands(self) -> None:
+        native = ctypes.sizeof(ctypes.c_int) * 8
+        prefix = 'OPENQASM 3.0; uint[8] a=1; uint[4] b=1; uint u=1; int out; '
+        convert(prefix + 'out = int[8](a + uint[8](1));')
+        convert(prefix + 'out = int[8](a << 1);')
+        # An explicit cast establishes the type after a mixed-width expression.
+        convert(prefix + 'out = int[8](uint[8](a + b));')
+        for expression in ('int[8](a + b)', f'int[{native}](a + u)'):
+            for wrapper in ('out = {};', 'for int i in [1:0] {{ out = {}; }}'):
+                with self.subTest(expression=expression, wrapper=wrapper), self.assertRaisesRegex(
+                        qasm2qcx.UnsupportedOpenQASMError, 'matching explicit widths'):
+                    convert(prefix + wrapper.format(expression))
 
 
 class SignedIntegerDeclarationWidthTests(unittest.TestCase):
