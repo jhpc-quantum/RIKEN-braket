@@ -279,6 +279,11 @@ class _SignedIntegerType:
         if self.width <= 0:
             raise ValueError('signed integer width must be positive')
 
+    def normalize(self, value: int) -> int:
+        bits = value & ((1 << self.width) - 1)
+        sign = 1 << (self.width - 1)
+        return bits if bits < sign else bits - (1 << self.width)
+
 
 @dataclasses.dataclass(frozen=True)
 class _UnsignedIntegerType:
@@ -1085,6 +1090,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__uint_variable_name_size_map: dict[str, int] = {}
         self.__uint_variable_types: dict[str, _UnsignedIntegerType] = {}
         self.__temporary_uint_types: dict[str, _UnsignedIntegerType] = {}
+        self.__temporary_signed_types: dict[str, _SignedIntegerType] = {}
         # Retain the node as well as its id: synthetic compound-assignment
         # expressions must not leave entries whose ids can later be reused.
         self.__uint_expression_types: dict[int, tuple[ast.Expression, _UnsignedIntegerType]] = {}
@@ -1130,6 +1136,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__angle_trigonometric_index: int = 0
         self.__population_count_index: int = 0
         self.__power_index: int = 0
+        self.__signed_conversion_index: int = 0
         self.__gate_power_index: int = 0
         self.__condition_index: int = 0
         self.__branch_depth: int = 0
@@ -1264,11 +1271,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __add_new_temporary_variable(
             self, value_type: ValueType,
-            uint_type: _UnsignedIntegerType | None = None) -> str:
+            uint_type: _UnsignedIntegerType | None = None, *,
+            signed_type: _SignedIntegerType | None = None) -> str:
         if value_type == ValueType.ANGLE:
             raise UnsupportedOpenQASMError('angle temporaries require UINT storage and angle width metadata')
         if uint_type is not None and value_type != ValueType.UINT:
             raise ValueError('unsigned width supplied for a non-UINT temporary')
+        if signed_type is not None and value_type != ValueType.INT:
+            raise ValueError('signed width supplied for a non-INT temporary')
         match value_type:
             case ValueType.INT | ValueType.BOOL | ValueType.BIT:
                 type_str = 'INT'
@@ -1287,6 +1297,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             temporary_variable = f'QASM2QCX_{type_str}_{temporary_variable_index}'
 
         self.__used_temporary_variables.add(temporary_variable)
+        self.__temporary_signed_types.pop(temporary_variable, None)
+        if signed_type is not None:
+            self.__temporary_signed_types[temporary_variable] = signed_type
         if value_type == ValueType.UINT:
             self.__temporary_uint_types[temporary_variable] = (
                 uint_type if uint_type is not None
@@ -1299,6 +1312,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __release_temporary_variable(self, temporary_variable: str) -> None:
         self.__used_temporary_variables.remove(temporary_variable)
+        self.__temporary_signed_types.pop(temporary_variable, None)
 
     def visit_Identifier(self, expression: ast.Identifier) -> None:
         if self.__expression_kind is None:
@@ -12538,6 +12552,57 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         finally:
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
+
+    def __emit_signed_scalar_conversion(
+            self, operand: str, operand_type: ValueType,
+            signed_type: _SignedIntegerType) -> str:
+        """Return an owned INT temporary after snapshotting an integer operand."""
+        native_width = ctypes.sizeof(ctypes.c_int) * 8
+        if not signed_type.is_sized or signed_type.width > native_width:
+            raise ValueError('signed scalar conversion requires a supported sized INT')
+        if operand_type not in (ValueType.INT, ValueType.UINT):
+            raise ValueError('signed scalar conversion requires an INT or UINT operand')
+        owned: set[str] = set()
+        result = None
+        try:
+            result = self.__add_new_temporary_variable(ValueType.INT, signed_type=signed_type)
+            owned.add(result)
+            bits = self.__add_new_temporary_variable(ValueType.UINT)
+            owned.add(bits)
+            magnitude = self.__add_new_temporary_variable(ValueType.UINT)
+            owned.add(magnitude)
+            index = self.__signed_conversion_index
+            self.__signed_conversion_index += 1
+            prefix = f'QASM2QCX_SIGNED_CONVERSION_{index}'
+            mask = (1 << signed_type.width) - 1
+            sign = 1 << (signed_type.width - 1)
+            source = f':UINT:{operand}' if operand_type == ValueType.INT else operand
+            self.__qcx_lines.extend([
+                f'LET {bits} := {source}', f'LET {bits} &= {mask}',
+                f'JUMPIF {prefix}_POSITIVE {bits} < {sign}',
+                f'LET {magnitude} := {mask}', f'LET {magnitude} ^= {bits}',
+                f'LET {magnitude} += 1',
+            ])
+            if signed_type.width == native_width:
+                self.__qcx_lines.append(f'JUMPIF {prefix}_MINIMUM {magnitude} == {sign}')
+            self.__qcx_lines.extend([
+                f'LET {result} := :INT:{magnitude}', f'LET {result} *= -1',
+                f'JUMP {prefix}_END',
+            ])
+            if signed_type.width == native_width:
+                self.__qcx_lines.extend([
+                    f'@{prefix}_MINIMUM', f'LET {result} := {self.QCX_INT_MIN}',
+                    f'JUMP {prefix}_END',
+                ])
+            self.__qcx_lines.extend([
+                f'@{prefix}_POSITIVE', f'LET {result} := :INT:{bits}',
+                f'@{prefix}_END',
+            ])
+            owned.remove(result)
+            return result
+        finally:
+            for name in owned:
+                self.__release_temporary_variable(name)
 
     def __unsigned_integer_type(
             self, variable_type: ast.UintType,

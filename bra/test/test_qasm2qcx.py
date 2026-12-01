@@ -17151,6 +17151,58 @@ class SignedIntegerWidthFoundationTests(unittest.TestCase):
                               qasm2qcx.ValueType.FLOAT, qasm2qcx.ValueKind.TEMPORARY, False))
 
 
+class SignedScalarConversionFoundationTests(unittest.TestCase):
+    def test_constant_normalization_against_independent_signed_model(self) -> None:
+        native = ctypes.sizeof(ctypes.c_int) * 8
+        for width in range(1, 9):
+            info = qasm2qcx._SignedIntegerType(width, True)
+            for value in range(-(1 << width), 2 * (1 << width)):
+                bits = value % (1 << width)
+                expected = bits - (1 << width) if bits >= 1 << (width - 1) else bits
+                self.assertEqual(info.normalize(value), expected, (width, value))
+        info = qasm2qcx._SignedIntegerType(native, True)
+        for value in (-(1 << native), -(1 << (native - 1)) - 1, -(1 << (native - 1)),
+                      -1, 0, (1 << (native - 1)) - 1, 1 << (native - 1), (1 << native) - 1):
+            bits = value % (1 << native)
+            self.assertEqual(info.normalize(value),
+                             bits - (1 << native) if bits >= 1 << (native - 1) else bits)
+
+    def test_metadata_is_preserved_and_cleared_on_temporary_reuse(self) -> None:
+        c = UnsignedIntegerFoundationTests().converter('')
+        info = qasm2qcx._SignedIntegerType(8, True)
+        add = c._QASM2QCXConverter__add_new_temporary_variable
+        release = c._QASM2QCXConverter__release_temporary_variable
+        mapping = c._QASM2QCXConverter__temporary_signed_types
+        name = add(qasm2qcx.ValueType.INT, signed_type=info)
+        self.assertEqual(mapping[name], info)
+        release(name)
+        self.assertNotIn(name, mapping)
+        reused = add(qasm2qcx.ValueType.BOOL)
+        self.assertEqual(name, reused)
+        self.assertNotIn(reused, mapping)
+        release(reused)
+        with self.assertRaises(ValueError):
+            add(qasm2qcx.ValueType.UINT, signed_type=info)
+
+    def test_emission_owns_result_and_releases_internal_temporaries(self) -> None:
+        c = UnsignedIntegerFoundationTests().converter('int x = 1;')
+        emit = c._QASM2QCXConverter__emit_signed_scalar_conversion
+        used = c._QASM2QCXConverter__used_temporary_variables
+        info = qasm2qcx._SignedIntegerType(8, True)
+        result = emit('X1', qasm2qcx.ValueType.INT, info)
+        self.assertEqual(used, {result})
+        self.assertEqual(c._QASM2QCXConverter__temporary_signed_types[result], info)
+        c._QASM2QCXConverter__release_temporary_variable(result)
+        self.assertEqual(used, set())
+        for bad in (qasm2qcx._SignedIntegerType(8, False),
+                    qasm2qcx._SignedIntegerType(ctypes.sizeof(ctypes.c_int) * 8 + 1, True)):
+            with self.assertRaises(ValueError):
+                emit('X1', qasm2qcx.ValueType.INT, bad)
+        with self.assertRaises(ValueError):
+            emit('X1', qasm2qcx.ValueType.FLOAT, info)
+        self.assertEqual(used, set())
+
+
 class SignedIntegerDeclarationWidthTests(unittest.TestCase):
     def test_captures_scalar_constant_and_array_widths(self) -> None:
         width = ctypes.sizeof(ctypes.c_int) * 8
