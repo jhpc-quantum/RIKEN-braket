@@ -1314,6 +1314,32 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                    for field in dataclasses.fields(node)
                    if isinstance((value := getattr(node, field.name)), (ast.QASMNode, list)))
 
+    def __direct_sized_signed_array_read_type(
+            self, expression: ast.Expression,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _SignedIntegerType | None:
+        """Recognize a direct scalar read and return its declaration-captured type.
+
+        This is structural only: callers must still validate the index and
+        evaluate it through the normal array access path.
+        """
+        if (not isinstance(expression, ast.IndexExpression)
+                or not isinstance(expression.collection, ast.Identifier)
+                or not isinstance(expression.index, list)
+                or len(expression.index) != 1
+                or not isinstance(expression.index[0], ast.Expression)):
+            return None
+        name = expression.collection.name
+        if ((iterators is not None and name in iterators)
+                or any(name in scope for scope in self.__loop_bindings)
+                or self.__mentions_narrow_signed_array(expression.index, iterators)):
+            return None
+        source = self.__classical_source_types.get(name)
+        info = self.__signed_declaration_types.get(name)
+        if (not isinstance(source, ast.ArrayType) or not isinstance(source.base_type, ast.IntType)
+                or info is None or not info.is_sized):
+            return None
+        return info
+
     def __add_new_temporary_variable(
             self, value_type: ValueType,
             uint_type: _UnsignedIntegerType | None = None, *,

@@ -25869,6 +25869,35 @@ class RuntimeBitIndexRegressionTests(unittest.TestCase):
                 output.assert_not_called()
 
 
+class SizedSignedArrayReadFoundationTests(unittest.TestCase):
+    def test_recognizes_only_direct_sized_signed_element_reads(self) -> None:
+        width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        c = UnsignedIntegerFoundationTests().converter(f'''const int N = 8;
+            array[int[N], 2] a = {{1, 2}}; array[int[{width}], 2] native = {{1, 2}};
+            array[int, 2] unsized = {{1, 2}}; array[uint[8], 2] u = {{1, 2}}; int i = 0;''')
+        inspect = c._QASM2QCXConverter__direct_sized_signed_array_read_type
+
+        def expression(text):
+            return qasm2qcx.openqasm3.parse('OPENQASM 3.0; int result = ' + text + ';').statements[-1].init_expression
+
+        for text in ('a[0]', 'a[i]', 'a[-1]'):
+            with self.subTest(text=text):
+                self.assertEqual(inspect(expression(text)), qasm2qcx._SignedIntegerType(8, True))
+        self.assertEqual(inspect(expression('native[0]')), qasm2qcx._SignedIntegerType(width, True))
+        # A loop iterator named N must not reinterpret the captured array width.
+        self.assertEqual(inspect(expression('a[0]'), {'N': qasm2qcx.ValueType.INT}),
+                         qasm2qcx._SignedIntegerType(8, True))
+        for text in ('a', 'a[0] + 1', 'a[0:1]', 'a[a[0]]', 'unsized[0]', 'u[0]', 'missing[0]'):
+            with self.subTest(text=text):
+                self.assertIsNone(inspect(expression(text)))
+        self.assertIsNone(inspect(expression('a[0]'), {'a': qasm2qcx.ValueType.INT}))
+
+    def test_existing_narrow_scalar_restrictions_are_unchanged(self) -> None:
+        for statement in ('int[8] x = a[0];', 'int[8] x = int[8](a[0]);'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3.0; array[int[8], 1] a = {1}; ' + statement)
+
+
 class IntegerArrayDeclarationTests(unittest.TestCase):
     def test_sized_signed_array_compounds_are_rejected_in_skipped_paths(self) -> None:
         for operator in ('+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>='):
