@@ -13892,7 +13892,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if value_type not in (ValueType.INT, ValueType.UINT):
                     raise InvalidDeclarationException(
                         f'Integer array {statement.identifier.name} initializer element {index} must be an integer')
-                self.__emit_sized_signed_scalar_assignment(f'{variable_name}:{index}', expression, signed_type)
+                self.__emit_sized_signed_scalar_assignment(
+                    f'{variable_name}:{index}', expression, signed_type, allow_direct_array_read=True)
                 continue
             value, value_type, value_kind = self.__condition_operand(expression)
             if element_type == ValueType.INT and value_type not in (ValueType.INT, ValueType.UINT):
