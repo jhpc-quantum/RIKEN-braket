@@ -111,3 +111,59 @@ directly normative for OpenQASM:
 
 Subsequent stages will characterize current behavior, compare candidate
 tables against these sources, and produce a recommendation and validation plan.
+
+## Stage 2: current behavior on one host
+
+The reproducible script `qasm2qcx_integer_promotion_characterization.py` was
+run with a 32-bit native QCX INT/UINT and the local `bra/bin/bra`. For each
+paired example, `constant` means the two operands are declared `const`, while
+`runtime` means they are variables; the result destination is a runtime
+variable in both cases. Successful outputs below are from executing the emitted
+QCX with bra, not merely inspecting converter output. A rejection is from the
+converter. This characterizes particular examples, not all input values or
+all target builds.
+
+| Example | Constant operands | Runtime operands |
+| --- | --- | --- |
+| `int[8](127) + int[8](1)` using declared operands | Rejected: non-native signed scalar arithmetic | Same rejection |
+| `int[8](-1) + uint[8](1)` using declared operands | Rejected: non-native signed scalar arithmetic | Same rejection |
+| native `int(-1) + uint[8](1)` | `0` | `0` |
+| native `int(-1) + uint[W](1)` | `0` | `0` |
+| `uint[8](255) + uint[8](1)` | `0` | `0` |
+| `(uint[8](255) + uint[8](1)) / uint[8](2)` | `0` | `0` |
+| `uint[8](255) > uint[8](1)` | `1` | `1` |
+| `int[8](-1) < int[8](1)` | `1` | `1` |
+| native `int(-1) < uint[W](1)` | `0` | `0` |
+| `uint[8](128) << uint[8](1)` | `0` | `0` |
+| `int[8](1) << int(1)` | Rejected: non-native signed width | Same rejection |
+| `uint[8](16) ** uint[8](2)` | `0` | `0` |
+| `int[8](2) ** int(2)` | Rejected: non-native signed width | Same rejection |
+| native `INT_MAX + 1` | Converter emits an out-of-range INT literal; bra reports `bad lexical cast` | bra reports `std::overflow_error` |
+| native `INT_MIN / -1` | Converter emits an out-of-range INT literal; bra reports `bad lexical cast` | bra reports `std::overflow_error` |
+
+The script declares operands rather than using the display expressions as
+literal source code; the `int[8](...)` and `uint[8](...)` notation in the table
+identifies operand types and values. For both overflow examples the constant
+case was folded to `LET R1 := 2147483648` on this host. The runtime case
+emitted native checked arithmetic. Thus both reached programs failed in bra,
+but at different points and with different diagnostics. These observations
+do not establish behavior in every constant-expression context, in skipped
+paths, or on other builds. They merit a separate assessment before any claim
+that constant and runtime diagnostics agree.
+
+An `int[8]` compound addition was rejected with either constant or runtime
+source values. `array[int[8], 2]` element addition assigned to `int[16]` was
+also rejected. A reached `uint[8]` compound addition `255 += uint[8](1)`
+produced `0`; an unreachable native signed overflow left its destination at
+`7`. These examples do not settle the promotion or overflow design.
+
+Reproduce conversion and execution on a bra build whose native integer width
+matches the converter host:
+
+```sh
+python3 bra/test/qasm2qcx_integer_promotion_characterization.py --bra bra/bin/bra
+```
+
+Omitting `--bra` reports converter acceptance and rejection only. The script
+is a characterization tool, not a test of expected semantics. It refuses to
+report MPI startup failures as meaningful program execution results.
