@@ -6874,6 +6874,18 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         if value_type not in (ValueType.INT, ValueType.UINT):
                             raise UnsupportedOpenQASMError('sized signed assignment requires an integer value')
                 if isinstance(source_type, ast.ArrayType):
+                    if (isinstance(source_type.base_type, ast.IntType) and signed_type is not None
+                            and signed_type.is_sized and child.op.name != '='):
+                        raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
+                    if (isinstance(source_type.base_type, ast.IntType) and signed_type is not None
+                            and signed_type.is_sized and isinstance(child.lvalue, ast.IndexedIdentifier)
+                            and len(child.lvalue.indices) == 1
+                            and isinstance(child.lvalue.indices[0], list)
+                            and len(child.lvalue.indices[0]) == 1
+                            and isinstance(child.lvalue.indices[0][0], ast.Expression)):
+                        value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
+                        if value_type not in (ValueType.INT, ValueType.UINT):
+                            raise UnsupportedOpenQASMError('sized signed assignment requires an integer value')
                     self.__validate_array_assignment_operator(
                         self.__source_value_type(source_type.base_type), child.op.name)
             if isinstance(child, ast.ClassicalAssignment) and child.op.name not in (
@@ -14091,6 +14103,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if not isinstance(statement.lvalue, ast.IndexedIdentifier):
                 raise UnsupportedOpenQASMError('whole classical array assignment')
             element_type = self.__array_element_types[variable_name]
+            signed_type = self.__signed_declaration_types.get(source_name)
+            if (element_type == ValueType.INT and signed_type is not None and signed_type.is_sized
+                    and statement.op.name != '='):
+                raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
             self.__validate_array_assignment_operator(element_type, statement.op.name)
             operand, index = self.__array_access(statement.lvalue)
             previous_temporaries = self.__used_temporary_variables.copy()
@@ -14098,9 +14114,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if element_type == ValueType.ANGLE:
                     self.__emit_angle_array_assignment(statement, operand, self.__angle_array_types[variable_name])
                 elif (element_type == ValueType.INT and statement.op.name == '='
-                      and (signed_type := self.__signed_declaration_types.get(source_name)) is not None
-                      and signed_type.is_sized):
-                    self.__emit_sized_signed_scalar_assignment(operand, statement.rvalue, signed_type)
+                      and signed_type is not None and signed_type.is_sized):
+                    self.__emit_sized_signed_scalar_assignment(
+                        operand, statement.rvalue, signed_type, allow_direct_array_read=True)
                 else:
                     self.__emit_classical_value_assignment(
                         statement, operand, element_type, runtime_array=index is not None)
@@ -14794,8 +14810,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__release_temporary_variable(temporary)
 
     def __emit_sized_signed_scalar_assignment(
-            self, target: str, expression: ast.Expression, signed_type: _SignedIntegerType) -> None:
-        if self.__mentions_narrow_signed_array(expression):
+            self, target: str, expression: ast.Expression, signed_type: _SignedIntegerType, *,
+            allow_direct_array_read: bool = False) -> None:
+        direct_array_read = (allow_direct_array_read and isinstance(expression, ast.IndexExpression)
+                             and isinstance(expression.collection, ast.Identifier)
+                             and not self.__mentions_narrow_signed_array(expression.index))
+        if self.__mentions_narrow_signed_array(expression) and not direct_array_read:
             raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
         previous_kind = self.__expression_kind
         previous_used = self.__used_temporary_variables.copy()

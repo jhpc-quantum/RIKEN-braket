@@ -18239,11 +18239,14 @@ class IntegerPowerAssignmentTests(unittest.TestCase):
         for bounds in ('1:0', '1:2'):
             program = qasm2qcx.openqasm3.parse(f'''OPENQASM 3.0; const int N = {width};
                 int[N] a = 2; array[int[N], 1] v = {{2}};
-                for int N in [{bounds}] {{ a **= 2; v[0] **= 2; }}''')
+                for int N in [{bounds}] {{ a **= 2; v[0] = 2; }}''')
             converter = qasm2qcx.QASM2QCXConverter(program)
             converter.visit(program)
             self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
             self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+            with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'compound assignment to sized signed array'):
+                convert(f'''OPENQASM 3.0; const int N = {width}; array[int[N], 1] v = {{2}};
+                    for int N in [{bounds}] {{ v[0] **= 2; }}''')
         with self.assertRaises(qasm2qcx.InvalidDeclarationException):
             convert(f'''OPENQASM 3.0; const int N = {width}; int a = 2;
                 for int N in [1:0] {{ a **= int[N](2); }}''')
@@ -25867,6 +25870,26 @@ class RuntimeBitIndexRegressionTests(unittest.TestCase):
 
 
 class IntegerArrayDeclarationTests(unittest.TestCase):
+    def test_sized_signed_array_compounds_are_rejected_in_skipped_paths(self) -> None:
+        for operator in ('+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>='):
+            for wrapper in ('{}', 'if (false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
+                body = wrapper.format(f'a[i] {operator} 1;')
+                with self.subTest(operator=operator, wrapper=wrapper), self.assertRaisesRegex(
+                        qasm2qcx.UnsupportedOpenQASMError, 'compound assignment to sized signed array'):
+                    convert('OPENQASM 3.0; array[int[8], 2] a = {1, 2}; int i = 0; ' + body)
+
+    def test_sized_signed_array_direct_self_copy_and_mismatched_copy(self) -> None:
+        convert('OPENQASM 3.0; array[int[8], 2] a = {128, -129}; int i = 0; '
+                'a[i] = a[i]; a[i] = a[1]; array[int[8], 2] b = a; b = a;')
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            convert('OPENQASM 3.0; array[int[8], 2] a; array[int[16], 2] b; b = a;')
+
+    def test_sized_signed_array_rejects_noninteger_assignment_in_empty_loop(self) -> None:
+        for wrapper in ('{}', 'if (false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
+            with self.subTest(wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; array[int[8], 1] a; float f = 1.5; '
+                        + wrapper.format('a[0] = f;'))
+
     def test_sized_initializers_and_element_assignments_are_normalized(self) -> None:
         width = ctypes.sizeof(ctypes.c_int) * 8
         lines = convert(f'''OPENQASM 3.0; int source = 255; int i = -1;
