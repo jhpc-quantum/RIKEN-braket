@@ -433,3 +433,53 @@ work; reject them until a separately reviewed solution exists.
   control flow where applicable, alongside converter unit tests.
   Test each supported compatibility policy and backend configuration; do not
   extrapolate a single host's 32-bit results to other widths.
+
+## Stage 5: review and recommendation
+
+The Stage 4 subtraction and nested-comparison examples, previously inferred
+from generated QCX, were also executed on the same 32-bit native bra build.
+They produced `255` and Boolean `1`, respectively, as predicted for current
+qasm2qcx. The Stage 2 nested-division example produced `0`. The characterization
+script now includes both additional examples and can reproduce those outputs.
+
+For a separate illustrative C99 comparison on this host, a small C program
+using `uint8_t` operands produced `128`, `-1`, and `0` for the corresponding
+division, subtraction, and comparison expressions. This validates only those
+examples under that C implementation; it is not a proof of the correct
+OpenQASM rank mapping or a substitute for choosing the converter's semantics.
+
+The review found no basis to select a general promotion policy immediately.
+**Recommendation:** retain the existing documented converter behavior and
+restrictions while resolving the OpenQASM rank and operator questions. Candidate
+P is a useful uniform C-style model to investigate; Candidate U is a useful
+compatibility comparison but needs a complete, specification-supported mixed
+table. Neither is approved by this document. Do not quietly change UINT-only
+behavior as a side effect of adding signed support, and do not present either
+candidate as conclusively required or permitted by the specification.
+
+Before selecting a migration approach, resolve or seek clarification on:
+
+- How C99-like ranks and integer promotions map to arbitrary sized OpenQASM
+  integers, including same-width narrow operands, literals, and unsized types.
+- Whether OpenQASM's bit-oriented `uint[n]` rules establish different result
+  widths for particular operators; check comparisons, shifts, and `**`
+  independently rather than generalizing from one arithmetic example.
+- How to reconcile the assignment wording with the conversion rules for the
+  project's supported implicit conversions, and how to document the backend's
+  chosen overflow and out-of-range conversion policies.
+- Whether a compatibility mode is desirable after the intended behavior is
+  established, including its default, API/CLI interface, and maintenance cost.
+
+The most immediately actionable follow-up is a **separate investigation or
+bug issue for constant native signed arithmetic boundaries**: Stage 2 observed
+out-of-range folded literals for `INT_MAX + 1` and `INT_MIN / -1`, whereas
+runtime operands reached checked bra overflow. Confirm the intended constant
+and runtime behavior, including skipped paths, before making a fix. This work
+does not require selecting Candidate P or U and should not be described as a
+complete solution to the promotion problem.
+
+After that, obtain the needed specification interpretation and a project
+decision on compatibility. Then turn the agreed result-type table and the
+implementation and validation plan above into focused implementation issues.
+This audit makes no converter or bra behavior changes, introduces no migration
+mode, and does not close the parent issue's broader integer-semantics items.

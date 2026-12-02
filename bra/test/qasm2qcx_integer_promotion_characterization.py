@@ -89,6 +89,10 @@ def main():
          'array[int[8], 2] a = {127, 1}; int[16] r = a[0] + a[1];'),
         ('narrow unsigned compound addition',
          'uint[8] r = 255; r += uint[8](1);'),
+        ('narrow unsigned subtraction to signed',
+         'uint[8] a = 0; uint[8] b = 1; int r = a - b;'),
+        ('narrow unsigned nested comparison',
+         'uint[8] a = 255; uint[8] b = 1; bool r = (a + b) == uint[8](0);'),
         ('skipped native overflow',
          f'int A = {maximum}; int r = 7; if (false) {{ r = A + 1; }}'),
     )
