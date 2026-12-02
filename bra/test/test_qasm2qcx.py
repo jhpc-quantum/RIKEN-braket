@@ -17403,12 +17403,12 @@ class SignedIntegerDeclarationWidthTests(unittest.TestCase):
         self.assertTrue(any(':UINT:VALUE31' in line for line in lines))
         self.assertTrue(any('VALUES63:0' in line for line in lines))
 
-    def test_scalar_width_normalization_does_not_change_array_semantics(self) -> None:
+    def test_scalar_and_array_initializer_width_normalization(self) -> None:
         lines = convert('OPENQASM 3.0; int[8] a = 128; '
                         'const int[8] C = 128; array[int[8], 2] v = {128, -129};')
         self.assertIn('LET A1 := -128', lines)
-        self.assertIn('LET V1:0 := 128', lines)
-        self.assertIn('LET V1:1 := -129', lines)
+        self.assertIn('LET V1:0 := -128', lines)
+        self.assertIn('LET V1:1 := 127', lines)
 
 
 class SignedIntegerCastAndLoopWidthTests(unittest.TestCase):
@@ -18239,11 +18239,14 @@ class IntegerPowerAssignmentTests(unittest.TestCase):
         for bounds in ('1:0', '1:2'):
             program = qasm2qcx.openqasm3.parse(f'''OPENQASM 3.0; const int N = {width};
                 int[N] a = 2; array[int[N], 1] v = {{2}};
-                for int N in [{bounds}] {{ a **= 2; v[0] **= 2; }}''')
+                for int N in [{bounds}] {{ a **= 2; v[0] = 2; }}''')
             converter = qasm2qcx.QASM2QCXConverter(program)
             converter.visit(program)
             self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
             self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+            with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'compound assignment to sized signed array'):
+                convert(f'''OPENQASM 3.0; const int N = {width}; array[int[N], 1] v = {{2}};
+                    for int N in [{bounds}] {{ v[0] **= 2; }}''')
         with self.assertRaises(qasm2qcx.InvalidDeclarationException):
             convert(f'''OPENQASM 3.0; const int N = {width}; int a = 2;
                 for int N in [1:0] {{ a **= int[N](2); }}''')
@@ -25867,6 +25870,43 @@ class RuntimeBitIndexRegressionTests(unittest.TestCase):
 
 
 class IntegerArrayDeclarationTests(unittest.TestCase):
+    def test_sized_signed_array_compounds_are_rejected_in_skipped_paths(self) -> None:
+        for operator in ('+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>='):
+            for wrapper in ('{}', 'if (false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
+                body = wrapper.format(f'a[i] {operator} 1;')
+                with self.subTest(operator=operator, wrapper=wrapper), self.assertRaisesRegex(
+                        qasm2qcx.UnsupportedOpenQASMError, 'compound assignment to sized signed array'):
+                    convert('OPENQASM 3.0; array[int[8], 2] a = {1, 2}; int i = 0; ' + body)
+
+    def test_sized_signed_array_direct_self_copy_and_mismatched_copy(self) -> None:
+        convert('OPENQASM 3.0; array[int[8], 2] a = {128, -129}; int i = 0; '
+                'a[i] = a[i]; a[i] = a[1]; array[int[8], 2] b = a; b = a;')
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            convert('OPENQASM 3.0; array[int[8], 2] a; array[int[16], 2] b; b = a;')
+
+    def test_sized_signed_array_rejects_noninteger_assignment_in_empty_loop(self) -> None:
+        for wrapper in ('{}', 'if (false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
+            with self.subTest(wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; array[int[8], 1] a; float f = 1.5; '
+                        + wrapper.format('a[0] = f;'))
+
+    def test_sized_initializers_and_element_assignments_are_normalized(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        lines = convert(f'''OPENQASM 3.0; int source = 255; int i = -1;
+            array[int[8], 3] a = {{128, -129, source}};
+            array[int[1], 1] b = {{1}}; array[int[{width}], 1] c = {{-1}};
+            a[i] = source; a[0] = 255;''')
+        for line in ('LET A1:0 := -128', 'LET A1:1 := 127',
+                     'LET B1:0 := -1', 'LET C1:0 := -1', 'LET A1:0 := -1'):
+            self.assertIn(line, lines)
+        self.assertTrue(any(' := :UINT:SOURCE63' in line for line in lines))
+        self.assertTrue(any(line.startswith('ASSERT ') and '< 3' in line for line in lines))
+
+    def test_sized_initializers_reject_implicit_float_and_complex(self) -> None:
+        for expression in ('1.5', '1.0im'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.InvalidDeclarationException):
+                convert(f'OPENQASM 3.0; array[int[8], 1] a = {{{expression}}};')
+
     def test_declarations_and_initializers_use_qcx_integer_arrays(self) -> None:
         self.assertEqual(convert('OPENQASM 3.0; array[int, 3] values = {1, 3, 5};'),
                          ['QUBITS 0', 'VAR VALUES63 INT 3',
