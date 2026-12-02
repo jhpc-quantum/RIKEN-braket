@@ -17295,8 +17295,8 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'assignment from sized signed array'):
                 convert(prefix + body)
-        for body in ('sink = int[16](values[0]);',
-                     'for int i in [1:0] { sink = int[16](values[0]); }'):
+        for body in ('sink = int[16](values[0] + 1);',
+                     'for int i in [1:0] { sink = int[16](values[0] + 1); }'):
             with self.subTest(body=body), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'cast from sized signed array'):
                 convert(prefix + 'int sink; ' + body)
@@ -25904,9 +25904,21 @@ class SizedSignedArrayReadFoundationTests(unittest.TestCase):
         self.assertIsNone(inspect(expression('a[0]'), {'a': qasm2qcx.ValueType.INT}))
 
     def test_existing_narrow_scalar_restrictions_are_unchanged(self) -> None:
-        for statement in ('int[8] x = a[0] + 1;', 'int[8] x = int[8](a[0]);'):
+        for statement in ('int[8] x = a[0] + 1;', 'int[8] x = int[8](a[0] + 1);'):
             with self.subTest(statement=statement), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3.0; array[int[8], 1] a = {1}; ' + statement)
+
+    def test_direct_reads_in_explicit_casts_and_skipped_paths(self) -> None:
+        for body in ('x = int[16](a[i]);', 'if (false) { x = int[16](a[i]); }',
+                     'for int j in [1:0] { x = int[16](a[i]); }'):
+            with self.subTest(body=body):
+                c = UnsignedIntegerFoundationTests().converter(
+                    'array[int[8], 2] a = {128, -129}; int i = -1; int[16] x = 0; ' + body)
+                self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+        convert('OPENQASM 3.0; array[int[8], 1] a = {255}; int[8] x = int[8](a[0]);')
+        for expression in ('int[8](a[0]) + 1', 'int[8](a[0]) + uint[8](1)'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3.0; array[int[8], 1] a = {1}; int x = ' + expression + ';')
 
 
 class IntegerArrayDeclarationTests(unittest.TestCase):

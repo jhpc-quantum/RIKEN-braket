@@ -1340,6 +1340,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return None
         return info
 
+    def __sized_signed_array_read_assignment_supported(
+            self, expression: ast.Expression,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> bool:
+        if self.__direct_sized_signed_array_read_type(expression, iterators) is not None:
+            return True
+        return (isinstance(expression, ast.Cast) and isinstance(expression.type, ast.IntType)
+                and expression.type.size is not None
+                and self.__direct_sized_signed_array_read_type(expression.argument, iterators) is not None)
+
     def __add_new_temporary_variable(
             self, value_type: ValueType,
             uint_type: _UnsignedIntegerType | None = None, *,
@@ -6390,7 +6399,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             ) -> tuple[ValueType, bool]:
         if isinstance(expression.type, ast.IntType):
             self.__signed_integer_type(expression.type, iterators)
-            if expression.type.size is not None and self.__mentions_narrow_signed_array(expression.argument, iterators):
+            if (expression.type.size is not None and self.__mentions_narrow_signed_array(expression.argument, iterators)
+                    and self.__direct_sized_signed_array_read_type(expression.argument, iterators) is None):
                 raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
         uint_info = self.__uint_bit_cast_info(expression, iterators)
         if uint_info is not None:
@@ -6894,7 +6904,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         if rhs_type == ValueType.UINT:
                             raise UnsupportedOpenQASMError('sized signed compound assignment with UINT operand')
                     if (child.op.name == '=' and self.__mentions_narrow_signed_array(child.rvalue, iterators)
-                            and self.__direct_sized_signed_array_read_type(child.rvalue, iterators) is None):
+                            and not self.__sized_signed_array_read_assignment_supported(child.rvalue, iterators)):
                         raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
                     if child.op.name == '=':
                         value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
@@ -8827,7 +8837,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if isinstance(expression.type, ast.IntType):
             signed_type = self.__signed_integer_type(expression.type)
             if signed_type.is_sized:
-                if self.__mentions_narrow_signed_array(expression.argument):
+                if (self.__mentions_narrow_signed_array(expression.argument)
+                        and self.__direct_sized_signed_array_read_type(expression.argument) is None):
                     raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
                 previous_used = self.__used_temporary_variables.copy()
                 try:
@@ -14841,7 +14852,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, target: str, expression: ast.Expression, signed_type: _SignedIntegerType, *,
             allow_direct_array_read: bool = False) -> None:
         direct_array_read = (allow_direct_array_read
-                             and self.__direct_sized_signed_array_read_type(expression) is not None)
+                             and self.__sized_signed_array_read_assignment_supported(expression))
         if self.__mentions_narrow_signed_array(expression) and not direct_array_read:
             raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
         previous_kind = self.__expression_kind

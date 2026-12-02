@@ -25,6 +25,16 @@ def main():
     for index in (-3, 2):
         check_error(bra, f'array[int[8], 2] a = {{1, 2}}; int i = {index}; int[8] x = a[i];',
                     'assertion failed in ASSERT')
+    source = '''array[int[8], 2] a = {128, -129}; int i = -1;
+        int[16] x = int[16](a[0]); int[1] y = int[1](a[i]);
+        int z = int[8](a[i]); uint[8] bits = uint[8](int[8](a[0]));
+        int bad = 2; if (false) { x = int[8](a[bad]); }
+        for int j in [1:0] { x = int[8](a[bad]); }'''
+    check_program(bra, source, ('X1', 'Y1', 'Z1', 'BITS15', 'I1'),
+                  ['-128', '-1', '127', '128', '-1'])
+    for index in (-3, 2):
+        check_error(bra, f'array[int[8], 2] a = {{1, 2}}; int i = {index}; int x = int[8](a[i]);',
+                    'assertion failed in ASSERT')
     print('Sized signed array scalar reads passed')
 
 
