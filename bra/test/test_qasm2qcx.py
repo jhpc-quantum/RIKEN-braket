@@ -17773,11 +17773,19 @@ class CheckedNegationExpressionTests(unittest.TestCase):
 
     def test_unrepresentable_inputs_are_conversion_errors_not_wrapped_literals(self) -> None:
         magnitude = -qasm2qcx.QASM2QCXConverter.QCX_INT_MIN
-        for source in (f'-{magnitude + 1}', f'-({magnitude - 1} + 1)', f'-int({magnitude})'):
+        for source in (f'-{magnitude + 1}', f'-int({magnitude})'):
             for wrapper in ('int out = {};', 'const int C = {};', 'int out; if (false) {{ out = {}; }}'):
                 with self.subTest(source=source, wrapper=wrapper), self.assertRaisesRegex(
                         qasm2qcx.InvalidNegationException, 'operand outside QCX INT range'):
                     convert('OPENQASM 3.0; ' + wrapper.format(source))
+
+    def test_negation_of_overflowing_addition_checks_the_addition(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        with self.assertRaises(qasm2qcx.InvalidIntegerArithmeticException):
+            convert(f'OPENQASM 3.0; const int C = -({maximum} + 1);')
+        for wrapper in ('int out = {};', 'int out; if (false) {{ out = {}; }}'):
+            lines = convert('OPENQASM 3.0; ' + wrapper.format(f'-({maximum} + 1)'))
+            self.assertTrue(any(' += 1' in line for line in lines))
 
     def test_constant_short_circuit_suppresses_value_checks_not_type_checks(self) -> None:
         minimum = qasm2qcx.QASM2QCXConverter.QCX_INT_MIN
@@ -17840,7 +17848,7 @@ class CheckedNegationIntegrationTests(unittest.TestCase):
     def test_cli_constant_negation_errors_have_no_partial_output(self) -> None:
         minimum = qasm2qcx.QASM2QCXConverter.QCX_INT_MIN
         for expression, diagnostic in ((f'-({minimum})', 'result outside QCX INT range'),
-                                       (f'-({-minimum - 1} + 1)', 'operand outside QCX INT range')):
+                                       (f'-({-minimum - 1} + 1)', 'Constant + result outside QCX INT range')):
             source = f'OPENQASM 3.0; qubit q; const int BAD = {expression};'
             with self.subTest(expression=expression), patch('builtins.open', mock_open(read_data=source)), \
                     patch('builtins.print') as output:
@@ -25867,6 +25875,60 @@ class RuntimeBitIndexRegressionTests(unittest.TestCase):
                     qasm2qcx.main(['runtime-bit.qasm'])
                 self.assertTrue(str(error.exception).startswith('qasm2qcx.py:'))
                 output.assert_not_called()
+
+
+class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
+    def test_failed_nested_expression_releases_only_its_own_temporaries(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        program = qasm2qcx.openqasm3.parse(
+            f'OPENQASM 3.0; int out = missing + ({maximum} + 1);')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        reserved = converter._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {reserved})
+
+    def test_constant_overflow_cli_produces_no_partial_output(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        source = f'OPENQASM 3.0; qubit q; const int C = {maximum} + 1;'
+        with patch('builtins.open', mock_open(read_data=source)), patch('builtins.print') as output:
+            with self.assertRaises(SystemExit) as error:
+                qasm2qcx.main(['constant-overflow.qasm'])
+            self.assertIn('Constant + result outside QCX INT range', str(error.exception))
+            output.assert_not_called()
+
+    def test_constant_declarations_reject_overflowing_intermediates(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        minimum = qasm2qcx.QASM2QCXConverter.QCX_INT_MIN
+        for expression in (f'{maximum} + 1', f'{minimum} - 1', f'{maximum} * 2',
+                           f'{minimum} / -1', f'({maximum} + 1) - 1',
+                           f'0 - {maximum + 2}'):
+            with self.subTest(expression=expression), self.assertRaisesRegex(
+                    qasm2qcx.InvalidIntegerArithmeticException, 'outside QCX INT range'):
+                convert(f'OPENQASM 3.0; const int R = {expression};')
+        lines = convert(f'''OPENQASM 3.0; const int A = {maximum} - 1;
+            const int B = {minimum} + 1; const int C = {minimum} % -1;
+            int a = A; int b = B; int c = C;''')
+        for line in (f'LET A1 := {maximum - 1}', f'LET B1 := {minimum + 1}', 'LET C1 := 0'):
+            self.assertIn(line, lines)
+
+    def test_runtime_literal_overflow_is_lowered_to_checked_arithmetic(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        minimum = qasm2qcx.QASM2QCXConverter.QCX_INT_MIN
+        for expression, operator in ((f'{maximum} + 1', '+='), (f'{minimum} - 1', '-='),
+                                     (f'{maximum} * 2', '*='), (f'{minimum} / -1', '/='),
+                                     (f'({maximum} + 1) - 1', '+=')):
+            with self.subTest(expression=expression):
+                lines = convert(f'OPENQASM 3.0; int r = {expression};')
+                self.assertTrue(any(f' {operator} ' in line for line in lines))
+                self.assertFalse(any(f' := {maximum + 1}' in line for line in lines))
+
+    def test_constant_short_circuit_and_unsigned_arithmetic_are_preserved(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        lines = convert(f'''OPENQASM 3.0; const bool B = false && (({maximum} + 1) > 0);
+            const uint[8] U = uint[8](255) + uint[8](1); bool b = B; uint u = U;''')
+        self.assertIn('LET B1 := 0', lines)
+        self.assertIn('LET U1 := 0', lines)
 
 
 class SizedSignedArrayReadFoundationTests(unittest.TestCase):

@@ -247,6 +247,9 @@ class InvalidPowerException(QASM2QCXError):
 class InvalidNegationException(QASM2QCXError):
     """Native INT negation has an unrepresentable operand or result."""
 
+class InvalidIntegerArithmeticException(QASM2QCXError):
+    """A constant native INT arithmetic result is out of range."""
+
 class InvalidFunctionCallException(QASM2QCXError):
     """A known built-in function has invalid arity or operand types."""
 
@@ -1142,6 +1145,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__branch_depth: int = 0
         self.__boolean_expression_index: int = 0
         self.__evaluate_constant: bool = True
+        self.__check_constant_int_arithmetic: bool = True
         self.__loop_bindings: list[dict[str, int | _RuntimeIteratorBinding]] = []
         self.__gate_angle_bindings: list[dict[str, _RuntimeIteratorBinding]] = []
         self.__loop_contexts: list[_LoopContext] = []
@@ -2055,6 +2059,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__release_temporary_variable(temporary)
 
     def visit_BinaryExpression(self, expression: ast.BinaryExpression) -> None:
+        previous_used = self.__used_temporary_variables.copy()
+        try:
+            self.__visit_binary_expression(expression)
+        except Exception:
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
+            raise
+
+    def __visit_binary_expression(self, expression: ast.BinaryExpression) -> None:
         if self.__expression_kind is None:
             return
 
@@ -2156,13 +2169,26 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if uint_type is not None:
                 lhs_value = uint_type.normalize(int(lhs_value))
                 rhs_value = uint_type.normalize(int(rhs_value))
-            self.__value = (operations[expression.op](lhs_value, rhs_value)
-                            if self.__evaluate_constant else 0)
+            folded = (operations[expression.op](lhs_value, rhs_value)
+                      if self.__evaluate_constant else 0)
             if uint_type is not None:
-                self.__value = uint_type.normalize(self.__value)
-            self.__value_type = result_type
-            self.__value_kind = ValueKind.LITERAL
-            return
+                folded = uint_type.normalize(folded)
+            if (result_type == ValueType.INT and self.__evaluate_constant
+                    and self.__check_constant_int_arithmetic
+                    and (self.__expression_kind != ExpressionKind.CONST_ARITHMETIC
+                         or all(self.QCX_INT_MIN <= int(value) <= self.QCX_INT_MAX
+                                for value in (lhs_value, rhs_value)))
+                    and not self.QCX_INT_MIN <= folded <= self.QCX_INT_MAX):
+                if self.__expression_kind == ExpressionKind.CONST_ARITHMETIC:
+                    raise InvalidIntegerArithmeticException(
+                        f'Constant {expression.op.name} result outside QCX INT range')
+                # Keep the checked operation on its runtime path. In
+                # particular, a branch or short-circuit may skip it.
+            else:
+                self.__value = folded
+                self.__value_type = result_type
+                self.__value_kind = ValueKind.LITERAL
+                return
 
         if self.__expression_kind == ExpressionKind.CONST_ARITHMETIC:
             raise NoConstantExpressionException
@@ -6170,11 +6196,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # Iteration-value evaluation must not inherit skipped-expression state or disturb
         # the expression being converted by the enclosing visitor.
         previous = (self.__expression_kind, self.__value, self.__value_type,
-                    self.__value_kind, self.__evaluate_constant)
+                    self.__value_kind, self.__evaluate_constant, self.__check_constant_int_arithmetic)
         try:
             self.__expression_kind = ExpressionKind.CONST_ARITHMETIC
             self.__value = self.__value_type = self.__value_kind = None
             self.__evaluate_constant = True
+            # Static ranges and related metadata use unbounded compile-time
+            # integers; their callers apply any context-specific limits.
+            self.__check_constant_int_arithmetic = False
             self.visit(expression)
             if self.__value_type not in (ValueType.INT, ValueType.UINT) or self.__value_kind != ValueKind.LITERAL:
                 raise InvalidLoopRangeException(
@@ -6189,7 +6218,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return int(self.__value)
         finally:
             (self.__expression_kind, self.__value, self.__value_type,
-             self.__value_kind, self.__evaluate_constant) = previous
+             self.__value_kind, self.__evaluate_constant, self.__check_constant_int_arithmetic) = previous
 
     def __loop_range(self, statement: ast.ForInLoop) -> range:
         self.__validate_loop_header(statement)
@@ -11542,6 +11571,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.visit(statement.init_expression)
                 self.__expression_kind = None
 
+                if (isinstance(variable_type, ast.IntType) and signed_type is not None
+                        and not signed_type.is_sized and isinstance(statement.init_expression, ast.BinaryExpression)
+                        and self.__value_type == ValueType.INT
+                        and not self.QCX_INT_MIN <= int(self.__value) <= self.QCX_INT_MAX):
+                    raise InvalidIntegerArithmeticException('Constant result outside QCX INT range')
                 self.__set_constant_variable(variable_name, variable_type)
 
             case _:
