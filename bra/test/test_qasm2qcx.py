@@ -25921,6 +25921,64 @@ class SizedSignedArrayReadFoundationTests(unittest.TestCase):
                 convert('OPENQASM 3.0; array[int[8], 1] a = {1}; int x = ' + expression + ';')
 
 
+class SizedSignedArrayReadInitializerCharacterizationTests(unittest.TestCase):
+    def test_direct_narrow_reads_and_casts_are_accepted(self) -> None:
+        for expression in ('a[0]', 'a[i]', 'a[-1]', 'int[16](a[i])'):
+            source = ('OPENQASM 3.0; array[int[8], 2] a = {128, -129}; int i = 0; '
+                      f'array[int[16], 1] b = {{{expression}}};')
+            with self.subTest(expression=expression):
+                lines = convert(source)
+                self.assertTrue(any(line.startswith('LET B1:0 := ') for line in lines))
+
+    def test_sized_initializer_reads_unsized_array_in_source_order(self) -> None:
+        converter = UnsignedIntegerFoundationTests().converter('''array[int, 2] a = {128, -129};
+            int i = 0; array[int[8], 2] b = {a[i], a[1]};''')
+        lines = list(converter)
+        reads = [index for index, line in enumerate(lines)
+                 if ' := A1:' in line or ' := :UINT:A1:' in line]
+        writes = [index for index, line in enumerate(lines) if line.startswith('LET B1:')]
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(len(writes), 2)
+        self.assertLess(reads[0], writes[0])
+        self.assertLess(writes[0], reads[1])
+        self.assertLess(reads[1], writes[1])
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_sized_array_reads_keep_order_and_clean_temporaries(self) -> None:
+        converter = UnsignedIntegerFoundationTests().converter('''const int N = 8;
+            array[int[N], 2] a = {128, -129}; int i = -1;
+            array[int[16], 2] b = {a[i], int[8](a[0])};''')
+        lines = list(converter)
+        first_read = next(index for index, line in enumerate(lines) if ' := A1:' in line)
+        first_write = next(index for index, line in enumerate(lines) if line.startswith('LET B1:0 :='))
+        second_read = next(index for index, line in enumerate(lines)
+                           if index > first_write and (' := A1:0' in line or ' := :UINT:A1:0' in line))
+        second_write = next(index for index, line in enumerate(lines) if line.startswith('LET B1:1 :='))
+        self.assertLess(first_read, first_write)
+        self.assertLess(first_write, second_read)
+        self.assertLess(second_read, second_write)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_direct_read_initializer_rejects_invalid_static_index(self) -> None:
+        for index in ('2', '-3', '1.5'):
+            with self.subTest(index=index), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; array[int[8], 2] a = {1, 2}; '
+                        f'array[int[16], 1] b = {{a[{index}]}};')
+
+    def test_widths_are_captured_and_compound_sources_remain_rejected(self) -> None:
+        converter = UnsignedIntegerFoundationTests().converter('''const int N = 8;
+            array[int[N], 2] a = {1, 2}; array[int[16], 1] b = {3};
+            for int N in [1:0] { b[0] = a[0]; }''')
+        self.assertEqual(converter._QASM2QCXConverter__signed_declaration_types['a'],
+                         qasm2qcx._SignedIntegerType(8, True))
+        self.assertEqual(converter._QASM2QCXConverter__signed_declaration_types['b'],
+                         qasm2qcx._SignedIntegerType(16, True))
+        for expression in ('a[0] + 1', 'int[16](a[0] + 1)'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3.0; array[int[8], 1] a = {1}; '
+                        f'array[int[16], 1] b = {{{expression}}};')
+
+
 class IntegerArrayDeclarationTests(unittest.TestCase):
     def test_sized_signed_array_compounds_are_rejected_in_skipped_paths(self) -> None:
         for operator in ('+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>='):
