@@ -6893,7 +6893,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         rhs_type, _ = self.__loop_expression_info(child.rvalue, iterators)
                         if rhs_type == ValueType.UINT:
                             raise UnsupportedOpenQASMError('sized signed compound assignment with UINT operand')
-                    if child.op.name == '=' and self.__mentions_narrow_signed_array(child.rvalue, iterators):
+                    if (child.op.name == '=' and self.__mentions_narrow_signed_array(child.rvalue, iterators)
+                            and self.__direct_sized_signed_array_read_type(child.rvalue, iterators) is None):
                         raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
                     if child.op.name == '=':
                         value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
@@ -13970,7 +13971,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if isinstance(variable_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
             if not isinstance(statement.init_expression, ast.Expression):
                 raise UnsupportedOpenQASMError('sized signed initializer other than an expression')
-            self.__emit_sized_signed_scalar_assignment(variable_name, statement.init_expression, signed_type)
+            self.__emit_sized_signed_scalar_assignment(
+                variable_name, statement.init_expression, signed_type, allow_direct_array_read=True)
             return
 
         match statement.init_expression:
@@ -14838,9 +14840,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_sized_signed_scalar_assignment(
             self, target: str, expression: ast.Expression, signed_type: _SignedIntegerType, *,
             allow_direct_array_read: bool = False) -> None:
-        direct_array_read = (allow_direct_array_read and isinstance(expression, ast.IndexExpression)
-                             and isinstance(expression.collection, ast.Identifier)
-                             and not self.__mentions_narrow_signed_array(expression.index))
+        direct_array_read = (allow_direct_array_read
+                             and self.__direct_sized_signed_array_read_type(expression) is not None)
         if self.__mentions_narrow_signed_array(expression) and not direct_array_read:
             raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
         previous_kind = self.__expression_kind
@@ -14878,7 +14879,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 and (statement.op.name == '=' or signed_type.width < ctypes.sizeof(ctypes.c_int) * 8)):
             if statement.op.name != '=':
                 raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
-            self.__emit_sized_signed_scalar_assignment(variable_name, statement.rvalue, signed_type)
+            self.__emit_sized_signed_scalar_assignment(
+                variable_name, statement.rvalue, signed_type, allow_direct_array_read=True)
             return
         if statement.op.name == '**=':
             self.__emit_power_assignment(statement, variable_name, variable_type)

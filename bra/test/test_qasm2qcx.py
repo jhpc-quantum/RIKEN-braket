@@ -17290,8 +17290,8 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
 
     def test_narrow_signed_array_sources_are_explicitly_rejected(self) -> None:
         prefix = 'OPENQASM 3.0; array[int[8], 1] values = {255}; int[16] out = 0; '
-        for body in ('out = values[0];', 'if (false) { out = values[0]; }',
-                     'for int i in [1:0] { out = values[0]; }'):
+        for body in ('out = values[0] + 1;', 'if (false) { out = values[0] + 1; }',
+                     'for int i in [1:0] { out = values[0] + 1; }'):
             with self.subTest(body=body), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'assignment from sized signed array'):
                 convert(prefix + body)
@@ -25870,6 +25870,17 @@ class RuntimeBitIndexRegressionTests(unittest.TestCase):
 
 
 class SizedSignedArrayReadFoundationTests(unittest.TestCase):
+    def test_direct_reads_in_sized_scalar_assignments(self) -> None:
+        source = '''OPENQASM 3.0; array[int[8], 2] a = {128, -129}; int i = -1;
+            int[16] x = a[0]; int[1] y = a[i]; x = a[i];
+            if (false) { x = a[i]; }
+            for int j in [1:0] { x = a[i]; }'''
+        converter = UnsignedIntegerFoundationTests().converter(source.removeprefix('OPENQASM 3.0;'))
+        lines = list(converter)
+        self.assertTrue(any(line.startswith('ASSERT ') and '< 2' in line for line in lines))
+        self.assertTrue(any(line.startswith('LET X1 := QASM2QCX_INT_') for line in lines))
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
     def test_recognizes_only_direct_sized_signed_element_reads(self) -> None:
         width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
         c = UnsignedIntegerFoundationTests().converter(f'''const int N = 8;
@@ -25893,7 +25904,7 @@ class SizedSignedArrayReadFoundationTests(unittest.TestCase):
         self.assertIsNone(inspect(expression('a[0]'), {'a': qasm2qcx.ValueType.INT}))
 
     def test_existing_narrow_scalar_restrictions_are_unchanged(self) -> None:
-        for statement in ('int[8] x = a[0];', 'int[8] x = int[8](a[0]);'):
+        for statement in ('int[8] x = a[0] + 1;', 'int[8] x = int[8](a[0]);'):
             with self.subTest(statement=statement), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3.0; array[int[8], 1] a = {1}; ' + statement)
 
