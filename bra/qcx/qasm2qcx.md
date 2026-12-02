@@ -3730,6 +3730,18 @@ and multiplication throw `std::overflow_error` when the mathematical result is
 out of range, before modifying their QCX destination. Skipped operations do not
 throw. Reached `INT_MIN / -1` also throws `std::overflow_error` before its
 QCX destination changes. Unsigned arithmetic wraps at its supported width.
+For evaluated constant declarations, native INT `+`, `-`, `*`, and `/`
+results are checked at each intermediate operation; an out-of-range result
+produces `InvalidIntegerArithmeticException` during conversion. This includes
+`INT_MIN / -1`, even if a later operation would bring the result back into
+range. In a runtime expression, a literal-only operation that would overflow
+native INT is emitted as checked QCX arithmetic rather than folded to an
+out-of-range result. It therefore fails only if the operation is reached.
+Static range and related metadata calculations retain their existing unbounded
+compile-time handling. Some constant calculations with operands already outside
+native INT also retain their existing arbitrary-precision behavior; this is
+not general support for wider-than-native runtime integers or a change to
+integer promotion rules.
 Literal zero-divisor `/` and `%` operations in runtime
 expressions are also deferred so short-circuited operands can skip them.
 Non-integer remainder operands are
@@ -11039,7 +11051,9 @@ temporary reuse/cleanup.
 native INT addition, subtraction, and multiplication, including indexed operands
 and skipped instructions. `bra/test/qasm2qcx_signed_arithmetic_numerical.py`
 checks converter-generated expressions, compound assignments, array destinations,
-and skipped branches.
+and skipped branches. `bra/test/qasm2qcx_constant_int_boundaries_numerical.py`
+checks literal-only runtime overflows, nested intermediates, valid boundaries,
+zero division, and skipped branches, short-circuit operands, and empty loops.
 
 `bra/test/integer_shift_numerical.py` checks native signed and unsigned shifts
 at every valid count, negative values and endpoints, invalid counts, overflow,
