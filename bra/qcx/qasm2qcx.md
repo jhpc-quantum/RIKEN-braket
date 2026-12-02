@@ -275,8 +275,11 @@ runtime conversion use the same integer policy.
 REAL and COMPLEX casts with bra, including native boundaries, narrowing, array
 reads, skipped conversions, and out-of-range or nonfinite inputs.
 
-Signed array element values are not yet normalized, and a narrow signed-array
-read cannot be used as input to a sized signed scalar assignment or cast.
+Sized signed array initializers and ordinary element assignments use this same
+width conversion. A narrow signed-array read cannot yet be used as input to a
+sized signed scalar assignment or cast; direct array element-to-element
+assignment is supported separately. Compound assignments to sized signed array
+elements are rejected, including at native width.
 Non-native signed scalar arithmetic and compound assignments, narrow signed
 `for` iterators, and mixed-width signed promotions remain unsupported; some
 previously accepted forms are now rejected rather than using native-width
@@ -6002,7 +6005,8 @@ compile-time integer within the host-derived QCX `INT` range described under
 runtime-bound loops. Integer literals, previously declared constants, supported
 constant arithmetic, and explicit integer casts can supply the size. It is
 resolved in declaration scope and does not change when a later iterator shadows
-a dimension constant. Declared element widths are not enforced.
+a dimension constant. Sized signed array initializers and ordinary element
+assignments apply the signed scalar conversion policy at the declared width.
 
 ```qasm
 OPENQASM 3.0;
@@ -6021,12 +6025,15 @@ position. Arrays without initializers are accepted, but their OpenQASM values
 are undefined until assigned. Do not rely on the backend's initial storage
 contents.
 
-Individual elements can appear wherever a supported scalar integer expression
-is accepted, including arithmetic, comparisons, casts, gate parameters, and
-range bounds, steps, or set elements. Element assignments support `=`, `+=`,
+Individual elements can appear in supported scalar integer expression contexts,
+including arithmetic, comparisons, casts, gate parameters, and range bounds,
+steps, or set elements, subject to the signed-width restrictions above. Unsized
+integer array element assignments support `=`, `+=`,
 `-=`, `*=`, `/=`, and `%=` with the converter's existing integer assignment
 conversions, and `&=`, `|=`, and `^=` with integer RHS operands.
 These operations preserve the original target while evaluating the RHS.
+Sized signed elements support ordinary `=` with integer values, including a
+direct array-element RHS; their compound assignments remain unsupported.
 
 An element index must be an integer expression. Previously declared constants,
 constant-loop iterator values, runtime variables, and runtime iterators are
@@ -6677,7 +6684,8 @@ UINT indices undergo checked conversion to QCX `INT` before these assertions;
 a value above `INT_MAX` throws `std::out_of_range` before the element access.
 Unsigned expression widths are enforced before capture. Reached QCX INT
 addition, subtraction, multiplication, and division overflow in supported index
-expressions are checked; sized signed array element ranges remain unenforced.
+expressions are checked. Sized signed array initialization and ordinary element
+writes normalize their results to the declared element width.
 
 Runtime reads copy the selected element into an expression temporary. For
 assignments, the destination index is captured and checked before evaluating
@@ -9958,7 +9966,8 @@ Integer limitations additionally include `uint[n]` widths above native `UINT`,
 UINT range/set iterators, narrowing UINT array iterators, mismatched-width or
 unsized UINT sources for fixed-width signed casts, sized signed bit-register
 casts, mixed signed/unsigned expressions with non-native signed widths, narrow
-signed scalar arithmetic and loop iterators, and sized signed array semantics.
+signed scalar arithmetic and loop iterators, and remaining sized signed array
+expression and compound assignment semantics.
 
 The characterization tests in `bra/test/test_qasm2qcx.py` define the working
 baseline. `bra/test/qasm2qcx_if_else_numerical.py` additionally converts and
