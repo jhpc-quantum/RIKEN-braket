@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Execute basic OpenQASM 3.1 switch dispatch with bra."""
+
+import argparse
+import importlib.util
+import pathlib
+import subprocess
+
+
+path = pathlib.Path(__file__).parents[1] / 'qcx' / 'qasm2qcx.py'
+spec = importlib.util.spec_from_file_location('qasm2qcx', path)
+qasm2qcx = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qasm2qcx)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bra', type=pathlib.Path, required=True)
+    bra = parser.parse_args().bra.resolve()
+    for value, expected in ((0, '11'), (1, '11'), (2, '22'), (3, '33')):
+        source = f'''OPENQASM 3.1; int x = {value}; int r = 0;
+            switch(x + 1) {{
+              case 1, 2 {{ x = 100; r = 11; }}
+              case 3 {{ r = 22; }}
+              default {{ r = 33; }}
+            }}'''
+        lines = qasm2qcx.convert(source)
+        result = subprocess.run([str(bra)], input='\n'.join(lines + ['PRINTLN R1']) + '\n',
+                                text=True, capture_output=True, timeout=30)
+        if result.returncode or result.stdout.splitlines() != [expected]:
+            raise RuntimeError(f'Switch dispatch for {value} failed: {result}')
+    source = 'OPENQASM 3.1; int x = 2; int r = 7; switch(x) { case 1 { r = 9; } }'
+    lines = qasm2qcx.convert(source)
+    result = subprocess.run([str(bra)], input='\n'.join(lines + ['PRINTLN R1']) + '\n',
+                            text=True, capture_output=True, timeout=30)
+    if result.returncode or result.stdout.splitlines() != ['7']:
+        raise RuntimeError(f'Switch without matching case failed: {result}')
+    print('Basic switch dispatch checks passed')
+
+
+if __name__ == '__main__':
+    main()

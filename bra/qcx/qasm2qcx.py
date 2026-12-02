@@ -1130,6 +1130,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__declared_quantum_registers: set[str] = set()
         self.__amplitude_indices: list[int] | None = None
         self.__branch_index: int = 0
+        self.__switch_index: int = 0
         self.__array_index: int = 0
         self.__register_shift_index: int = 0
         self.__register_equality_index: int = 0
@@ -8839,8 +8840,55 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 raise UnsupportedOpenQASMError('block-local declaration in switch case')
 
     def visit_SwitchStatement(self, statement: ast.SwitchStatement) -> None:
-        self.__validate_switch_statement(statement)
-        raise UnsupportedOpenQASMError('switch statement lowering')
+        cases = self.__validate_switch_statement(statement)
+        blocks = [block for _, block in statement.cases]
+        if statement.default is not None:
+            blocks.append(statement.default)
+        if self.__is_initialization_process:
+            for block in blocks:
+                for child in block.statements:
+                    self.visit(child)
+            return
+
+        previous_used = self.__used_temporary_variables.copy()
+        previous_declarations = self.__declared_temporary_variables.copy()
+        index = self.__switch_index
+        self.__switch_index += 1
+        prefix = f'QASM2QCX_SWITCH_{index}'
+        end = prefix + '_END'
+        self.__branch_depth += 1
+        try:
+            value, value_type, value_kind = self.__condition_operand(statement.target)
+            if value_type != ValueType.INT:
+                raise UnsupportedOpenQASMError('switch controller requires native INT')
+            snapshot = self.__add_new_temporary_variable(ValueType.INT)
+            self.__qcx_lines.append(f'LET {snapshot} := {value}')
+            if value_kind == ValueKind.TEMPORARY:
+                self.__release_temporary_variable(str(value))
+            for case_index, labels in enumerate(cases):
+                for label in labels:
+                    self.__qcx_lines.append(f'JUMPIF {prefix}_CASE_{case_index} {snapshot} == {label}')
+            default_label = prefix + '_DEFAULT' if statement.default is not None else end
+            self.__qcx_lines.append(f'JUMP {default_label}')
+            self.__release_temporary_variable(snapshot)
+            for case_index, (_, block) in enumerate(statement.cases):
+                self.__qcx_lines.append(f'@{prefix}_CASE_{case_index}')
+                for child in block.statements:
+                    self.visit(child)
+                self.__qcx_lines.append(f'JUMP {end}')
+            if statement.default is not None:
+                self.__qcx_lines.append(f'@{default_label}')
+                for child in statement.default.statements:
+                    self.visit(child)
+            self.__qcx_lines.append(f'@{end}')
+            if self.__inside_expanded_loop():
+                self.__check_loop_output_limit()
+        finally:
+            self.__branch_depth -= 1
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
+        if self.__branch_depth == 0:
+            self.__hoist_temporary_declarations(previous_declarations)
 
     def visit_ExpressionStatement(self, statement: ast.ExpressionStatement) -> None:
         raise UnsupportedOpenQASMError('expression statement')

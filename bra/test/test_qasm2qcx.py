@@ -25960,9 +25960,23 @@ class SwitchValidationFoundationTests(unittest.TestCase):
                 with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'OPENQASM 3.1'):
                     convert(header + ' int x = 1; switch(x) { case 1 {} }')
 
-    def test_valid_switch_is_not_lowered_in_foundation_stage(self) -> None:
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'switch statement lowering'):
-            convert('OPENQASM 3.1; int x = 1; switch(x) { case 1 {} }')
+    def test_switch_dispatch_captures_controller_once_and_does_not_fall_through(self) -> None:
+        lines = convert('''OPENQASM 3.1; int x = 1; int y = 0;
+            switch(x + 1) { case 1, 2 { x = 9; y = 3; } case 3 { y = 4; }
+                            default { y = 5; } }''')
+        comparisons = [line for line in lines if line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_')]
+        self.assertEqual(len(comparisons), 3)
+        self.assertEqual(len({line.split()[2] for line in comparisons}), 1)
+        self.assertEqual(sum(' += 1' in line for line in lines), 1)
+        for case in (0, 1):
+            start = lines.index(f'@QASM2QCX_SWITCH_0_CASE_{case}')
+            self.assertIn('JUMP QASM2QCX_SWITCH_0_END', lines[start:])
+        self.assertIn('@QASM2QCX_SWITCH_0_DEFAULT', lines)
+
+    def test_switch_without_default_jumps_to_end(self) -> None:
+        lines = convert('OPENQASM 3.1; int x = 1; switch(x) { case 1 {} }')
+        self.assertIn('JUMP QASM2QCX_SWITCH_0_END', lines)
+        self.assertNotIn('@QASM2QCX_SWITCH_0_DEFAULT', lines)
 
     def test_invalid_labels_and_empty_switch_are_rejected(self) -> None:
         maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
