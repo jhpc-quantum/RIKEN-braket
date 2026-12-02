@@ -1153,6 +1153,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_depth = 0
         self.__loop_iterations = 0
         self.__expanded_loop_statements = 0
+        self.__program_version = qasm_ast_root.version
 
         self.__is_initialization_process = True
         self.visit(qasm_ast_root)
@@ -8780,8 +8781,66 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if self.__inside_expanded_loop():
                 self.__check_loop_output_limit()
 
+    def __validate_switch_statement(
+            self, statement: ast.SwitchStatement,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> tuple[tuple[int, ...], ...]:
+        """Validate the initial INT switch subset without emitting instructions."""
+        version = self.__program_version
+        parts = version.split('.') if isinstance(version, str) else []
+        if (len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts)
+                or tuple(map(int, parts)) != (3, 1)):
+            raise UnsupportedOpenQASMError('switch requires an OPENQASM 3.1 header')
+        if not statement.cases:
+            raise InvalidDeclarationException('switch requires at least one case')
+        target_type, _ = self.__loop_expression_info(statement.target, iterators)
+        if target_type != ValueType.INT or not self.__native_signed_operand(statement.target, iterators):
+            raise UnsupportedOpenQASMError('switch controller requires native INT')
+
+        seen: set[int] = set()
+        cases: list[tuple[int, ...]] = []
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        try:
+            for labels, block in statement.cases:
+                if not labels:
+                    raise InvalidDeclarationException('switch case requires at least one label')
+                values: list[int] = []
+                for label in labels:
+                    value_type, runtime = self.__loop_expression_info(label, iterators)
+                    if runtime or value_type != ValueType.INT or not self.__native_signed_operand(label, iterators):
+                        raise UnsupportedOpenQASMError('switch case label requires a constant native INT')
+                    self.__expression_kind = ExpressionKind.CONST_ARITHMETIC
+                    self.__value = self.__value_type = self.__value_kind = None
+                    self.__evaluate_constant = True
+                    self.visit(label)
+                    if self.__value_type != ValueType.INT or self.__value_kind != ValueKind.LITERAL:
+                        raise UnsupportedOpenQASMError('switch case label requires a constant native INT')
+                    value = int(self.__value)
+                    if not self.QCX_INT_MIN <= value <= self.QCX_INT_MAX:
+                        raise InvalidDeclarationException('switch case label outside native INT range')
+                    if value in seen:
+                        raise InvalidDeclarationException('duplicate switch case label')
+                    seen.add(value)
+                    values.append(value)
+                cases.append(tuple(values))
+                self.__validate_switch_case_declarations(block)
+            if statement.default is not None:
+                self.__validate_switch_case_declarations(statement.default)
+            return tuple(cases)
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
+
+    @staticmethod
+    def __validate_switch_case_declarations(block: ast.CompoundStatement) -> None:
+        for child in block.statements:
+            if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
+                                  ast.QubitDeclaration, ast.QuantumGateDefinition)):
+                raise UnsupportedOpenQASMError('block-local declaration in switch case')
+
     def visit_SwitchStatement(self, statement: ast.SwitchStatement) -> None:
-        raise UnsupportedOpenQASMError('switch statement')
+        self.__validate_switch_statement(statement)
+        raise UnsupportedOpenQASMError('switch statement lowering')
 
     def visit_ExpressionStatement(self, statement: ast.ExpressionStatement) -> None:
         raise UnsupportedOpenQASMError('expression statement')

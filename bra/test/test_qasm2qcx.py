@@ -25931,6 +25931,76 @@ class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
         self.assertIn('LET U1 := 0', lines)
 
 
+class SwitchValidationFoundationTests(unittest.TestCase):
+    @staticmethod
+    def converter(version='3.1'):
+        program = qasm2qcx.openqasm3.parse(f'OPENQASM {version}; const int A = 1; int x = 0;')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        return converter
+
+    @staticmethod
+    def statement(body):
+        return qasm2qcx.openqasm3.parse('OPENQASM 3.1; switch (x) { ' + body + ' }').statements[0]
+
+    def test_validation_resolves_labels_and_restores_state(self) -> None:
+        c = self.converter()
+        fields = ('__expression_kind', '__value', '__value_type', '__value_kind', '__evaluate_constant')
+        before = tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields)
+        info = c._QASM2QCXConverter__validate_switch_statement(
+            self.statement('case A, -2 {} case A + 2 {} default {}'))
+        self.assertEqual(info, ((1, -2), (3,)))
+        self.assertEqual(tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields), before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_header_policy_does_not_change_programs_without_switch(self) -> None:
+        for header in ('', 'OPENQASM 3;', 'OPENQASM 3.0;', 'OPENQASM 3.2;'):
+            with self.subTest(header=header):
+                self.assertIn('LET X1 := 1', convert(header + ' int x = 1;'))
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'OPENQASM 3.1'):
+                    convert(header + ' int x = 1; switch(x) { case 1 {} }')
+
+    def test_valid_switch_is_not_lowered_in_foundation_stage(self) -> None:
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'switch statement lowering'):
+            convert('OPENQASM 3.1; int x = 1; switch(x) { case 1 {} }')
+
+    def test_invalid_labels_and_empty_switch_are_rejected(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        for body in ('default {}', 'case 1, 1 {}', 'case 1 {} case 1 {}',
+                     'case x {}', 'case true {}', f'case {maximum + 1} {{}}',
+                     'case 1 { int y = 0; }', 'case 1 {} default { int y = 0; }'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                self.converter()._QASM2QCXConverter__validate_switch_statement(self.statement(body))
+
+    def test_invalid_label_restores_caller_expression_state(self) -> None:
+        c = self.converter()
+        fields = ('__expression_kind', '__value', '__value_type', '__value_kind', '__evaluate_constant')
+        before = tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields)
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            c._QASM2QCXConverter__validate_switch_statement(self.statement('case A, 1 {}'))
+        self.assertEqual(tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields), before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+    def test_controller_must_be_native_int(self) -> None:
+        native = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        for declaration, target, accepted in (('int x = 0;', 'x', True),
+                (f'int[{native}] x = 0;', 'x', True), ('int[8] x = 0;', 'x', native == 8),
+                ('uint x = 0;', 'x', False), ('float x = 0.0;', 'x', False),
+                ('bool x = false;', 'x', False)):
+            program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + declaration)
+            c = qasm2qcx.QASM2QCXConverter(program)
+            c.visit(program)
+            statement = qasm2qcx.openqasm3.parse(
+                f'OPENQASM 3.1; switch ({target}) {{ case 0 {{}} }}').statements[0]
+            with self.subTest(declaration=declaration):
+                if accepted:
+                    self.assertEqual(c._QASM2QCXConverter__validate_switch_statement(statement), ((0,),))
+                else:
+                    with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'controller requires native INT'):
+                        c._QASM2QCXConverter__validate_switch_statement(statement)
+
+
 class SizedSignedArrayReadFoundationTests(unittest.TestCase):
     def test_direct_reads_in_sized_scalar_assignments(self) -> None:
         source = '''OPENQASM 3.0; array[int[8], 2] a = {128, -129}; int i = -1;
