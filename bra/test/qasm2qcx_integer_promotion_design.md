@@ -300,3 +300,136 @@ compatibility mode is another possibility, with additional implementation and
 maintenance cost. No option is selected in this stage. Stage 4 should inventory
 compatibility, assess migration options, and define a staged implementation
 and validation plan before requesting a design decision.
+
+## Stage 4: compatibility and implementation planning
+
+### Where a promotion change can be observable
+
+The table assumes the Stage 3 Candidate P and a 32-bit native INT. The first
+row's current behavior was executed with bra in Stage 2; the second and third
+rows were inferred from generated QCX masks and comparisons, not independently
+executed for this stage. Candidate results are predictions under the stated
+model, not observations or claims that OpenQASM mandates that model.
+
+| Example | Current qasm2qcx | Candidate P | Consequence |
+| --- | --- | --- | --- |
+| `uint[8] a=255; uint[8] b=1; uint[8] r=(a+b)/uint[8](2);` | `r = 0` | `r = 128` | A masked intermediate changes a later arithmetic result. |
+| `uint[8] a=0; uint[8] b=1; int r=a-b;` | `r = 255` | `r = -1` | The intermediate signedness affects the value even with a wider destination. |
+| `uint[8] a=255; uint[8] b=1; bool r=(a+b)==uint[8](0);` | `r = true` | `r = false` | A changed intermediate can select a different control-flow path. |
+
+Additional audit points include casts and initializers that consume an
+intermediate's type, comparisons and logical conditions, loop bounds and
+indices, array elements and assignments, gate parameters, built-in functions,
+shifts, powers, and compound assignments. They are potential impact areas;
+the table does not prove that each existing path will change. For example,
+the current [converter documentation](../qcx/qasm2qcx.md) explicitly gives
+width-dependent rules for UINT operations, shifts and powers. Any changed
+operator must be reviewed against its own OpenQASM wording, not just against
+the ordinary arithmetic table.
+
+The current implementation resolves UINT expression metadata and operand
+types at multiple call sites. `__integer_result_type` and
+`__integer_operand_info` participate in more than ordinary arithmetic, while
+`__uint_expression_type` and `__normalize_uint_storage` are also used in
+individual lowering paths. Therefore, replacing one helper or deleting masks
+globally would not establish a coherent policy. Audit both the side-effect-free
+type/loop-validation path and the emitted expression path for every supported
+consumer, including constant folding, before enabling a new model.
+
+### Migration options to review
+
+None of these options is selected by this document:
+
+1. **Replace the default semantics.** Adopt a reviewed uniform promotion
+   model and update all affected consumers together. Existing programs can
+   silently change results, including conditions, so a release note, concrete
+   before/after examples, and a migration period appropriate to the project
+   would be needed. Adding only a destination cast does not generally recover
+   an old wrapped *intermediate*: the cast or equivalent normalization must
+   occur at the appropriate expression boundary, and its behavior must be
+   tested in the selected semantics.
+2. **Explicit compatibility selection.** Offer a reviewed legacy mode and a
+   separately named new mode, with an unambiguous default, scope, CLI/API
+   behavior, and diagnostics. Tests and documentation must cover both models;
+   all expression consumers must use the selected model consistently. This
+   avoids silent switching only if the default and configuration are clearly
+   communicated, and it adds continuing maintenance cost. No such option or
+   default is implemented or proposed as already approved.
+3. **Preserve existing UINT-only semantics.** Investigate Candidate U or a
+   deliberately limited signed-only extension. This avoids changing sampled
+   UINT-only programs, but requires explicit rules for mixed signed/unsigned
+   expressions and a specification-based justification for any asymmetry.
+   A partial design must reject ambiguous constructs rather than silently
+   label them with an inappropriate native type.
+
+An upstream clarification or further specification analysis may change the
+assessment. The OpenQASM language version alone should not be assumed to be a
+usable mode selector: whether it distinguishes these semantics has not been
+established. A diagnostic or opt-in mode also must not imply that an unreviewed
+behavior is guaranteed by the specification.
+
+### Proposed implementation sequence after design agreement
+
+1. **Resolve the policy and scope.** Review the OpenQASM/C99 evidence, choose
+   the rank mapping, literal rules, ordinary integer operation types, overflow
+   and destination conversion policy, and migration approach. Record which
+   operator families remain unsupported. Establish an explicit compatibility
+   decision for the already documented UINT behavior before changing it.
+2. **Fix or separately track checked constant arithmetic.** Stage 2 found that
+   selected constant-operand native overflow expressions emit an out-of-range
+   QCX literal and fail in bra parsing, while the corresponding runtime
+   operations reach checked bra arithmetic. Characterize fully constant
+   declarations, signed endpoints, zero division, and skipped contexts; decide
+   and test diagnostics and timing separately. This can be an independent bug
+   fix and does not require selecting Candidate P or U.
+3. **Add shared expression typing without changing default behavior.** Carry
+   signedness, width, sizedness, and selected computational type through
+   declarations, array reads, casts, temporaries, and nested expressions.
+   Keep runtime lowering and static validation aligned, including loop
+   iterators and declaration-scope shadowing. Add non-emitting type tests and
+   preserve existing restrictions until the selected semantics are wired in.
+4. **Implement a bounded ordinary arithmetic subset.** Enable reviewed signed
+   and mixed cases with checked native operations, explicit operand conversion,
+   and conversion only when writing a destination. If the chosen policy changes
+   UINT behavior, implement the agreed selection/migration mechanism before
+   exposing that change, and update affected UINT paths as one coherent unit.
+   Reject intermediates not safely representable by the selected backend
+   rather than silently wrapping signed operations.
+5. **Expand by operator and consumer.** Address comparisons, compound
+   assignments, shifts, powers, unary/bitwise operations, arrays, loops, and
+   built-in functions in separately reviewed increments. Preserve evaluation
+   order, captured lvalue indices, short-circuiting, static validation, and
+   temporary ownership. Follow each operator's documented semantics instead
+   of assuming all use the binary-arithmetic rule.
+6. **Document and release the selected behavior.** Update examples, API/CLI
+   documentation, compatibility notes, and the parent checklist. Keep old and
+   new behavior clearly labeled if both are supported; remove compatibility
+   mechanisms only by an explicit later project decision.
+
+This sequence proposes no bra instruction. Checked native INT and wrapping
+native UINT operations are available today, but cases needing results or
+operands beyond native width may require additional representation or backend
+work; reject them until a separately reviewed solution exists.
+
+### Validation plan
+
+- Use an independent integer model for each approved policy and compare both
+  inferred intermediate types and final values. Test constant operands,
+  runtime operands, and constant declarations, including source widths `1`,
+  `8`, `W-1`, and `W`, sized versus unsized types, and integer literals.
+- Cover `0`, `-1`, signed extrema and adjacent values, UINT extrema, sign
+  boundaries, destination narrowing, unsigned wrap, division and remainder
+  by zero, `INT_MIN / -1`, and intermediate overflow before a later operation.
+  Distinguish conversion failures from arithmetic failures and check constant
+  and runtime outcomes without requiring them to fail at the same phase.
+- Exercise nested expressions, comparison outcomes, casts, scalar and array
+  assignments, runtime indices and self-reference. Verify each source and
+  destination index is evaluated once, temporary state is restored, and
+  rejected conversion does not produce partial CLI output.
+- Test reached paths as well as skipped branches, short-circuit operands, and
+  empty loops. Static invalid types remain errors even when execution is
+  skipped; runtime failures must not be raised for unreachable operations.
+- Run representative emitted QCX programs with bra, including downstream
+  control flow where applicable, alongside converter unit tests.
+  Test each supported compatibility policy and backend configuration; do not
+  extrapolate a single host's 32-bit results to other widths.
