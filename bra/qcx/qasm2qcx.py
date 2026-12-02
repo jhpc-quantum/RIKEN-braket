@@ -13836,6 +13836,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if element_type == ValueType.ANGLE:
                 self.__emit_angle_copy(f'{variable_name}:{index}', self.__angle_array_types[variable_name], expression)
                 continue
+            signed_type = self.__signed_declaration_types.get(statement.identifier.name)
+            if element_type == ValueType.INT and signed_type is not None and signed_type.is_sized:
+                value_type, _ = self.__loop_expression_info(expression)
+                if value_type not in (ValueType.INT, ValueType.UINT):
+                    raise InvalidDeclarationException(
+                        f'Integer array {statement.identifier.name} initializer element {index} must be an integer')
+                self.__emit_sized_signed_scalar_assignment(f'{variable_name}:{index}', expression, signed_type)
+                continue
             value, value_type, value_kind = self.__condition_operand(expression)
             if element_type == ValueType.INT and value_type not in (ValueType.INT, ValueType.UINT):
                 if value_kind == ValueKind.TEMPORARY:
@@ -14089,6 +14097,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             try:
                 if element_type == ValueType.ANGLE:
                     self.__emit_angle_array_assignment(statement, operand, self.__angle_array_types[variable_name])
+                elif (element_type == ValueType.INT and statement.op.name == '='
+                      and (signed_type := self.__signed_declaration_types.get(source_name)) is not None
+                      and signed_type.is_sized):
+                    self.__emit_sized_signed_scalar_assignment(operand, statement.rvalue, signed_type)
                 else:
                     self.__emit_classical_value_assignment(
                         statement, operand, element_type, runtime_array=index is not None)

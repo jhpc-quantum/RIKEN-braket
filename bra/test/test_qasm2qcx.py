@@ -17403,12 +17403,12 @@ class SignedIntegerDeclarationWidthTests(unittest.TestCase):
         self.assertTrue(any(':UINT:VALUE31' in line for line in lines))
         self.assertTrue(any('VALUES63:0' in line for line in lines))
 
-    def test_scalar_width_normalization_does_not_change_array_semantics(self) -> None:
+    def test_scalar_and_array_initializer_width_normalization(self) -> None:
         lines = convert('OPENQASM 3.0; int[8] a = 128; '
                         'const int[8] C = 128; array[int[8], 2] v = {128, -129};')
         self.assertIn('LET A1 := -128', lines)
-        self.assertIn('LET V1:0 := 128', lines)
-        self.assertIn('LET V1:1 := -129', lines)
+        self.assertIn('LET V1:0 := -128', lines)
+        self.assertIn('LET V1:1 := 127', lines)
 
 
 class SignedIntegerCastAndLoopWidthTests(unittest.TestCase):
@@ -25867,6 +25867,23 @@ class RuntimeBitIndexRegressionTests(unittest.TestCase):
 
 
 class IntegerArrayDeclarationTests(unittest.TestCase):
+    def test_sized_initializers_and_element_assignments_are_normalized(self) -> None:
+        width = ctypes.sizeof(ctypes.c_int) * 8
+        lines = convert(f'''OPENQASM 3.0; int source = 255; int i = -1;
+            array[int[8], 3] a = {{128, -129, source}};
+            array[int[1], 1] b = {{1}}; array[int[{width}], 1] c = {{-1}};
+            a[i] = source; a[0] = 255;''')
+        for line in ('LET A1:0 := -128', 'LET A1:1 := 127',
+                     'LET B1:0 := -1', 'LET C1:0 := -1', 'LET A1:0 := -1'):
+            self.assertIn(line, lines)
+        self.assertTrue(any(' := :UINT:SOURCE63' in line for line in lines))
+        self.assertTrue(any(line.startswith('ASSERT ') and '< 3' in line for line in lines))
+
+    def test_sized_initializers_reject_implicit_float_and_complex(self) -> None:
+        for expression in ('1.5', '1.0im'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.InvalidDeclarationException):
+                convert(f'OPENQASM 3.0; array[int[8], 1] a = {{{expression}}};')
+
     def test_declarations_and_initializers_use_qcx_integer_arrays(self) -> None:
         self.assertEqual(convert('OPENQASM 3.0; array[int, 3] values = {1, 3, 5};'),
                          ['QUBITS 0', 'VAR VALUES63 INT 3',
