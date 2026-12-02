@@ -278,7 +278,10 @@ reads, skipped conversions, and out-of-range or nonfinite inputs.
 Sized signed array initializers and ordinary element assignments use this same
 width conversion. A direct sized signed array element read can initialize or
 be assigned to a sized signed scalar, or be used as the operand of an explicit
-`int[n]` cast; the resulting value is converted to the destination width.
+`int[n]` cast. Direct reads and explicit casts of direct reads can also appear
+as elements of sized signed array initializer lists. Each resulting value is
+converted to the destination width, and initializer elements are evaluated in
+source order.
 Constant and runtime indices use the existing array bounds checks. For example:
 
 ```qasm
@@ -286,6 +289,7 @@ array[int[8], 2] values = {128, -129};
 int i = -1;
 int[16] a = values[0];          // -128
 int[8] b = int[8](values[i]);  // 127
+array[int[16], 2] copy = {values[0], values[i]}; // {-128, 127}
 ```
 
 General expressions containing narrow signed-array reads remain restricted
@@ -293,6 +297,8 @@ where signed-width promotion is not supported. Compound assignments to sized
 signed array elements are rejected, including at native width.
 `bra/test/qasm2qcx_signed_array_scalar_reads_numerical.py` checks direct reads,
 casts, width conversion, runtime indices, and skipped paths with bra.
+`bra/test/qasm2qcx_signed_array_read_initializers_numerical.py` checks direct
+and cast array reads in initializer lists across supported widths with bra.
 Non-native signed scalar arithmetic and compound assignments, narrow signed
 `for` iterators, and mixed-width signed promotions remain unsupported; some
 previously accepted forms are now rejected rather than using native-width
