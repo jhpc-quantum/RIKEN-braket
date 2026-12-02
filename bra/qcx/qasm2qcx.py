@@ -2059,6 +2059,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__release_temporary_variable(temporary)
 
     def visit_BinaryExpression(self, expression: ast.BinaryExpression) -> None:
+        previous_used = self.__used_temporary_variables.copy()
+        try:
+            self.__visit_binary_expression(expression)
+        except Exception:
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
+            raise
+
+    def __visit_binary_expression(self, expression: ast.BinaryExpression) -> None:
         if self.__expression_kind is None:
             return
 

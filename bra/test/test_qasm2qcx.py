@@ -25878,6 +25878,25 @@ class RuntimeBitIndexRegressionTests(unittest.TestCase):
 
 
 class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
+    def test_failed_nested_expression_releases_only_its_own_temporaries(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        program = qasm2qcx.openqasm3.parse(
+            f'OPENQASM 3.0; int out = missing + ({maximum} + 1);')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        reserved = converter._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {reserved})
+
+    def test_constant_overflow_cli_produces_no_partial_output(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        source = f'OPENQASM 3.0; qubit q; const int C = {maximum} + 1;'
+        with patch('builtins.open', mock_open(read_data=source)), patch('builtins.print') as output:
+            with self.assertRaises(SystemExit) as error:
+                qasm2qcx.main(['constant-overflow.qasm'])
+            self.assertIn('Constant + result outside QCX INT range', str(error.exception))
+            output.assert_not_called()
+
     def test_constant_declarations_reject_overflowing_intermediates(self) -> None:
         maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
         minimum = qasm2qcx.QASM2QCXConverter.QCX_INT_MIN
