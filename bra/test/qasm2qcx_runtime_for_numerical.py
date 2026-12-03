@@ -10,6 +10,7 @@ import argparse
 import ctypes
 import importlib.util
 import pathlib
+import resource
 import subprocess
 
 
@@ -20,20 +21,65 @@ SPEC.loader.exec_module(qasm2qcx)
 
 
 def check_program(bra: pathlib.Path, source: str, outputs: tuple[str, ...],
-                  expected: list[str]) -> None:
+                  expected: list[str], *, diagnostic: str | None = None) -> None:
     lines = qasm2qcx.convert('OPENQASM 3.0; ' + source)
     lines.extend(f'PRINTLN {output}' for output in outputs)
-    result = subprocess.run([str(bra)], input='\n'.join(lines) + '\n', check=True,
+    result = subprocess.run([str(bra)], input='\n'.join(lines) + '\n', check=diagnostic is None,
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    if diagnostic is not None:
+        if result.returncode == 0 or diagnostic not in result.stderr:
+            raise RuntimeError(f'Expected {diagnostic!r}\nsource:\n{source}\nstderr:\n{result.stderr}')
+        return
     if [line.strip() for line in result.stdout.splitlines()] != expected:
         raise RuntimeError(f'Runtime-for numerical test failed\nsource:\n{source}\n'
                            f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
+
+
+def check_local_declarations(bra: pathlib.Path) -> None:
+    for first, last, stride, pivot in ((1, 3, 1, 2), (4, -2, -2, 0)):
+        values = range(first, last + (1 if stride > 0 else -1), stride)
+        expected = sum(2 * value + (value + 10 if value == pivot else 0) for value in values)
+        check_program(bra, f'''int i = {first}; int last = {last}; int stride = {stride}; int total = 0;
+            for int i in [i:stride:last] {{
+                int value = 2 * i;
+                if (i == {pivot}) {{ int i = i + 10; total += i; }}
+                total += value;
+                value = 99;
+            }}''', ('TOTAL31', 'I1'), [str(expected), str(first)])
+
+    check_program(bra, '''int last = 3; int total = 0;
+        for int i in [1:last] {
+            for int j in [i:last] { int value = i + j; total += value; }
+        }''', ('TOTAL31',), ['24'])
+
+    check_program(bra, '''int last = -1; int zero = 0; int total = 7;
+        for int i in [0:last] { int local = 1 / zero; total = local; }''', ('TOTAL31',), ['7'])
+
+    check_program(bra, '''int last = 3; int zero = 0; int visits = 0; int total = 7;
+        for int i in [0:last] {
+            visits += 1;
+            if (i == 0) { break; }
+            int local = 1 / zero;
+            total = local;
+        }''', ('VISITS63', 'TOTAL31'), ['1', '7'])
+
+    body = '''int last = 3; int total = 0;
+        for int i in [0:last] {
+            if (skip_first && i == 0) { continue; }
+            int local = 12 / i;
+            total += local;
+        }'''
+    check_program(bra, 'bool skip_first = true; ' + body, ('TOTAL31',), ['22'])
+    check_program(bra, 'bool skip_first = false; ' + body, (), [],
+                  diagnostic='integer division by zero')
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     arguments = parser.parse_args()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    check_local_declarations(arguments.bra)
 
     # Cross zero in both directions, with equal and reversed endpoints too.
     for start, stop, step in ((start, stop, step)

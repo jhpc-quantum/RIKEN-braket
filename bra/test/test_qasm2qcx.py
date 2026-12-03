@@ -26046,9 +26046,9 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             self.resolve('switch (0) { case 0 { int local; int local; } }')
 
-    def test_switch_arm_declarations_under_for_are_outside_the_resolved_subset(self):
+    def test_switch_arm_declarations_under_for_set_are_outside_the_resolved_subset(self):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-            self.resolve('if (true) { for int i in [0:1] { switch (0) { case 0 { int local = i; } } } }')
+            self.resolve('if (true) { for int i in {0, 1} { switch (0) { case 0 { int local = i; } } } }')
 
     def test_while_condition_and_initializer_resolve_before_the_local_declaration(self):
         program, resolution = self.resolve('''int result;
@@ -26106,11 +26106,70 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             self.resolve('while (false) { int local = 1; int local = 2; }')
 
-    def test_while_resolution_leaves_for_body_declarations_out_of_scope(self):
-        _, resolution = self.resolve('''while (false) {
+    def test_range_resolution_marks_locals_within_an_enclosing_for_range(self):
+        program, resolution = self.resolve('''while (false) {
             for int i in [0:1] { int local = i; while (false) { int nested = i; } }
         }''')
-        self.assertEqual(resolution.declarations, [])
+        loop = program.statements[0].block[0]
+        self.assertEqual(resolution.for_ranges_with_locals, {id(loop)})
+        self.assertEqual([declaration.identifier.name for declaration in resolution.declarations],
+                         ['local', 'nested'])
+
+    def test_range_bounds_see_the_outer_binding_and_body_locals_see_the_iterator(self):
+        program, resolution = self.resolve('''int result;
+            if (true) {
+                int i = 2;
+                for int i in [i - 1:i:i + 3] {
+                    int local = i;
+                    result = local;
+                }
+                result = i;
+            }''')
+        enclosing, loop, after_loop = program.statements[-1].if_block
+        local, assignment = loop.block
+        range_ = loop.set_declaration
+        self.assertEqual(resolution.declarations, [enclosing, local])
+        for reference in (range_.start.lhs, range_.step, range_.end.lhs, after_loop.rvalue):
+            self.assertIs(resolution.references[id(reference)], enclosing)
+        self.assertNotIn(id(local.init_expression), resolution.references)
+        self.assertIs(resolution.references[id(assignment.rvalue)], local)
+
+    def test_nested_scope_can_shadow_iterator_and_reuse_surrounding_locals(self):
+        program, resolution = self.resolve('''int stop = 2; int result;
+            for int i in [0:stop] {
+                int value = i;
+                if (true) {
+                    int i = i + value;
+                    result = i;
+                }
+                result = i;
+            }
+            result = i;''')
+        loop, after_loop = program.statements[-2:]
+        value, conditional, after_if = loop.block
+        shadow, assignment = conditional.if_block
+        self.assertEqual(resolution.declarations, [value, shadow])
+        self.assertIs(resolution.references[id(shadow.init_expression.rhs)], value)
+        self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
+        for reference in (value.init_expression, shadow.init_expression.lhs, after_if.rvalue, after_loop.rvalue):
+            self.assertNotIn(id(reference), resolution.references)
+
+    def test_range_body_rejects_iterator_redeclaration_and_missing_local_initializer(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
+            self.resolve('int stop = 1; for int i in [0:stop] { int i = 0; }')
+        for body in ('int local;', 'if (true) { int local; }'):
+            with self.subTest(body=body), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'within for requires an initializer expression'):
+                self.resolve('int stop = 1; for int i in [0:stop] { ' + body + ' }')
+
+    def test_set_and_collection_loops_do_not_collect_local_declarations(self):
+        for iterable in ('{0, 1}', 'values'):
+            with self.subTest(iterable=iterable):
+                _, resolution = self.resolve(
+                    'array[int, 2] values = {0, 1}; if (true) {'
+                    f'for int i in {iterable} {{ int local = i; }}'
+                    '}')
+                self.assertEqual(resolution.declarations, [])
 
 
 class BranchLocalIntLoweringTests(unittest.TestCase):
@@ -26235,6 +26294,57 @@ class WhileLocalIntLoweringTests(unittest.TestCase):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.0; while (false) { continue; ' + declaration + ' }')
+
+
+class RuntimeForLocalIntLoweringTests(unittest.TestCase):
+    def test_runtime_range_captures_outer_bound_then_initializes_local_from_iterator(self):
+        lines = convert('''OPENQASM 3.0; int i = 1; int stop = 3; int r = 0;
+            for int i in [i:stop] {
+                int value = i;
+                r += value;
+            }
+            r += i;''')
+        local = next(line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_'))
+        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+        next_iteration = lines.index('@QASM2QCX_LOOP_0_NEXT')
+        end = lines.index('@QASM2QCX_LOOP_0_END')
+        capture = next(line for line in lines[:body] if line.startswith('LET QASM2QCX_INT_')
+                       and line.endswith(' := I1'))
+        iterator = capture.split()[1]
+        self.assertLess(lines.index(f'VAR {local} INT'), lines.index(capture))
+        self.assertEqual(lines[body + 1:next_iteration],
+                         [f'LET {local} := {iterator}', f'LET R1 += {local}'])
+        self.assertEqual(lines[end + 1:], ['LET R1 += I1'])
+
+    def test_expanded_for_ranges_reject_locals_even_if_empty_or_nested(self):
+        bodies = (
+            'int local = i;',
+            'while (false) { int local = i; }',
+            'for int j in [0:stop] { int local = j; }',
+        )
+        for range_ in ('0:1', '1:0'):
+            for body in bodies:
+                with self.subTest(range_=range_, body=body), self.assertRaisesRegex(
+                        qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration in a compile-time-expanded for'):
+                    convert(f'OPENQASM 3.0; int stop = 1; for int i in [{range_}] {{ {body} }}')
+
+    def test_empty_runtime_range_validates_local_initializer_and_scope(self):
+        prefix = 'OPENQASM 3.0; int stop = -1; int result = 0; '
+        for source, exception in (
+                ('for int i in [0:stop] { int local = missing; }', qasm2qcx.NoVariableNameException),
+                ('for int i in [0:stop] { int local = 0.5; }', qasm2qcx.NoImplicitCastException),
+                ('for int i in [0:stop] { result = local; int local = i; }', qasm2qcx.NoVariableNameException),
+                ('for int i in [0:stop] { int local = i; } result = local;', qasm2qcx.NoVariableNameException),
+                ('for int i in [0:stop] { int i = 1; }', qasm2qcx.DuplicateIdentifierException)):
+            with self.subTest(source=source), self.assertRaises(exception):
+                convert(prefix + source)
+
+    def test_initialized_locals_are_rejected_in_set_and_collection_loops(self):
+        for iterable in ('{0, 1}', '{last, last + 1}', 'values'):
+            with self.subTest(iterable=iterable), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert('OPENQASM 3.0; int last = 1; array[int, 2] values = {1, 2}; '
+                        f'for int i in {iterable} {{ int local = i; }}')
 
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
