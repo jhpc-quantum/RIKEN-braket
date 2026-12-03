@@ -26388,6 +26388,23 @@ class ExpandedForLocalIntLoweringTests(unittest.TestCase):
             with self.assertRaisesRegex(qasm2qcx.InvalidLoopRangeException, 'For-loop output exceeds'):
                 convert(source)
 
+    def test_initializer_folds_nonzero_iterator_divisors_and_defers_zero(self):
+        for operator, folded in (('/', 6), ('%', 1)):
+            with self.subTest(operator=operator):
+                lines = convert(f'''OPENQASM 3.0; for int i in [0:2:2] {{
+                    int value = 13 {operator} i;
+                }}''')
+                local = next(line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_'))
+                self.assertEqual(sum(line.endswith(f' {operator}= 0') for line in lines), 1)
+                self.assertEqual(lines[-1], f'LET {local} := {folded}')
+
+    def test_zero_divisors_in_initializer_cast_widths_fail_during_conversion(self):
+        for operator in ('/', '%'):
+            with self.subTest(operator=operator), self.assertRaises(qasm2qcx.ZeroDivisorException):
+                convert(f'''OPENQASM 3.0; for int i in [0:1] {{
+                    int value = int[1 {operator} 0](i);
+                }}''')
+
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
