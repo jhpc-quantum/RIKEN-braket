@@ -944,19 +944,17 @@ def _validate_switch_version(version: str | None) -> None:
 class _BranchLocalIntResolver(visitor.QASMVisitor):
     """Record which branch-local declaration each source identifier refers to."""
 
-    _SCOPED_STATEMENTS = (ast.BranchingStatement, ast.SwitchStatement, ast.WhileLoop)
+    _SCOPED_STATEMENTS = (ast.BranchingStatement, ast.SwitchStatement, ast.WhileLoop, ast.ForInLoop)
 
-    def __init__(
-            self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str], *,
-            resolve_for_ranges: bool = False) -> None:
+    def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
         self.declarations: list[ast.ClassicalDeclaration] = []
         self.references: dict[int, ast.ClassicalDeclaration] = {}
+        self.for_ranges_with_locals: set[int] = set()
         self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
         self.__visible_gates = set(default_gates)
         self.__program_version = program.version
-        self.__scoped_statements = self._SCOPED_STATEMENTS + ((ast.ForInLoop,) if resolve_for_ranges else ())
         for statement in program.statements:
-            if isinstance(statement, self.__scoped_statements):
+            if isinstance(statement, self._SCOPED_STATEMENTS):
                 self.__visit_scoped_statement(statement)
             elif isinstance(statement, ast.QuantumGateDefinition):
                 self.__visible_gates.add(statement.name.name)
@@ -980,7 +978,10 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                 # Runtime range eligibility is checked by the converter.
                 self.visit(statement.type)
                 self.visit(statement.set_declaration)
+                previous_count = len(self.declarations)
                 self.__visit_block(statement.block, loop='for', iterator=statement.identifier.name)
+                if len(self.declarations) > previous_count:
+                    self.for_ranges_with_locals.add(id(statement))
             else:
                 self.visit_ForInLoop(statement)
             return
@@ -1016,7 +1017,7 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
                     raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
-                elif isinstance(child, self.__scoped_statements):
+                elif isinstance(child, self._SCOPED_STATEMENTS):
                     self.__visit_scoped_statement(child, loop=loop)
                 else:
                     self.visit(child)
@@ -1298,6 +1299,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
         self.__local_int_types: dict[str, ast.IntType] = {}
+        self.__for_ranges_with_locals: set[int] = set()
         self.__program_with_local_names = self.__rename_branch_local_ints(qasm_ast_root)
         # Loop validation can inspect an entire body before visiting its
         # declarations. Only lexically resolved references use these names.
@@ -1376,7 +1378,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         identifiers = {id(identifier): identifier for identifier in _source_identifiers(program)}
         occupied = {self.__capitalize_variable_name(identifier.name) for identifier in identifiers.values()}
-        replacements: dict[int, ast.Identifier] = {}
+        memo: dict[int, object] = {}
         names: dict[int, str] = {}
         next_index = 0
         for declaration in resolver.declarations:
@@ -1388,14 +1390,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     break
             names[id(declaration)] = name
             self.__local_int_types[name] = declaration.type
-            replacements[id(declaration.identifier)] = copy.copy(declaration.identifier)
-            replacements[id(declaration.identifier)].name = name
+            identifier = copy.copy(declaration.identifier)
+            identifier.name = name
+            memo[id(declaration.identifier)] = identifier
         for node_id, declaration in resolver.references.items():
             identifier = copy.copy(identifiers[node_id])
             identifier.name = names[id(declaration)]
-            replacements[node_id] = identifier
+            memo[node_id] = identifier
         # Both conversion passes see the same bindings, and callers keep their AST.
-        return copy.deepcopy(program, replacements)
+        renamed_program = copy.deepcopy(program, memo)
+        self.__for_ranges_with_locals = {id(memo[loop_id]) for loop_id in resolver.for_ranges_with_locals}
+        return renamed_program
 
     def visit_Program(self, program: ast.Program) -> None:
         if program is self.__source_program:
@@ -7616,6 +7621,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if step is not None:
             self.__visit_runtime_for(statement, step)
             return
+        if id(statement) in self.__for_ranges_with_locals:
+            raise UnsupportedOpenQASMError('block-local declaration in a compile-time-expanded for range')
         values = self.__loop_values(statement)
         self.__validate_loop_body(statement.block, self.__loop_iterator_types(statement.identifier.name))
         self.__validate_loop_syntax(statement)
