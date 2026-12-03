@@ -26328,6 +26328,24 @@ class RuntimeForLocalIntLoweringTests(unittest.TestCase):
                         qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration in a compile-time-expanded for'):
                     convert(f'OPENQASM 3.0; int stop = 1; for int i in [{range_}] {{ {body} }}')
 
+    def test_empty_runtime_range_validates_local_initializer_and_scope(self):
+        prefix = 'OPENQASM 3.0; int stop = -1; int result = 0; '
+        for source, exception in (
+                ('for int i in [0:stop] { int local = missing; }', qasm2qcx.NoVariableNameException),
+                ('for int i in [0:stop] { int local = 0.5; }', qasm2qcx.NoImplicitCastException),
+                ('for int i in [0:stop] { result = local; int local = i; }', qasm2qcx.NoVariableNameException),
+                ('for int i in [0:stop] { int local = i; } result = local;', qasm2qcx.NoVariableNameException),
+                ('for int i in [0:stop] { int i = 1; }', qasm2qcx.DuplicateIdentifierException)):
+            with self.subTest(source=source), self.assertRaises(exception):
+                convert(prefix + source)
+
+    def test_initialized_locals_are_rejected_in_set_and_collection_loops(self):
+        for iterable in ('{0, 1}', '{last, last + 1}', 'values'):
+            with self.subTest(iterable=iterable), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert('OPENQASM 3.0; int last = 1; array[int, 2] values = {1, 2}; '
+                        f'for int i in {iterable} {{ int local = i; }}')
+
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
