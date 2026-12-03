@@ -200,6 +200,8 @@ The converter currently covers:
 - OpenQASM barriers as ordering-only operations;
 - `if`, `else if`, and `else` control flow with comparisons and logical
   conditions;
+- [OpenQASM 3.1 `switch` statements](#switch-statements) with native signed
+  integer selectors;
 - compile-time unrolling of constant integer-range and integer-set `for` loops,
   including `break` and `continue`;
 - integer-range `for` loops with runtime-valued bounds or steps,
@@ -224,6 +226,37 @@ unenforced; signed expressions have the explicit restrictions documented below.
 Mutable OpenQASM `bit` values are represented by QCX `INT` variables whose elements
 are restricted to zero or one by the converter. A measurement is emitted as a
 QCX `M` operation followed immediately by assignment from `:OUTCOME`.
+
+### Switch statements
+
+Use the `OPENQASM 3.1;` header for programs containing a `switch`. The selector
+must be an expression supported by the converter that produces a native QCX
+`INT`, such as an unsized `int` or an `int[W]` with the backend's native width
+`W` (normally 32 bits).
+
+Each switch requires at least one `case` and may include a `default` block.
+A case can list several comma-separated labels. Labels must be compile-time
+native signed integer expressions, fit in the native `INT` range, and have
+distinct values across the switch. A label cannot depend on a loop iterator.
+
+```qasm
+OPENQASM 3.1;
+const int READY = 1;
+int status = 2;
+int result = 0;
+switch (status) {
+  case READY, 2 { result = 10; }
+  case -1 { result = 20; }
+  default { result = 30; }
+}
+```
+
+The converter evaluates the selector once when execution reaches the switch.
+Only the matching block runs, with no fallthrough. If no label matches, the
+default block runs when present, and otherwise execution continues after the
+switch. Cases can contain nested switches and supported control flow. Inside
+a loop, `break` and `continue` apply to the innermost enclosing loop. Declare
+variables outside the case and default blocks.
 
 ### Signed integer widths
 
