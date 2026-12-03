@@ -973,7 +973,7 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
             self.__visit_block(statement.block, loop='while')
             return
         if isinstance(statement, ast.ForInLoop):
-            if isinstance(statement.set_declaration, ast.RangeDefinition):
+            if isinstance(statement.set_declaration, (ast.RangeDefinition, ast.DiscreteSet)):
                 self.visit(statement.type)
                 self.visit(statement.set_declaration)
                 self.__visit_block(statement.block, loop='for', iterator=statement.identifier.name)
