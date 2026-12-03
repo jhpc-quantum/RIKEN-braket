@@ -26219,6 +26219,23 @@ class WhileLocalIntLoweringTests(unittest.TestCase):
         end = lines.index('@QASM2QCX_LOOP_0_END')
         self.assertTrue(any(line.endswith(' /= ZERO15') for line in lines[body:end]))
 
+    def test_while_local_is_invisible_before_its_declaration_and_after_the_loop(self):
+        for source in (
+                'while (local > 0) { int local = 1; }',
+                'while (false) { r = local; int local = 1; }',
+                'while (false) { int local = local; }',
+                'while (false) { int local = 1; } r = local;'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; int r = 0; ' + source)
+
+    def test_invalid_local_declarations_are_rejected_even_after_a_transfer(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            convert('OPENQASM 3.0; while (false) { break; int local = 0; int local = 1; }')
+        for declaration in ('int local;', 'int[8] local = 0;', 'const int local = 0;'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert('OPENQASM 3.0; while (false) { continue; ' + declaration + ' }')
+
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
