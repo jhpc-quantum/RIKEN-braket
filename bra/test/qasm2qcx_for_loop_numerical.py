@@ -9,6 +9,7 @@ Example:
 import argparse
 import importlib.util
 import pathlib
+import resource
 import subprocess
 
 
@@ -19,13 +20,17 @@ SPEC.loader.exec_module(qasm2qcx)
 
 
 def check_program(bra: pathlib.Path, source: str, outputs: tuple[str, ...],
-                  expected: list[str]) -> None:
+                  expected: list[str], *, diagnostic: str | None = None) -> None:
     lines = qasm2qcx.convert(source)
     lines.extend(f'PRINTLN {output}' for output in outputs)
     result = subprocess.run(
-        [str(bra)], input='\n'.join(lines) + '\n', check=True, text=True,
+        [str(bra)], input='\n'.join(lines) + '\n', check=diagnostic is None, text=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
     )
+    if diagnostic is not None:
+        if result.returncode == 0 or diagnostic not in result.stderr:
+            raise RuntimeError(f'Expected {diagnostic!r}\nsource:\n{source}\nstderr:\n{result.stderr}')
+        return
     if [line.strip() for line in result.stdout.splitlines()] != expected:
         raise RuntimeError(f'For-loop numerical test failed\nsource:\n{source}\n'
                            f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
@@ -139,10 +144,54 @@ def check_measurement_transfers(bra: pathlib.Path) -> None:
             check_program(bra, source, ('SUM7', 'VISITS63', 'OUTCOME127', 'TAIL15'), expected)
 
 
+def check_local_declarations(bra: pathlib.Path) -> None:
+    check_program(bra, '''OPENQASM 3.0; int i = 99; int total = 0;
+        for int i in [1:3] {
+            int value = i;
+            for int j in [1:i] {
+                int value = value + j;
+                if (j == 2) { continue; }
+                total += value;
+                value = 99;
+            }
+            total += value;
+        }''', ('TOTAL31', 'I1'), ['21', '99'])
+
+    check_program(bra, '''OPENQASM 3.0; int divisor = 0; int total = 7;
+        for int i in [1:0] { int value = 1 / divisor; total = value; }''',
+                  ('TOTAL31',), ['7'])
+
+    body = '''int divisor = 0; int total = 0;
+        for int i in [0:3] {
+            if (skip_first && i == 0) { continue; }
+            if (i == 1) { divisor = i; }
+            if (i == 3) { divisor = 0; break; }
+            int value = 12 / divisor;
+            total += value;
+        }'''
+    check_program(bra, 'OPENQASM 3.0; bool skip_first = true; ' + body,
+                  ('TOTAL31', 'DIVISOR127'), ['24', '0'])
+    check_program(bra, 'OPENQASM 3.0; bool skip_first = false; ' + body, (), [],
+                  diagnostic='integer division by zero')
+
+    for operator, expected, diagnostic in (
+            ('/', '6', 'integer division by zero'), ('%', '1', 'integer remainder by zero')):
+        body = f'''int total = 0;
+            for int i in [0:2:2] {{
+                if (skip_first && i == 0) {{ continue; }}
+                int value = 13 {operator} i;
+                total += value;
+            }}'''
+        check_program(bra, 'OPENQASM 3.0; bool skip_first = true; ' + body, ('TOTAL31',), [expected])
+        check_program(bra, 'OPENQASM 3.0; bool skip_first = false; ' + body, (), [], diagnostic=diagnostic)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     arguments = parser.parse_args()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    check_local_declarations(arguments.bra)
 
     source = '''OPENQASM 3.0; int sum = 0; int i = 99;
         for int i in [0:3] { sum += i; }

@@ -203,7 +203,9 @@ The converter currently covers:
 - [OpenQASM 3.1 `switch` statements](#switch-statements) with native signed
   integer selectors and local `int` declarations in `case` and `default` blocks;
 - compile-time unrolling of constant integer-range and integer-set `for` loops,
-  including `break` and `continue`;
+  including `break` and `continue`, with
+  [initialized local `int` declarations](#expanded-range-for-local-integers) in
+  integer-range bodies;
 - integer-range `for` loops with runtime-valued bounds or steps,
   including nested loops, `break`, `continue`, and
   [initialized local `int` declarations](#runtime-range-for-local-integers);
@@ -255,7 +257,8 @@ The converter allocates a separate QCX `INT` for each local before dispatch.
 An initializer runs only when execution reaches its declaration. The supported
 subset covers declarations directly in `if`, `else`, `case`, and `default`
 bodies, including nested conditionals. For scopes inside loops, see
-[while-local integers](#while-local-integers) and
+[while-local integers](#while-local-integers),
+[expanded-range for-local integers](#expanded-range-for-local-integers), and
 [runtime-range for-local integers](#runtime-range-for-local-integers).
 Declarations in anonymous blocks are outside this subset.
 
@@ -8457,9 +8460,39 @@ inner loop can use the outer value in its bounds or elements. These rules follow
 [OpenQASM scoping](https://openqasm.com/versions/3.0/language/scope.html).
 As an explicit subset restriction, assignments or measurements into any active
 iterator are rejected, although OpenQASM itself permits modifying iterators.
-General local declarations remain unsupported. Supported array and bit-register
-iteration are described below.
+Supported array and bit-register iteration are described below.
 Runtime `while` loops may also appear inside a `for` body, as described below.
+
+### Expanded-range for-local integers
+
+A compile-time-expanded integer-range `for` body can declare mutable, unsized
+`int` variables with explicit initializers. The same scope rules apply in
+supported nested bodies. An initializer can read the current iterator value.
+A declaration directly in the loop body cannot reuse the iterator's name, but
+an inner scope can shadow it. Declarations in set and collection iteration are
+outside this subset, including declarations in loops nested within them.
+
+Each source declaration has one QCX `INT` slot. The converter emits its
+initializer at the declaration site in each generated iteration. An empty
+range validates names and types without emitting any initializer. A `break`
+or `continue` before a declaration skips its initializer.
+
+```qasm
+OPENQASM 3.0;
+int total = 0;
+for int i in [0:2:2] {
+    if (i == 0) { continue; }
+    int value = 13 / i;
+    total += value;
+}
+// total is 6. The iteration with a zero divisor skips the initializer.
+```
+
+Iterator-only arithmetic can fold during conversion. Division and remainder
+with a known zero divisor in a mutable initializer are emitted as QCX
+operations and checked only when reached. Expressions that require a
+compile-time constant, such as a cast width, still report errors during
+conversion.
 
 ### Break and continue
 
@@ -8693,8 +8726,10 @@ statements and instructions to the enclosing expansion budgets.
 A runtime-bound integer-range `for` body can declare mutable, unsized `int`
 variables with explicit initializers. This also applies in supported
 conditional and loop bodies nested within the range body. Declarations inside
-compile-time-expanded loops, set iteration, and collection iteration are
-outside this subset, including declarations in loops nested within them.
+expanded integer ranges follow the
+[expanded-range rules](#expanded-range-for-local-integers). Set and collection
+iteration are outside this subset, including declarations in loops nested
+within them.
 
 The bounds and step use the enclosing scope. The iterator is visible inside
 the body and may be read by initializers. A declaration directly in the body
@@ -10037,8 +10072,9 @@ amplitude output is reached only if the program terminates.
 A `while` body can declare mutable, unsized `int` variables with explicit
 initializers. The same rules apply in nested `while`, `if`, `else`,
 `case`, and `default` bodies inside it. When the `while` is nested in a
-`for`, the [runtime-range rules](#runtime-range-for-local-integers) determine
-whether local declarations are supported.
+`for`, the [expanded-range](#expanded-range-for-local-integers) and
+[runtime-range](#runtime-range-for-local-integers) rules determine whether
+local declarations are supported.
 
 The loop condition uses the enclosing scope. Each local enters scope after
 its initializer. A local can shadow an enclosing variable, which becomes
@@ -11779,6 +11815,8 @@ outer-dependent bounds, shadowing, and skipped runtime division. It also checks
 `break` and `continue` against a Python reference loop across ascending,
 descending, strided, singleton, and empty ranges, plus measurement-controlled
 transfers, nearest-loop targeting, and temporary reuse after skipped operations.
+Local declaration cases cover repeated initialization, nested shadowing,
+and reached and skipped initializer arithmetic.
 Set-loop coverage includes nonmonotonic and repeated values, constants and casts,
 outer-dependent elements, mixed nesting, and Python reference checks for
 transfers by iterator value or runtime iteration position.

@@ -949,7 +949,6 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
     def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
         self.declarations: list[ast.ClassicalDeclaration] = []
         self.references: dict[int, ast.ClassicalDeclaration] = {}
-        self.for_ranges_with_locals: set[int] = set()
         self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
         self.__visible_gates = set(default_gates)
         self.__program_version = program.version
@@ -975,13 +974,9 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
             return
         if isinstance(statement, ast.ForInLoop):
             if isinstance(statement.set_declaration, ast.RangeDefinition):
-                # Runtime range eligibility is checked by the converter.
                 self.visit(statement.type)
                 self.visit(statement.set_declaration)
-                previous_count = len(self.declarations)
                 self.__visit_block(statement.block, loop='for', iterator=statement.identifier.name)
-                if len(self.declarations) > previous_count:
-                    self.for_ranges_with_locals.add(id(statement))
             else:
                 self.visit_ForInLoop(statement)
             return
@@ -1299,13 +1294,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
         self.__local_int_types: dict[str, ast.IntType] = {}
-        self.__for_ranges_with_locals: set[int] = set()
         self.__program_with_local_names = self.__rename_branch_local_ints(qasm_ast_root)
-        # Loop validation can inspect an entire body before visiting its
-        # declarations. Only lexically resolved references use these names.
-        self.__classical_source_types.update(self.__local_int_types)
-
         self.__is_initialization_process = True
+        # The resolver has already checked lexical scope and chosen unique
+        # names. Register each declaration once, before loop traversal.
+        for name, local_type in self.__local_int_types.items():
+            self.__register_source_identifier(name)
+            self.__classical_source_types[name] = local_type
+            self.__signed_declaration_types[name] = self.__signed_integer_type(local_type)
+            self.__reserved_variable_names.add(self.__capitalize_variable_name(name))
         self.visit(qasm_ast_root)
         self.__is_initialization_process = False
         # Both passes traverse loops, but each checks the same independent
@@ -1398,9 +1395,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             identifier.name = names[id(declaration)]
             memo[node_id] = identifier
         # Both conversion passes see the same bindings, and callers keep their AST.
-        renamed_program = copy.deepcopy(program, memo)
-        self.__for_ranges_with_locals = {id(memo[loop_id]) for loop_id in resolver.for_ranges_with_locals}
-        return renamed_program
+        return copy.deepcopy(program, memo)
 
     def visit_Program(self, program: ast.Program) -> None:
         if program is self.__source_program:
@@ -7621,8 +7616,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if step is not None:
             self.__visit_runtime_for(statement, step)
             return
-        if id(statement) in self.__for_ranges_with_locals:
-            raise UnsupportedOpenQASMError('block-local declaration in a compile-time-expanded for range')
         values = self.__loop_values(statement)
         self.__validate_loop_body(statement.block, self.__loop_iterator_types(statement.identifier.name))
         self.__validate_loop_syntax(statement)
@@ -14267,7 +14260,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 raise
 
     def visit_ClassicalDeclaration(self, statement: ast.ClassicalDeclaration) -> None:
+        source_name = statement.identifier.name
+        is_local = source_name in self.__local_int_types
         if self.__is_initialization_process:
+            if is_local:
+                return
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)
                          else statement.type)
             signed_type = self.__signed_integer_type(base_type) if isinstance(base_type, ast.IntType) else None
@@ -14306,7 +14303,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return
 
         variable_type = statement.type
-        variable_name = self.__capitalize_variable_name(statement.identifier.name)
+        variable_name = self.__capitalize_variable_name(source_name)
 
         if isinstance(variable_type, ast.ArrayType):
             self.__declare_array(statement, variable_name)
@@ -14320,7 +14317,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         num_elements = (
             self.__bit_register_source_sizes.get(statement.identifier.name, 1)
             if isinstance(variable_type, ast.BitType) else 1)
-        if statement.identifier.name not in self.__local_int_types:
+        if not is_local:
             self.__declare_classical_variable(variable_type, variable_name, num_elements)
         if (isinstance(variable_type, ast.BitType)
                 and variable_type.size is not None):
