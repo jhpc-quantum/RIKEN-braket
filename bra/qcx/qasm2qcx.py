@@ -933,6 +933,75 @@ class _DiagonalFixedGateAnalysis:
     classification: str
 
 
+class _BranchLocalIntResolver(visitor.QASMVisitor):
+    """Record which branch-local declaration each source identifier refers to."""
+
+    def __init__(self, program: ast.Program) -> None:
+        self.declarations: list[ast.ClassicalDeclaration] = []
+        self.references: dict[int, ast.ClassicalDeclaration] = {}
+        self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
+        for statement in program.statements:
+            if isinstance(statement, ast.BranchingStatement):
+                self.visit(statement)
+
+    def visit_BranchingStatement(self, statement: ast.BranchingStatement) -> None:
+        self.visit(statement.condition)
+        for block in (statement.if_block, statement.else_block):
+            scope: dict[str, ast.ClassicalDeclaration | None] = {}
+            self.__scopes.append(scope)
+            try:
+                for child in block:
+                    if isinstance(child, ast.ClassicalDeclaration):
+                        name = child.identifier.name
+                        if name in scope:
+                            raise DuplicateIdentifierException(name)
+                        if not isinstance(child.type, ast.IntType) or child.type.size is not None:
+                            raise UnsupportedOpenQASMError(
+                                'block-local declaration requires mutable unsized int')
+                        # Look up initializer operands before adding the new binding.
+                        self.__visit_value(child.init_expression)
+                        scope[name] = child
+                        self.declarations.append(child)
+                    elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
+                                            ast.QuantumGateDefinition)):
+                        raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
+                    else:
+                        self.visit(child)
+            finally:
+                self.__scopes.pop()
+
+    def visit_ForInLoop(self, statement: ast.ForInLoop) -> None:
+        # The bounds are outside the iterator's scope.
+        self.visit(statement.type)
+        self.visit(statement.set_declaration)
+        self.__scopes.append({statement.identifier.name: None})
+        try:
+            self.__visit_value(statement.block)
+        finally:
+            self.__scopes.pop()
+
+    def visit_Identifier(self, identifier: ast.Identifier) -> None:
+        for scope in reversed(self.__scopes):
+            if identifier.name in scope:
+                declaration = scope[identifier.name]
+                if declaration is not None:
+                    self.references[id(identifier)] = declaration
+                return
+
+    def generic_visit(self, node: ast.QASMNode) -> None:
+        for field in dataclasses.fields(node):
+            if field.name == 'name' and isinstance(node, (ast.FunctionCall, ast.QuantumGate)):
+                continue  # A callee name is resolved separately from value operands.
+            self.__visit_value(getattr(node, field.name))
+
+    def __visit_value(self, value: object) -> None:
+        if isinstance(value, ast.QASMNode):
+            self.visit(value)
+        elif isinstance(value, (list, tuple)):
+            for element in value:
+                self.__visit_value(element)
+
+
 class QASM2QCXConverter(visitor.QASMVisitor):
     # bra::int_type is C++ int. These bounds describe a backend built for the
     # converter's host; OpenQASM declared widths do not change QCX storage.

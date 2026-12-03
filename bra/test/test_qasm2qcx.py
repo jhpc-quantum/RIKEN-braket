@@ -25931,6 +25931,67 @@ class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
         self.assertIn('LET U1 := 0', lines)
 
 
+class BranchLocalIntResolutionTests(unittest.TestCase):
+    @staticmethod
+    def resolve(source):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + source)
+        return program, qasm2qcx._BranchLocalIntResolver(program)
+
+    def test_nested_and_sibling_branches_have_separate_bindings(self):
+        program, resolution = self.resolve('''int x = 1;
+            if (true) {
+                int x = x;
+                if (x == 1) { int x = x; x += 2; }
+                x += 3;
+            } else { int x = 4; x += 5; }
+            x += 6;''')
+        branch = program.statements[1]
+        local, nested, outer_assignment = branch.if_block
+        inner, inner_assignment = nested.if_block
+        sibling, sibling_assignment = branch.else_block
+        self.assertEqual(resolution.declarations, [local, inner, sibling])
+        self.assertNotIn(id(local.init_expression), resolution.references)
+        self.assertNotIn(id(program.statements[-1].lvalue), resolution.references)
+        for reference, declaration in (
+                (nested.condition.lhs, local), (inner.init_expression, local),
+                (inner_assignment.lvalue, inner), (outer_assignment.lvalue, local),
+                (sibling_assignment.lvalue, sibling)):
+            self.assertIs(resolution.references[id(reference)], declaration)
+
+    def test_declared_names_are_visible_in_source_order(self):
+        program, resolution = self.resolve('''if (true) {
+            result = later;
+            int later = later;
+            result = later;
+        } else { result = later; }''')
+        branch = program.statements[0]
+        before, local, after = branch.if_block
+        for reference in (before.rvalue, local.init_expression, branch.else_block[0].rvalue):
+            self.assertNotIn(id(reference), resolution.references)
+        self.assertIs(resolution.references[id(after.rvalue)], local)
+
+    def test_resolves_index_operands_and_respects_iterator_shadowing(self):
+        program, resolution = self.resolve('''array[int, 2] values; int result;
+            if (true) {
+                int i = 1;
+                for int i in [0:i] { result = i; }
+                values[i] = i;
+            }''')
+        local, loop, assignment = program.statements[-1].if_block
+        self.assertIs(resolution.references[id(loop.set_declaration.end)], local)
+        self.assertNotIn(id(loop.block[0].rvalue), resolution.references)
+        self.assertIs(resolution.references[id(assignment.lvalue.indices[0][0])], local)
+        self.assertIs(resolution.references[id(assignment.rvalue)], local)
+
+    def test_duplicate_names_and_other_declaration_types_are_rejected(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            self.resolve('if (true) { int local; int local; }')
+        for declaration in ('int[32] local;', 'float local;', 'const int local = 1;'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'requires mutable unsized int'):
+                self.resolve('if (false) {} else { ' + declaration + ' }')
+
+
 class SwitchValidationFoundationTests(unittest.TestCase):
     def test_empty_loop_validates_nested_switches_without_evaluating_runtime_code(self):
         prefix = 'OPENQASM 3.1; int x = 0; array[int, 1] a = {0}; '
