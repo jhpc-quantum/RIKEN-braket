@@ -26549,6 +26549,16 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
             convert('''OPENQASM 3.0; array[float, 2] values = {1.0, 2.0};
                 for int item in values { int local = item; }''')
 
+    def test_array_local_is_validated_after_break_and_cannot_escape_the_body(self):
+        prefix = 'OPENQASM 3.0; array[int, 2] values = {1, 2}; int r = 0; '
+        for source, exception in (
+                ('for int item in values { break; int local = missing; }', qasm2qcx.NoVariableNameException),
+                ('for int item in values { break; int local = 0.5; }', qasm2qcx.NoImplicitCastException),
+                ('for int item in values { int local = local; }', qasm2qcx.NoVariableNameException),
+                ('for int item in values { int local = item; } r = local;', qasm2qcx.NoVariableNameException)):
+            with self.subTest(source=source), self.assertRaises(exception):
+                convert(prefix + source)
+
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
