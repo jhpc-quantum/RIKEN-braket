@@ -214,7 +214,8 @@ The converter currently covers:
 - scalar-bit iteration over static selections and runtime sets/ranges on named
   mutable and constant bit registers;
 - iteration over supported sized-angle bit selections with scalar `bit` iterators;
-- runtime `while` loops, including nested loops, `break`, and `continue`;
+- runtime `while` loops, including nested loops, `break`, `continue`, and
+  [initialized local `int` declarations](#while-local-integers);
 - scalar expressions used as gate parameters; and
 - final-state amplitude output through a namespaced pragma.
 
@@ -251,10 +252,10 @@ result += x;      // The outer x is still 4, so result becomes 9.
 
 The converter allocates a separate QCX `INT` for each local before dispatch.
 An initializer runs only when execution reaches its declaration. The supported
-subset covers declarations directly in top-level `if`, `else`, `case`, and
-`default` bodies and in those same bodies nested within them. Declare other
-types and constants outside these bodies. Declarations within loops and
-anonymous blocks are outside this subset.
+subset covers declarations directly in `if`, `else`, `case`, and `default`
+bodies, including nested conditionals. For bodies inside a `while` loop, see
+[while-local integers](#while-local-integers). Declarations within `for` bodies
+and anonymous blocks are outside this subset.
 
 ### Switch statements
 
@@ -292,8 +293,8 @@ Only the matching block runs, with no fallthrough. If no label matches, the
 default block runs when present, and otherwise execution continues after the
 switch. The selector and case labels use the enclosing scope. Each `case`
 body has a separate scope shared by all of its labels, and `default` has its
-own scope. In a switch outside loops, these blocks can declare mutable,
-unsized `int` variables under the [branch-local rules](#branch-local-integers).
+own scope. These blocks can declare mutable, unsized `int` variables under
+the [branch-local rules](#branch-local-integers).
 Cases can also contain nested switches and supported control flow. Inside a
 loop, `break` and `continue` apply to the innermost enclosing loop.
 
@@ -9983,8 +9984,7 @@ while (!outcome) {
 // The loop terminates after two iterations with outcome equal to 1.
 ```
 
-General block-local declarations, runtime qubit indexing, and
-writes to active `for` iterators remain
+Runtime qubit indexing and writes to active `for` iterators remain
 unsupported. A `while` body is still converted and validated even when its
 condition is literally false or a transfer makes later statements unreachable. Conversion-time
 constant evaluation still applies; skipped runtime computations are not executed.
@@ -9998,6 +9998,35 @@ A `while` nested in an expanded `for` contributes its generated statements and
 lines to the enclosing expansion limits. There is no runtime iteration limit
 or automatic infinite-loop detection; users must ensure termination. Final
 amplitude output is reached only if the program terminates.
+
+### While-local integers
+
+A `while` body can declare mutable, unsized `int` variables with explicit
+initializers. The same rules apply in nested `while`, `if`, `else`,
+`case`, and `default` bodies inside it. This subset applies outside `for`
+bodies.
+
+The loop condition uses the enclosing scope. Each local enters scope after
+its initializer. A local can shadow an enclosing variable, which becomes
+visible again when execution leaves the local's scope.
+
+```qasm
+OPENQASM 3.0;
+int n = 0;
+int total = 0;
+while (n < 3) {
+    n += 1;
+    int n = n + 10;  // Read the outer n, then declare the local.
+    total += n;
+}
+// The outer n is 3 and total is 36.
+```
+
+The converter allocates one QCX `INT` slot per local. Its initializer runs
+every time execution reaches the declaration. A false condition skips the
+body. A `break` or `continue` before the declaration skips its initializer.
+Names and types are validated during conversion even on paths that execution
+skips.
 
 ## Amplitude output
 
@@ -11730,8 +11759,10 @@ initializers.
 `bra/test/qasm2qcx_while_loop_numerical.py` verifies runtime condition
 reevaluation, zero and multiple iterations, logical short-circuiting,
 measurement-controlled termination and transfers, mixed nested loops, iterator
-shadowing, and temporary reuse. Transfer results are also checked against Python
-reference loops. Each numerical program execution has a timeout.
+shadowing, and temporary reuse. It checks repeated local initialization, scope
+restoration, and runtime errors in reached and skipped initializers. Transfer
+results are also checked against Python reference loops. Each numerical program
+execution has a timeout.
 
 `bra/test/qasm2qcx_runtime_for_numerical.py` verifies ascending, descending,
 singleton, and empty runtime ranges with unit and nonunit steps against Python
