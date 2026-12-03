@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute basic OpenQASM 3.1 switch dispatch with bra."""
+"""Execute OpenQASM 3.1 switch dispatch and loop transfers with bra."""
 
 import argparse
 import importlib.util
@@ -35,7 +35,25 @@ def main():
                             text=True, capture_output=True, timeout=30)
     if result.returncode or result.stdout.splitlines() != ['7']:
         raise RuntimeError(f'Switch without matching case failed: {result}')
-    print('Basic switch dispatch checks passed')
+
+    for stop in ('5', 'limit'):
+        source = f'''OPENQASM 3.1; int r = 0; int limit = 5; int zero = 0;
+            for int i in [0:{stop}] {{
+                switch(i) {{
+                    case 0 {{ r += 1; }}
+                    case 1 {{ switch(r) {{ case 11 {{ continue; }} }} }}
+                    case 3 {{ break; }}
+                    case 5 {{ r = 1 / zero; }}
+                    default {{ r += 2; }}
+                }}
+                r += 10;
+            }}'''
+        lines = qasm2qcx.convert(source)
+        result = subprocess.run([str(bra)], input='\n'.join(lines + ['PRINTLN R1']) + '\n',
+                                text=True, capture_output=True, timeout=30)
+        if result.returncode or result.stdout.splitlines() != ['23']:
+            raise RuntimeError(f'Switch loop transfers with stop {stop} failed: {result}')
+    print('Switch dispatch and loop transfer checks passed')
 
 
 if __name__ == '__main__':

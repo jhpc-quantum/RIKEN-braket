@@ -25932,6 +25932,20 @@ class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
 
 
 class SwitchValidationFoundationTests(unittest.TestCase):
+    def test_empty_loop_validates_nested_switches_without_evaluating_runtime_code(self):
+        prefix = 'OPENQASM 3.1; int x = 0; array[int, 1] a = {0}; '
+        lines = convert(prefix + '''for int i in [1:0] {
+            switch(i) { case 0 { switch(1 / x) { case 0 { x = 1 / x; } } } }
+        }''')
+        self.assertFalse(any('QASM2QCX_SWITCH' in line or ' /=' in line for line in lines))
+        for body, diagnostic in (
+                ('switch(i) { case i {} }', 'cannot depend on a loop iterator'),
+                ('switch(a[1.5]) { case 0 {} }', 'index must be an integer'),
+                ('switch(i) { case 0 { switch(x) { case 1, 1 {} } } }', 'duplicate switch case label'),
+                ('switch(i) { case 0 {} default { int local; } }', 'block-local declaration')):
+            with self.subTest(body=body), self.assertRaisesRegex(qasm2qcx.QASM2QCXError, diagnostic):
+                convert(prefix + 'for int i in [1:0] { ' + body + ' }')
+
     @staticmethod
     def converter(version='3.1'):
         program = qasm2qcx.openqasm3.parse(f'OPENQASM {version}; const int A = 1; int x = 0;')

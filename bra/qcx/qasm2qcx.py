@@ -6907,6 +6907,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                      ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
                      ast.BreakStatement, ast.ContinueStatement)
         for child in statements:
+            if isinstance(child, ast.SwitchStatement):
+                self.__validate_switch_statement(child, iterators)
+                for block in self.__switch_blocks(child):
+                    self.__validate_loop_syntax(block)
+                    self.__validate_loop_body(block.statements, iterators)
+                continue
             if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
                                   ast.QubitDeclaration)):
                 raise UnsupportedOpenQASMError('block-local declaration')
@@ -7210,6 +7216,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         # Nested for bodies need their own typed iterator scope and are checked
         # by __validate_loop_body. Never invent values for an empty loop.
+        if isinstance(node, ast.SwitchStatement):
+            return  # The loop body validator checks the controller and each arm.
         if isinstance(node, ast.ForInLoop):
             if (self.__runtime_array_slice_loop_info(node.set_declaration, node.type, iterators) is None
                     and self.__static_array_slice_loop_info(node.set_declaration, node.type, iterators) is None
@@ -7388,6 +7396,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if isinstance(child, ast.BranchingStatement) and (
                     self.__loop_has_control(child.if_block)
                     or self.__loop_has_control(child.else_block)):
+                return True
+            if isinstance(child, ast.SwitchStatement) and any(
+                    self.__loop_has_control(block.statements) for block in self.__switch_blocks(child)):
                 return True
         return False
 
@@ -8796,7 +8807,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         target_type, _ = self.__loop_expression_info(statement.target, iterators)
         if target_type != ValueType.INT or not self.__native_signed_operand(statement.target, iterators):
             raise UnsupportedOpenQASMError('switch controller requires native INT')
+        self.__validate_bitwise_indices(statement.target, iterators)
 
+        iterator_names = set(iterators or ()) | {name for scope in self.__loop_bindings for name in scope}
         seen: set[int] = set()
         cases: list[tuple[int, ...]] = []
         previous = (self.__expression_kind, self.__value, self.__value_type,
@@ -8807,6 +8820,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise InvalidDeclarationException('switch case requires at least one label')
                 values: list[int] = []
                 for label in labels:
+                    if self.__loop_bound_names(label) & iterator_names:
+                        raise UnsupportedOpenQASMError('switch case label cannot depend on a loop iterator')
                     value_type, runtime = self.__loop_expression_info(label, iterators)
                     if runtime or value_type != ValueType.INT or not self.__native_signed_operand(label, iterators):
                         raise UnsupportedOpenQASMError('switch case label requires a constant native INT')
@@ -8841,11 +8856,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def visit_SwitchStatement(self, statement: ast.SwitchStatement) -> None:
         cases = self.__validate_switch_statement(statement)
-        blocks = [block for _, block in statement.cases]
-        if statement.default is not None:
-            blocks.append(statement.default)
         if self.__is_initialization_process:
-            for block in blocks:
+            for block in self.__switch_blocks(statement):
                 for child in block.statements:
                     self.visit(child)
             return
@@ -8889,6 +8901,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__release_temporary_variable(temporary)
         if self.__branch_depth == 0:
             self.__hoist_temporary_declarations(previous_declarations)
+
+    @staticmethod
+    def __switch_blocks(statement: ast.SwitchStatement) -> Iterator[ast.CompoundStatement]:
+        for _, block in statement.cases:
+            yield block
+        if statement.default is not None:
+            yield statement.default
 
     def visit_ExpressionStatement(self, statement: ast.ExpressionStatement) -> None:
         raise UnsupportedOpenQASMError('expression statement')
