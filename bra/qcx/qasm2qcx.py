@@ -937,46 +937,62 @@ class _DiagonalFixedGateAnalysis:
 class _BranchLocalIntResolver(visitor.QASMVisitor):
     """Record which branch-local declaration each source identifier refers to."""
 
-    def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
+    def __init__(
+            self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str], *,
+            resolve_switch_arms: bool = False) -> None:
         self.declarations: list[ast.ClassicalDeclaration] = []
         self.references: dict[int, ast.ClassicalDeclaration] = {}
         self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
         self.__visible_gates = set(default_gates)
+        self.__scoped_statements = ((ast.BranchingStatement, ast.SwitchStatement) if resolve_switch_arms
+                                    else (ast.BranchingStatement,))
         for statement in program.statements:
-            if isinstance(statement, ast.BranchingStatement):
-                self.__visit_branch(statement)
+            if isinstance(statement, self.__scoped_statements):
+                self.__visit_scoped_statement(statement)
             elif isinstance(statement, ast.QuantumGateDefinition):
                 self.__visible_gates.add(statement.name.name)
             elif isinstance(statement, ast.Include) and statement.filename == 'stdgates.inc':
                 self.__visible_gates.update(stdgates)
 
-    def __visit_branch(self, statement: ast.BranchingStatement) -> None:
-        self.visit(statement.condition)
-        for block in (statement.if_block, statement.else_block):
-            scope: dict[str, ast.ClassicalDeclaration | None] = {}
-            self.__scopes.append(scope)
-            try:
-                for child in block:
-                    if isinstance(child, ast.ClassicalDeclaration):
-                        name = child.identifier.name
-                        if name in scope or name in self.__visible_gates:
-                            raise DuplicateIdentifierException(name)
-                        if not isinstance(child.type, ast.IntType) or child.type.size is not None:
-                            raise UnsupportedOpenQASMError(
-                                'block-local declaration requires mutable unsized int')
-                        # Look up initializer operands before adding the new binding.
-                        self.__visit_value(child.init_expression)
-                        scope[name] = child
-                        self.declarations.append(child)
-                    elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
-                                            ast.QuantumGateDefinition)):
+    def __visit_scoped_statement(self, statement: ast.BranchingStatement | ast.SwitchStatement) -> None:
+        if isinstance(statement, ast.BranchingStatement):
+            self.visit(statement.condition)
+            self.__visit_block(statement.if_block)
+            self.__visit_block(statement.else_block)
+            return
+
+        self.visit(statement.target)
+        for labels, _ in statement.cases:
+            self.__visit_value(labels)
+        for _, block in statement.cases:
+            self.__visit_block(block.statements)
+        if statement.default is not None:
+            self.__visit_block(statement.default.statements)
+
+    def __visit_block(self, statements: list[ast.Statement]) -> None:
+        scope: dict[str, ast.ClassicalDeclaration | None] = {}
+        self.__scopes.append(scope)
+        try:
+            for child in statements:
+                if isinstance(child, ast.ClassicalDeclaration):
+                    name = child.identifier.name
+                    if name in scope or name in self.__visible_gates:
+                        raise DuplicateIdentifierException(name)
+                    if not isinstance(child.type, ast.IntType) or child.type.size is not None:
                         raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
-                    elif isinstance(child, ast.BranchingStatement):
-                        self.__visit_branch(child)
-                    else:
-                        self.visit(child)
-            finally:
-                self.__scopes.pop()
+                    # Look up initializer operands before adding the new binding.
+                    self.__visit_value(child.init_expression)
+                    scope[name] = child
+                    self.declarations.append(child)
+                elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
+                                        ast.QuantumGateDefinition)):
+                    raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
+                elif isinstance(child, self.__scoped_statements):
+                    self.__visit_scoped_statement(child)
+                else:
+                    self.visit(child)
+        finally:
+            self.__scopes.pop()
 
     def visit_ForInLoop(self, statement: ast.ForInLoop) -> None:
         # The bounds are outside the iterator's scope.
