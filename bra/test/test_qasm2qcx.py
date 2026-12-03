@@ -26046,11 +26046,71 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             self.resolve('switch (0) { case 0 { int local; int local; } }')
 
-    def test_switch_arm_declarations_under_loops_are_outside_the_resolved_subset(self):
-        for loop in ('for int i in [0:1]', 'while (false)'):
-            with self.subTest(loop=loop), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-                self.resolve('if (true) { ' + loop + ' { switch (0) { case 0 { int local; } } } }')
+    def test_switch_arm_declarations_under_for_are_outside_the_resolved_subset(self):
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+            self.resolve('if (true) { for int i in [0:1] { switch (0) { case 0 { int local = i; } } } }')
+
+    def test_while_condition_and_initializer_resolve_before_the_local_declaration(self):
+        program, resolution = self.resolve('''int result;
+            if (true) {
+                int x = 1;
+                while (x < 4) {
+                    x += 1;
+                    int x = x + 10;
+                    result = x;
+                }
+                result = x;
+            }''')
+        enclosing, loop, after_loop = program.statements[-1].if_block
+        before, local, after = loop.block
+        self.assertEqual(resolution.declarations, [enclosing, local])
+        for reference in (loop.while_condition.lhs, before.lvalue, local.init_expression.lhs,
+                          after_loop.rvalue):
+            self.assertIs(resolution.references[id(reference)], enclosing)
+        self.assertIs(resolution.references[id(after.rvalue)], local)
+
+    def test_nested_while_and_switch_restore_the_enclosing_bindings(self):
+        program, resolution = self.resolve('''int result; int x = 0;
+            while (x < 1) {
+                int x = 1;
+                switch (x) {
+                    case 1 {
+                        int x = x + 1;
+                        while (x == 2) { int x = x + 1; result = x; }
+                        result = x;
+                    }
+                }
+                result = x;
+            }
+            result = x;''')
+        loop, after_loop = program.statements[-2:]
+        loop_local, switch, after_switch = loop.block
+        case_local, inner, after_inner = switch.cases[0][1].statements
+        inner_local, assignment = inner.block
+        self.assertEqual(resolution.declarations, [loop_local, case_local, inner_local])
+        for reference, declaration in (
+                (switch.target, loop_local), (case_local.init_expression.lhs, loop_local),
+                (inner.while_condition.lhs, case_local), (inner_local.init_expression.lhs, case_local),
+                (assignment.rvalue, inner_local), (after_inner.rvalue, case_local),
+                (after_switch.rvalue, loop_local)):
+            self.assertIs(resolution.references[id(reference)], declaration)
+        self.assertNotIn(id(loop.while_condition.lhs), resolution.references)
+        self.assertNotIn(id(after_loop.rvalue), resolution.references)
+
+    def test_while_locals_require_an_initializer_and_disallow_duplicates(self):
+        for statement in ('int local;', 'if (false) { int local; }',
+                          'switch (0) { case 0 {} default { int local; } }'):
+            with self.subTest(statement=statement), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'within while requires an initializer expression'):
+                self.resolve('while (false) { ' + statement + ' }')
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            self.resolve('while (false) { int local = 1; int local = 2; }')
+
+    def test_while_resolution_leaves_for_body_declarations_out_of_scope(self):
+        _, resolution = self.resolve('''while (false) {
+            for int i in [0:1] { int local = i; while (false) { int nested = i; } }
+        }''')
+        self.assertEqual(resolution.declarations, [])
 
 
 class BranchLocalIntLoweringTests(unittest.TestCase):
@@ -26119,11 +26179,62 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
     def test_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
                 'for int i in [0:1] { int local; }',
+                'for int i in [0:1] { while (true) { int local = i; } }',
                 'while (true) { int local; }',
                 'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.1; ' + statement)
+
+
+class WhileLocalIntLoweringTests(unittest.TestCase):
+    def test_storage_precedes_the_loop_and_initializers_stay_in_the_body(self):
+        lines = convert('''OPENQASM 3.0; int x = 0; int r = 0;
+            while (x < 3) {
+                x += 1;
+                int x = x;
+                int next = x;
+                r += next;
+            }
+            r += x;''')
+        local, next_local = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        condition = lines.index('@QASM2QCX_LOOP_0_CONDITION')
+        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+        end = lines.index('@QASM2QCX_LOOP_0_END')
+        self.assertLess(lines.index(f'VAR {local} INT'), condition)
+        self.assertLess(lines.index(f'VAR {next_local} INT'), condition)
+        self.assertIn('JUMPIF QASM2QCX_LOOP_0_BODY X1 < 3', lines[condition:body])
+        self.assertEqual(lines[body + 1:end], [
+            'LET X1 += 1', f'LET {local} := X1', f'LET {next_local} := {local}',
+            f'LET R1 += {next_local}', 'JUMP QASM2QCX_LOOP_0_CONDITION'])
+        self.assertEqual(lines[end + 1:], ['LET R1 += X1'])
+
+    def test_zero_iteration_loop_validates_local_names_and_types(self):
+        for initializer, exception in (('missing + 1', qasm2qcx.NoVariableNameException),
+                                       ('0.5', qasm2qcx.NoImplicitCastException)):
+            with self.subTest(initializer=initializer), self.assertRaises(exception):
+                convert(f'OPENQASM 3.0; while (false) {{ int local = {initializer}; }}')
+        lines = convert('OPENQASM 3.0; int zero = 0; while (false) { int local = 1 / zero; }')
+        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+        end = lines.index('@QASM2QCX_LOOP_0_END')
+        self.assertTrue(any(line.endswith(' /= ZERO15') for line in lines[body:end]))
+
+    def test_while_local_is_invisible_before_its_declaration_and_after_the_loop(self):
+        for source in (
+                'while (local > 0) { int local = 1; }',
+                'while (false) { r = local; int local = 1; }',
+                'while (false) { int local = local; }',
+                'while (false) { int local = 1; } r = local;'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; int r = 0; ' + source)
+
+    def test_invalid_local_declarations_are_rejected_even_after_a_transfer(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            convert('OPENQASM 3.0; while (false) { break; int local = 0; int local = 1; }')
+        for declaration in ('int local;', 'int[8] local = 0;', 'const int local = 0;'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert('OPENQASM 3.0; while (false) { continue; ' + declaration + ' }')
 
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
@@ -33928,7 +34039,7 @@ class WhileLoopLoweringTests(unittest.TestCase):
     def test_unsupported_body_and_condition_rejected_even_when_false(self) -> None:
         for source in ('while (false) { int local; }',
                        'while (false) { reset missing; }',
-                       'while (false) { int x = 2 ** 3; }',
+                       'while (false) { int[8] x = 2 ** 3; }',
                        'while (false) { delay[1ns] q; }',
                        'while (1) {}', 'while (1.0) {}',
                        'while (unsupported_math(1.0) > 0) {}'):

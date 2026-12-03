@@ -9,6 +9,7 @@ Example:
 import argparse
 import importlib.util
 import pathlib
+import resource
 import subprocess
 
 
@@ -19,13 +20,17 @@ SPEC.loader.exec_module(qasm2qcx)
 
 
 def check_program(bra: pathlib.Path, source: str, outputs: tuple[str, ...],
-                  expected: list[str]) -> None:
+                  expected: list[str], *, diagnostic: str | None = None) -> None:
     lines = qasm2qcx.convert('OPENQASM 3.0; ' + source)
     lines.extend(f'PRINTLN {output}' for output in outputs)
     result = subprocess.run(
-        [str(bra)], input='\n'.join(lines) + '\n', check=True, text=True,
+        [str(bra)], input='\n'.join(lines) + '\n', check=diagnostic is None, text=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
     )
+    if diagnostic is not None:
+        if result.returncode == 0 or diagnostic not in result.stderr:
+            raise RuntimeError(f'Expected {diagnostic!r}\nsource:\n{source}\nstderr:\n{result.stderr}')
+        return
     if [line.strip() for line in result.stdout.splitlines()] != expected:
         raise RuntimeError(f'While-loop numerical test failed\nsource:\n{source}\n'
                            f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
@@ -103,10 +108,50 @@ def check_measurement_transfers(bra: pathlib.Path) -> None:
                            '1', str((trigger - 1) % 2)])
 
 
+def check_local_declarations(bra: pathlib.Path) -> None:
+    check_program(bra, '''int n = 0; int total = 0;
+        while (n < 3) {
+            n += 1;
+            int n = n + 10;
+            int k = 0;
+            while (k < 2) {
+                k += 1;
+                int n = n + k;
+                total += n;
+            }
+            total += n;
+            n = 99;
+        }''', ('N1', 'TOTAL31'), ['3', '117'])
+
+    check_program(bra, '''int n = 0; int zero = 0; int total = 7;
+        while (n > 0) { int local = 1 / zero; total = local; }''',
+                  ('N1', 'TOTAL31'), ['0', '7'])
+
+    check_program(bra, '''int n = 0; int zero = 0; int total = 7;
+        while (n < 3) {
+            n += 1;
+            if (n == 1) { break; }
+            int local = 1 / zero;
+            total = local;
+        }''', ('N1', 'TOTAL31'), ['1', '7'])
+
+    body = '''int n = 0; int total = 0;
+        while (n < 3) {
+            n += 1;
+            if (skip_first && n == 1) { continue; }
+            int local = 12 / (n - 1);
+            total += local;
+        }'''
+    check_program(bra, 'bool skip_first = true; ' + body, ('N1', 'TOTAL31'), ['3', '18'])
+    check_program(bra, 'bool skip_first = false; ' + body, (), [],
+                  diagnostic='integer division by zero')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     arguments = parser.parse_args()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
     check_program(arguments.bra, '''int n = 0; int total = 0;
         while (n < 5) { n += 1; total += n; }''', ('N1', 'TOTAL31'), ['5', '15'])
@@ -196,6 +241,7 @@ def main() -> None:
     check_runtime_transfers(arguments.bra)
     check_condition_types(arguments.bra)
     check_measurement_transfers(arguments.bra)
+    check_local_declarations(arguments.bra)
 
     # Arithmetic and Boolean temporaries of different types are repeatedly
     # reused, including after a continue skips their first body use.
