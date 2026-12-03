@@ -25992,6 +25992,23 @@ class SwitchValidationFoundationTests(unittest.TestCase):
         self.assertIn('JUMP QASM2QCX_SWITCH_0_END', lines)
         self.assertNotIn('@QASM2QCX_SWITCH_0_DEFAULT', lines)
 
+    def test_failed_nested_switch_restores_branch_depth_and_caller_temporary(self) -> None:
+        c = self.converter()
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            c.visit(self.statement('case 0 { switch(x + 1) { case 1 { x = missing; } } }'))
+        self.assertEqual(c._QASM2QCXConverter__branch_depth, 0)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+    def test_switch_dispatch_counts_toward_expanded_loop_output_limit(self) -> None:
+        source = 'OPENQASM 3.1; for int i in [0:1] { switch(i) { case 0, 1 {} } }'
+        expected = convert(source)
+        with patch.object(qasm2qcx.QASM2QCXConverter, 'MAX_LOOP_OUTPUT_LINES', len(expected)):
+            self.assertEqual(convert(source), expected)
+        with patch.object(qasm2qcx.QASM2QCXConverter, 'MAX_LOOP_OUTPUT_LINES', len(expected) - 1):
+            with self.assertRaisesRegex(qasm2qcx.InvalidLoopRangeException, 'For-loop output exceeds'):
+                convert(source)
+
     def test_invalid_labels_and_empty_switch_are_rejected(self) -> None:
         maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
         for body in ('default {}', 'case 1, 1 {}', 'case 1 {} case 1 {}',
