@@ -25933,11 +25933,12 @@ class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
 
 class BranchLocalIntResolutionTests(unittest.TestCase):
     @staticmethod
-    def resolve(source):
+    def resolve(source, *, for_ranges=False):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + source)
         converter = qasm2qcx.QASM2QCXConverter
         return program, qasm2qcx._BranchLocalIntResolver(
-            program, converter.default_gates_qcx_map, converter.stdgates_qcx_map)
+            program, converter.default_gates_qcx_map, converter.stdgates_qcx_map,
+            resolve_for_ranges=for_ranges)
 
     def test_nested_and_sibling_branches_have_separate_bindings(self):
         program, resolution = self.resolve('''int x = 1;
@@ -26111,6 +26112,62 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
             for int i in [0:1] { int local = i; while (false) { int nested = i; } }
         }''')
         self.assertEqual(resolution.declarations, [])
+
+    def test_range_bounds_see_the_outer_binding_and_body_locals_see_the_iterator(self):
+        program, resolution = self.resolve('''int result;
+            if (true) {
+                int i = 2;
+                for int i in [i - 1:i:i + 3] {
+                    int local = i;
+                    result = local;
+                }
+                result = i;
+            }''', for_ranges=True)
+        enclosing, loop, after_loop = program.statements[-1].if_block
+        local, assignment = loop.block
+        range_ = loop.set_declaration
+        self.assertEqual(resolution.declarations, [enclosing, local])
+        for reference in (range_.start.lhs, range_.step, range_.end.lhs, after_loop.rvalue):
+            self.assertIs(resolution.references[id(reference)], enclosing)
+        self.assertNotIn(id(local.init_expression), resolution.references)
+        self.assertIs(resolution.references[id(assignment.rvalue)], local)
+
+    def test_nested_scope_can_shadow_iterator_and_reuse_surrounding_locals(self):
+        program, resolution = self.resolve('''int stop = 2; int result;
+            for int i in [0:stop] {
+                int value = i;
+                if (true) {
+                    int i = i + value;
+                    result = i;
+                }
+                result = i;
+            }
+            result = i;''', for_ranges=True)
+        loop, after_loop = program.statements[-2:]
+        value, conditional, after_if = loop.block
+        shadow, assignment = conditional.if_block
+        self.assertEqual(resolution.declarations, [value, shadow])
+        self.assertIs(resolution.references[id(shadow.init_expression.rhs)], value)
+        self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
+        for reference in (value.init_expression, shadow.init_expression.lhs, after_if.rvalue, after_loop.rvalue):
+            self.assertNotIn(id(reference), resolution.references)
+
+    def test_range_body_rejects_iterator_redeclaration_and_missing_local_initializer(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
+            self.resolve('int stop = 1; for int i in [0:stop] { int i = 0; }', for_ranges=True)
+        for body in ('int local;', 'if (true) { int local; }'):
+            with self.subTest(body=body), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'within for requires an initializer expression'):
+                self.resolve('int stop = 1; for int i in [0:stop] { ' + body + ' }', for_ranges=True)
+
+    def test_set_and_collection_loops_do_not_collect_local_declarations(self):
+        for iterable in ('{0, 1}', 'values'):
+            with self.subTest(iterable=iterable):
+                _, resolution = self.resolve(
+                    'array[int, 2] values = {0, 1}; if (true) {'
+                    f'for int i in {iterable} {{ int local = i; }}'
+                    '}', for_ranges=True)
+                self.assertEqual(resolution.declarations, [])
 
 
 class BranchLocalIntLoweringTests(unittest.TestCase):

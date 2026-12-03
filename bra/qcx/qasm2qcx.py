@@ -946,14 +946,17 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
 
     _SCOPED_STATEMENTS = (ast.BranchingStatement, ast.SwitchStatement, ast.WhileLoop)
 
-    def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
+    def __init__(
+            self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str], *,
+            resolve_for_ranges: bool = False) -> None:
         self.declarations: list[ast.ClassicalDeclaration] = []
         self.references: dict[int, ast.ClassicalDeclaration] = {}
         self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
         self.__visible_gates = set(default_gates)
         self.__program_version = program.version
+        self.__scoped_statements = self._SCOPED_STATEMENTS + ((ast.ForInLoop,) if resolve_for_ranges else ())
         for statement in program.statements:
-            if isinstance(statement, self._SCOPED_STATEMENTS):
+            if isinstance(statement, self.__scoped_statements):
                 self.__visit_scoped_statement(statement)
             elif isinstance(statement, ast.QuantumGateDefinition):
                 self.__visible_gates.add(statement.name.name)
@@ -961,16 +964,25 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                 self.__visible_gates.update(stdgates)
 
     def __visit_scoped_statement(
-            self, statement: ast.BranchingStatement | ast.SwitchStatement | ast.WhileLoop, *,
-            in_while: bool = False) -> None:
+            self, statement: ast.BranchingStatement | ast.SwitchStatement | ast.WhileLoop | ast.ForInLoop, *,
+            loop: str | None = None) -> None:
         if isinstance(statement, ast.BranchingStatement):
             self.visit(statement.condition)
-            self.__visit_block(statement.if_block, in_while=in_while)
-            self.__visit_block(statement.else_block, in_while=in_while)
+            self.__visit_block(statement.if_block, loop=loop)
+            self.__visit_block(statement.else_block, loop=loop)
             return
         if isinstance(statement, ast.WhileLoop):
             self.visit(statement.while_condition)
-            self.__visit_block(statement.block, in_while=True)
+            self.__visit_block(statement.block, loop='while')
+            return
+        if isinstance(statement, ast.ForInLoop):
+            if isinstance(statement.set_declaration, ast.RangeDefinition):
+                # Runtime range eligibility is checked by the converter.
+                self.visit(statement.type)
+                self.visit(statement.set_declaration)
+                self.__visit_block(statement.block, loop='for', iterator=statement.identifier.name)
+            else:
+                self.visit_ForInLoop(statement)
             return
 
         _validate_switch_version(self.__program_version)
@@ -978,12 +990,13 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
         for labels, _ in statement.cases:
             self.__visit_value(labels)
         for _, block in statement.cases:
-            self.__visit_block(block.statements, in_while=in_while)
+            self.__visit_block(block.statements, loop=loop)
         if statement.default is not None:
-            self.__visit_block(statement.default.statements, in_while=in_while)
+            self.__visit_block(statement.default.statements, loop=loop)
 
-    def __visit_block(self, statements: list[ast.Statement], *, in_while: bool) -> None:
-        scope: dict[str, ast.ClassicalDeclaration | None] = {}
+    def __visit_block(
+            self, statements: list[ast.Statement], *, loop: str | None, iterator: str | None = None) -> None:
+        scope: dict[str, ast.ClassicalDeclaration | None] = {} if iterator is None else {iterator: None}
         self.__scopes.append(scope)
         try:
             for child in statements:
@@ -993,9 +1006,9 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                         raise DuplicateIdentifierException(name)
                     if not isinstance(child.type, ast.IntType) or child.type.size is not None:
                         raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
-                    if in_while and not isinstance(child.init_expression, ast.Expression):
+                    if loop is not None and not isinstance(child.init_expression, ast.Expression):
                         raise UnsupportedOpenQASMError(
-                            'block-local declaration within while requires an initializer expression')
+                            f'block-local declaration within {loop} requires an initializer expression')
                     # Look up initializer operands before adding the new binding.
                     self.__visit_value(child.init_expression)
                     scope[name] = child
@@ -1003,8 +1016,8 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
                     raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
-                elif isinstance(child, self._SCOPED_STATEMENTS):
-                    self.__visit_scoped_statement(child, in_while=in_while)
+                elif isinstance(child, self.__scoped_statements):
+                    self.__visit_scoped_statement(child, loop=loop)
                 else:
                     self.visit(child)
         finally:
