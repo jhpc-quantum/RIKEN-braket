@@ -26429,6 +26429,14 @@ class ExpandedForLocalIntLoweringTests(unittest.TestCase):
 
 
 class SetForLocalIntLoweringTests(unittest.TestCase):
+    def test_invalid_initializers_are_validated_after_unconditional_transfer(self):
+        for elements in ('{1, 1}', '{last, last}'):
+            for initializer, exception in (('missing + i', qasm2qcx.NoVariableNameException),
+                                           ('0.5', qasm2qcx.NoImplicitCastException)):
+                with self.subTest(elements=elements, initializer=initializer), self.assertRaises(exception):
+                    convert(f'''OPENQASM 3.0; int last = 1;
+                        for int i in {elements} {{ break; int value = {initializer}; }}''')
+
     def test_constant_set_initializes_one_slot_in_source_order_including_duplicates(self):
         lines = convert('''OPENQASM 3.0; int r = 0;
             for int i in {3, 1, 3} { int value = i + 1; r += value; }''')

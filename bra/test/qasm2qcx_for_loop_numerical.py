@@ -186,12 +186,45 @@ def check_local_declarations(bra: pathlib.Path) -> None:
         check_program(bra, 'OPENQASM 3.0; bool skip_first = false; ' + body, (), [], diagnostic=diagnostic)
 
 
+def check_set_local_declarations(bra: pathlib.Path) -> None:
+    for elements in ('{3, 1, 3}', '{i, source, i}'):
+        check_program(bra, f'''OPENQASM 3.0; int i = 3; int source = 1; int total = 0;
+            for int i in {elements} {{
+                int value = i;
+                if (i == 1) {{ int i = i + 4; value = i; }}
+                source = 9;
+                total = total * 10 + value;
+                value = 0;
+            }}''', ('TOTAL31', 'I1', 'SOURCE63'), ['353', '3', '9'])
+
+    for elements in ('{0, 2, 0}', '{zero, two, zero}'):
+        body = f'''int zero = 0; int two = 2; int position = -1; int total = 0;
+            for int i in {elements} {{
+                position += 1;
+                if (position == 0 && skip_first) {{ continue; }}
+                if (position == 2) {{ break; }}
+                int value = 12 / i;
+                total += value;
+            }}'''
+        check_program(bra, 'OPENQASM 3.0; bool skip_first = true; ' + body,
+                      ('TOTAL31', 'POSITION255'), ['6', '2'])
+        check_program(bra, 'OPENQASM 3.0; bool skip_first = false; ' + body, (), [],
+                      diagnostic='integer division by zero')
+
+    # A failure during capture takes precedence over a different failure in
+    # the first initializer, even when that body would break immediately.
+    check_program(bra, '''OPENQASM 3.0; int zero = 0;
+        for int i in {1, 12 / zero} { int value = 13 % zero; break; }''',
+                  (), [], diagnostic='integer division by zero')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     arguments = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     check_local_declarations(arguments.bra)
+    check_set_local_declarations(arguments.bra)
 
     source = '''OPENQASM 3.0; int sum = 0; int i = 99;
         for int i in [0:3] { sum += i; }
