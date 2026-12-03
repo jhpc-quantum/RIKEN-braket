@@ -25933,11 +25933,12 @@ class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
 
 class BranchLocalIntResolutionTests(unittest.TestCase):
     @staticmethod
-    def resolve(source):
+    def resolve(source, *, while_bodies=False):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + source)
         converter = qasm2qcx.QASM2QCXConverter
         return program, qasm2qcx._BranchLocalIntResolver(
-            program, converter.default_gates_qcx_map, converter.stdgates_qcx_map)
+            program, converter.default_gates_qcx_map, converter.stdgates_qcx_map,
+            resolve_while_bodies=while_bodies)
 
     def test_nested_and_sibling_branches_have_separate_bindings(self):
         program, resolution = self.resolve('''int x = 1;
@@ -26051,6 +26052,68 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
             with self.subTest(loop=loop), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 self.resolve('if (true) { ' + loop + ' { switch (0) { case 0 { int local; } } } }')
+
+    def test_while_condition_and_initializer_resolve_before_the_local_declaration(self):
+        program, resolution = self.resolve('''int result;
+            if (true) {
+                int x = 1;
+                while (x < 4) {
+                    x += 1;
+                    int x = x + 10;
+                    result = x;
+                }
+                result = x;
+            }''', while_bodies=True)
+        enclosing, loop, after_loop = program.statements[-1].if_block
+        before, local, after = loop.block
+        self.assertEqual(resolution.declarations, [enclosing, local])
+        for reference in (loop.while_condition.lhs, before.lvalue, local.init_expression.lhs,
+                          after_loop.rvalue):
+            self.assertIs(resolution.references[id(reference)], enclosing)
+        self.assertIs(resolution.references[id(after.rvalue)], local)
+
+    def test_nested_while_and_switch_restore_the_enclosing_bindings(self):
+        program, resolution = self.resolve('''int result; int x = 0;
+            while (x < 1) {
+                int x = 1;
+                switch (x) {
+                    case 1 {
+                        int x = x + 1;
+                        while (x == 2) { int x = x + 1; result = x; }
+                        result = x;
+                    }
+                }
+                result = x;
+            }
+            result = x;''', while_bodies=True)
+        loop, after_loop = program.statements[-2:]
+        loop_local, switch, after_switch = loop.block
+        case_local, inner, after_inner = switch.cases[0][1].statements
+        inner_local, assignment = inner.block
+        self.assertEqual(resolution.declarations, [loop_local, case_local, inner_local])
+        for reference, declaration in (
+                (switch.target, loop_local), (case_local.init_expression.lhs, loop_local),
+                (inner.while_condition.lhs, case_local), (inner_local.init_expression.lhs, case_local),
+                (assignment.rvalue, inner_local), (after_inner.rvalue, case_local),
+                (after_switch.rvalue, loop_local)):
+            self.assertIs(resolution.references[id(reference)], declaration)
+        self.assertNotIn(id(loop.while_condition.lhs), resolution.references)
+        self.assertNotIn(id(after_loop.rvalue), resolution.references)
+
+    def test_while_locals_require_an_initializer_and_disallow_duplicates(self):
+        for statement in ('int local;', 'if (false) { int local; }',
+                          'switch (0) { case 0 {} default { int local; } }'):
+            with self.subTest(statement=statement), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'within while requires an initializer expression'):
+                self.resolve('while (false) { ' + statement + ' }', while_bodies=True)
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            self.resolve('while (false) { int local = 1; int local = 2; }', while_bodies=True)
+
+    def test_while_resolution_leaves_for_body_declarations_out_of_scope(self):
+        _, resolution = self.resolve('''while (false) {
+            for int i in [0:1] { int local = i; while (false) { int nested = i; } }
+        }''', while_bodies=True)
+        self.assertEqual(resolution.declarations, [])
 
 
 class BranchLocalIntLoweringTests(unittest.TestCase):
