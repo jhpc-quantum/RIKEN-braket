@@ -201,7 +201,7 @@ The converter currently covers:
 - `if`, `else if`, and `else` control flow with comparisons and logical
   conditions and [branch-local `int` declarations](#branch-local-integers);
 - [OpenQASM 3.1 `switch` statements](#switch-statements) with native signed
-  integer selectors;
+  integer selectors and local `int` declarations in `case` and `default` blocks;
 - compile-time unrolling of constant integer-range and integer-set `for` loops,
   including `break` and `continue`;
 - integer-range `for` loops with runtime-valued bounds or steps,
@@ -251,10 +251,10 @@ result += x;      // The outer x is still 4, so result becomes 9.
 
 The converter allocates a separate QCX `INT` for each local before dispatch.
 An initializer runs only when execution reaches its declaration. The supported
-subset covers declarations directly in top-level conditional bodies and in
-conditional bodies nested within them. Declare other types and constants
-outside these bodies. Declarations within loops, switch arms, and anonymous
-blocks are outside this subset.
+subset covers declarations directly in top-level `if`, `else`, `case`, and
+`default` bodies and in those same bodies nested within them. Declare other
+types and constants outside these bodies. Declarations within loops and
+anonymous blocks are outside this subset.
 
 ### Switch statements
 
@@ -274,18 +274,28 @@ const int READY = 1;
 int status = 2;
 int result = 0;
 switch (status) {
-  case READY, 2 { result = 10; }
+  case READY, 2 {
+    int status = status + 8;  // The initializer reads the outer status.
+    result = status;
+  }
   case -1 { result = 20; }
-  default { result = 30; }
+  default {
+    int status = 30;
+    result = status;
+  }
 }
+result += status;  // The outer status is still 2, so result becomes 12.
 ```
 
 The converter evaluates the selector once when execution reaches the switch.
 Only the matching block runs, with no fallthrough. If no label matches, the
 default block runs when present, and otherwise execution continues after the
-switch. Cases can contain nested switches and supported control flow. Inside
-a loop, `break` and `continue` apply to the innermost enclosing loop. Declare
-variables outside the case and default blocks.
+switch. The selector and case labels use the enclosing scope. Each `case`
+body has a separate scope shared by all of its labels, and `default` has its
+own scope. In a switch outside loops, these blocks can declare mutable,
+unsized `int` variables under the [branch-local rules](#branch-local-integers).
+Cases can also contain nested switches and supported control flow. Inside a
+loop, `break` and `continue` apply to the innermost enclosing loop.
 
 ### Signed integer widths
 
@@ -11713,6 +11723,10 @@ transfers by iterator value or runtime iteration position.
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
 restoration, and runtime initializer errors in reached and skipped branches.
 
+`bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
+transfers, nested arm scopes, and runtime errors in reached and skipped arm
+initializers.
+
 `bra/test/qasm2qcx_while_loop_numerical.py` verifies runtime condition
 reevaluation, zero and multiple iterations, logical short-circuiting,
 measurement-controlled termination and transfers, mixed nested loops, iterator
@@ -11856,6 +11870,7 @@ python3 bra/test/qasm2qcx_integer_power_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_negation_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_for_loop_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_branch_local_int_numerical.py --bra bra/bin/bra
+python3 bra/test/qasm2qcx_switch_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_while_loop_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_runtime_for_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_runtime_step_numerical.py --bra bra/bin/bra
