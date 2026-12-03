@@ -26183,10 +26183,32 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
                     qasm2qcx.UnsupportedOpenQASMError, 'within for requires an initializer expression'):
                 self.resolve('int stop = 1; for int i in [0:stop] { ' + body + ' }')
 
-    def test_collection_loops_do_not_collect_local_declarations(self):
-        _, resolution = self.resolve('''array[int, 2] values = {0, 1};
-            if (true) { for int i in values { int local = i; } }''')
+    def test_integer_array_body_can_bind_locals_and_shadow_its_iterator(self):
+        program, resolution = self.resolve('''array[int, 2] values = {0, 1}; int result;
+            for int values in values {
+                int local = values;
+                if (true) { int values = values + local; result = values; }
+                result = values;
+            }
+            result = values[0];''')
+        loop, after_loop = program.statements[-2:]
+        local, conditional, after_if = loop.block
+        shadow, assignment = conditional.if_block
+        self.assertEqual(resolution.declarations, [local, shadow])
+        for reference in (loop.set_declaration, local.init_expression, shadow.init_expression.lhs,
+                          after_if.rvalue, after_loop.rvalue.collection):
+            self.assertNotIn(id(reference), resolution.references)
+        self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
+        self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
+
+    def test_other_collection_loops_do_not_collect_local_declarations(self):
+        _, resolution = self.resolve('''array[float, 2] values = {0.0, 1.0};
+            if (true) { for float item in values { int local = 1; } }''')
         self.assertEqual(resolution.declarations, [])
+
+    def test_integer_array_body_rejects_iterator_redeclaration(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
+            self.resolve('array[int, 2] values; for int i in values { int i = 0; }')
 
     def test_set_body_local_cannot_redeclare_iterator_and_requires_an_initializer(self):
         for elements in ('{1, 1}', '{last, last}'):
@@ -26263,7 +26285,7 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
     def test_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
                 'for int i in [0:1] { int local; }',
-                'array[int, 2] values = {0, 1}; for int i in values { while (true) { int local = i; } }',
+                'array[int, 2] values = {0, 1}; for int i in values[0:1] { while (true) { int local = i; } }',
                 'while (true) { int local; }',
                 'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
@@ -26374,10 +26396,10 @@ class RuntimeForLocalIntLoweringTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(exception):
                 convert(prefix + source)
 
-    def test_initialized_locals_are_rejected_in_collection_loops(self):
+    def test_initialized_locals_are_rejected_in_array_slice_loops(self):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
             convert('OPENQASM 3.0; array[int, 2] values = {1, 2}; '
-                    'for int i in values { int local = i; }')
+                    'for int i in values[0:1] { int local = i; }')
 
 
 class ExpandedForLocalIntLoweringTests(unittest.TestCase):
