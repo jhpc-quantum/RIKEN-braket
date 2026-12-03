@@ -26428,6 +26428,53 @@ class ExpandedForLocalIntLoweringTests(unittest.TestCase):
                 }}''')
 
 
+class SetForLocalIntLoweringTests(unittest.TestCase):
+    def test_constant_set_initializes_one_slot_in_source_order_including_duplicates(self):
+        lines = convert('''OPENQASM 3.0; int r = 0;
+            for int i in {3, 1, 3} { int value = i + 1; r += value; }''')
+        slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(slots), 1)
+        local = slots[0]
+        self.assertEqual(lines[lines.index('LET R1 := 0') + 1:], [
+            f'LET {local} := 4', f'LET R1 += {local}',
+            f'LET {local} := 2', f'LET R1 += {local}',
+            f'LET {local} := 4', f'LET R1 += {local}'])
+
+    def test_runtime_set_captures_every_element_before_initializing_any_local(self):
+        lines = convert('''OPENQASM 3.0; int i = 2; int later = 4; int r = 0;
+            for int i in {i, later, i} { int value = i; later = 99; r += value; }
+            r += i;''')
+        slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(slots), 1)
+        local = slots[0]
+        generated = lines[lines.index('LET R1 := 0') + 1:]
+        captures = [line.split() for line in generated[:3]]
+        self.assertEqual([fields[-1] for fields in captures], ['I1', 'LATER31', 'I1'])
+        capture_slots = [fields[1] for fields in captures]
+        self.assertEqual(len(set(capture_slots)), 3)
+        iterator = generated[3].split()[1]
+        self.assertNotIn(iterator, capture_slots)
+
+        offset = 3
+        for index, capture in enumerate(capture_slots):
+            body = [f'LET {iterator} := {capture}', f'LET {local} := {iterator}',
+                    'LET LATER31 := 99', f'LET R1 += {local}', f'@QASM2QCX_LOOP_0_NEXT_{index}']
+            self.assertEqual(generated[offset:offset + len(body)], body)
+            offset += len(body)
+        self.assertEqual(generated[offset:], ['@QASM2QCX_LOOP_0_END', 'LET R1 += I1'])
+
+    def test_set_initializer_output_counts_toward_expansion_limit(self):
+        for elements in ('{1, 1, 2}', '{last, last, 2}'):
+            source = f'OPENQASM 3.0; int last = 1; for int i in {elements} {{ int value = i; }}'
+            expected = convert(source)
+            with self.subTest(elements=elements):
+                with patch.object(qasm2qcx.QASM2QCXConverter, 'MAX_LOOP_OUTPUT_LINES', len(expected)):
+                    self.assertEqual(convert(source), expected)
+                with patch.object(qasm2qcx.QASM2QCXConverter, 'MAX_LOOP_OUTPUT_LINES', len(expected) - 1):
+                    with self.assertRaisesRegex(qasm2qcx.InvalidLoopRangeException, 'For-loop output exceeds'):
+                        convert(source)
+
+
 class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
         lines = convert('''OPENQASM 3.1; const int MATCH = 1; int x = 1; int r = 0;
