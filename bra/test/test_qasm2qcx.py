@@ -26297,6 +26297,28 @@ class WhileLocalIntLoweringTests(unittest.TestCase):
 
 
 class RuntimeForLocalIntLoweringTests(unittest.TestCase):
+    def test_discovery_can_revisit_a_resolved_local_declaration(self):
+        converter_type = qasm2qcx.QASM2QCXConverter
+        visit_declaration = converter_type.visit_ClassicalDeclaration
+        revisited = []
+
+        def visit_local_twice(converter, statement):
+            visit_declaration(converter, statement)
+            name = statement.identifier.name
+            if (converter._QASM2QCXConverter__is_initialization_process
+                    and name in converter._QASM2QCXConverter__local_int_types):
+                visit_declaration(converter, statement)
+                revisited.append(name)
+
+        with patch.object(converter_type, 'visit_ClassicalDeclaration', visit_local_twice):
+            lines = convert('''OPENQASM 3.0; int stop = 2; int r = 0;
+                for int i in [1:stop] { int value = i; r += value; }''')
+
+        self.assertEqual(len(revisited), 1)
+        slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(slots), 1)
+        self.assertEqual(sum(line.startswith(f'LET {slots[0]} := ') for line in lines), 1)
+
     def test_runtime_range_captures_outer_bound_then_initializes_local_from_iterator(self):
         lines = convert('''OPENQASM 3.0; int i = 1; int stop = 3; int r = 0;
             for int i in [i:stop] {
