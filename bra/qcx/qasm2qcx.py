@@ -5,6 +5,7 @@ import math
 import cmath
 import enum
 import dataclasses
+import copy
 import contextlib
 import ctypes
 import hashlib
@@ -942,9 +943,9 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
         self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
         for statement in program.statements:
             if isinstance(statement, ast.BranchingStatement):
-                self.visit(statement)
+                self.__visit_branch(statement)
 
-    def visit_BranchingStatement(self, statement: ast.BranchingStatement) -> None:
+    def __visit_branch(self, statement: ast.BranchingStatement) -> None:
         self.visit(statement.condition)
         for block in (statement.if_block, statement.else_block):
             scope: dict[str, ast.ClassicalDeclaration | None] = {}
@@ -965,6 +966,8 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                     elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                             ast.QuantumGateDefinition)):
                         raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
+                    elif isinstance(child, ast.BranchingStatement):
+                        self.__visit_branch(child)
                     else:
                         self.visit(child)
             finally:
@@ -980,6 +983,12 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
         finally:
             self.__scopes.pop()
 
+    def visit_CompoundStatement(self, block: ast.CompoundStatement) -> None:
+        for statement in block.statements:
+            if isinstance(statement, (ast.ClassicalDeclaration, ast.ConstantDeclaration)):
+                raise UnsupportedOpenQASMError('block-local declaration outside an if or else body')
+            self.visit(statement)
+
     def visit_Identifier(self, identifier: ast.Identifier) -> None:
         for scope in reversed(self.__scopes):
             if identifier.name in scope:
@@ -992,6 +1001,8 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
         for field in dataclasses.fields(node):
             if field.name == 'name' and isinstance(node, (ast.FunctionCall, ast.QuantumGate)):
                 continue  # A callee name is resolved separately from value operands.
+            if field.name == 'identifier' and isinstance(node, (ast.ClassicalDeclaration, ast.ConstantDeclaration)):
+                continue  # A declaration name is not a reference.
             self.__visit_value(getattr(node, field.name))
 
     def __visit_value(self, value: object) -> None:
@@ -1000,6 +1011,17 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
         elif isinstance(value, (list, tuple)):
             for element in value:
                 self.__visit_value(element)
+
+
+def _source_identifiers(value: object) -> Iterator[ast.Identifier]:
+    if isinstance(value, ast.Identifier):
+        yield value
+    elif isinstance(value, ast.QASMNode):
+        for field in dataclasses.fields(value):
+            yield from _source_identifiers(getattr(value, field.name))
+    elif isinstance(value, (list, tuple)):
+        for element in value:
+            yield from _source_identifiers(element)
 
 
 class QASM2QCXConverter(visitor.QASMVisitor):
@@ -1224,6 +1246,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__loop_iterations = 0
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
+        self.__source_program = qasm_ast_root
+        self.__local_int_types: dict[str, ast.IntType] = {}
+        self.__program_with_local_names = self.__rename_branch_local_ints(qasm_ast_root)
 
         self.__is_initialization_process = True
         self.visit(qasm_ast_root)
@@ -1291,7 +1316,40 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidLoopRangeException(
                 f'For-loop output exceeds {self.MAX_LOOP_OUTPUT_LINES} QCX lines')
 
+    def __rename_branch_local_ints(self, program: ast.Program) -> ast.Program:
+        resolver = _BranchLocalIntResolver(program)
+        if not resolver.declarations:
+            return program
+
+        identifiers = {id(identifier): identifier for identifier in _source_identifiers(program)}
+        occupied = {self.__capitalize_variable_name(identifier.name) for identifier in identifiers.values()}
+        replacements: dict[int, ast.Identifier] = {}
+        names: dict[int, str] = {}
+        next_index = 0
+        for declaration in resolver.declarations:
+            while True:
+                name = f'QASM2QCX_LOCAL_{next_index}_'
+                next_index += 1
+                storage = self.__capitalize_variable_name(name)
+                if storage not in occupied:
+                    break
+            names[id(declaration)] = name
+            self.__local_int_types[name] = declaration.type
+            replacements[id(declaration.identifier)] = copy.copy(declaration.identifier)
+            replacements[id(declaration.identifier)].name = name
+        for node_id, declaration in resolver.references.items():
+            identifier = copy.copy(identifiers[node_id])
+            identifier.name = names[id(declaration)]
+            replacements[node_id] = identifier
+        # Both conversion passes see the same bindings, and callers keep their AST.
+        return copy.deepcopy(program, replacements)
+
     def visit_Program(self, program: ast.Program) -> None:
+        if program is self.__source_program:
+            program = self.__program_with_local_names
+            if not self.__is_initialization_process:
+                for name, local_type in self.__local_int_types.items():
+                    self.__declare_classical_variable(local_type, self.__capitalize_variable_name(name))
         for statement in program.statements:
             self.visit(statement)
 
@@ -6226,6 +6284,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if self.__is_initialization_process:
             for block in (statement.if_block, statement.else_block):
                 for child_statement in block:
+                    if (isinstance(child_statement, ast.ClassicalDeclaration)
+                            and child_statement.identifier.name in self.__local_int_types):
+                        self.visit(child_statement)
+                        continue
                     if isinstance(
                             child_statement,
                             (ast.ClassicalDeclaration,
@@ -14193,8 +14255,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         num_elements = (
             self.__bit_register_source_sizes.get(statement.identifier.name, 1)
             if isinstance(variable_type, ast.BitType) else 1)
-        self.__declare_classical_variable(
-            variable_type, variable_name, num_elements)
+        if statement.identifier.name not in self.__local_int_types:
+            self.__declare_classical_variable(variable_type, variable_name, num_elements)
         if (isinstance(variable_type, ast.BitType)
                 and variable_type.size is not None):
             self.__sized_bit_variables.add(variable_name)

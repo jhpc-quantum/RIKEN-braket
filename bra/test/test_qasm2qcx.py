@@ -25992,6 +25992,56 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
                 self.resolve('if (false) {} else { ' + declaration + ' }')
 
 
+class BranchLocalIntLoweringTests(unittest.TestCase):
+    def test_storage_is_declared_before_dispatch_and_initialized_in_each_branch(self):
+        lines = convert('''OPENQASM 3.0; int x = 1; int result = 0;
+            if (x == 1) { int x = x; x += 2; result = x; }
+            else { int x = 4; result = x; }
+            result += x;''')
+        locals_ = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(locals_), 2)
+        then_local, else_local = locals_
+        self.assertNotEqual(then_local, else_local)
+        then_label = lines.index('@QASM2QCX_IF_0')
+        else_label = lines.index('@QASM2QCX_ELSE_0')
+        end_label = lines.index('@QASM2QCX_END_IF_0')
+        dispatch = lines.index('JUMPIF QASM2QCX_IF_0 X1 == 1')
+        self.assertLess(lines.index(f'VAR {then_local} INT'), dispatch)
+        self.assertLess(lines.index(f'VAR {else_local} INT'), dispatch)
+        self.assertEqual(lines[then_label + 1:else_label - 1], [
+            f'LET {then_local} := X1', f'LET {then_local} += 2', f'LET RESULT63 := {then_local}'])
+        self.assertEqual(lines[else_label + 1:end_label], [
+            f'LET {else_local} := 4', f'LET RESULT63 := {else_local}'])
+        self.assertEqual(lines[end_label + 1:], ['LET RESULT63 += X1'])
+
+    def test_direct_converter_keeps_the_caller_ast_and_avoids_source_name_collisions(self):
+        source = '''OPENQASM 3.0; int QASM2QCX_LOCAL_0_ = 8;
+            if (true) { int value; value = QASM2QCX_LOCAL_0_; }'''
+        program = qasm2qcx.openqasm3.parse(source)
+        declaration, assignment = program.statements[1].if_block
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        lines = list(converter)
+        self.assertIn('LET QASM2QCX_LOCAL_1_0 := QASM2QCX_LOCAL_0_0', lines)
+        self.assertEqual(declaration.identifier.name, 'value')
+        self.assertEqual(assignment.lvalue.name, 'value')
+        self.assertEqual(assignment.rvalue.name, 'QASM2QCX_LOCAL_0_')
+
+    def test_unbound_references_do_not_resolve_to_hidden_storage(self):
+        for source in (
+                'int result; if (true) { result = value; int value; }',
+                'if (true) { int value = value; }',
+                'int result; if (true) { int value; } else { result = value; }',
+                'int result; if (true) { int value; } result = value;',
+                'int result; if (true) { int value; result = QASM2QCX_LOCAL_0_; }'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_anonymous_block_declaration_inside_branch_is_rejected(self):
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+            convert('OPENQASM 3.1; int result; if (true) { { int x = 1; } result = x; }')
+
+
 class SwitchValidationFoundationTests(unittest.TestCase):
     def test_empty_loop_validates_nested_switches_without_evaluating_runtime_code(self):
         prefix = 'OPENQASM 3.1; int x = 0; array[int, 1] a = {0}; '
@@ -36988,9 +37038,9 @@ class BranchingTests(unittest.TestCase):
             ],
         )
 
-    def test_rejects_block_local_declarations(self) -> None:
+    def test_rejects_other_block_local_declarations(self) -> None:
         declarations = (
-            "int local = 1;",
+            "int[8] local = 1;",
             "const int local = 1;",
         )
 
