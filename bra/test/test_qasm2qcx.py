@@ -25933,12 +25933,11 @@ class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
 
 class BranchLocalIntResolutionTests(unittest.TestCase):
     @staticmethod
-    def resolve(source, *, switch_arms=False):
+    def resolve(source):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + source)
         converter = qasm2qcx.QASM2QCXConverter
         return program, qasm2qcx._BranchLocalIntResolver(
-            program, converter.default_gates_qcx_map, converter.stdgates_qcx_map,
-            resolve_switch_arms=switch_arms)
+            program, converter.default_gates_qcx_map, converter.stdgates_qcx_map)
 
     def test_nested_and_sibling_branches_have_separate_bindings(self):
         program, resolution = self.resolve('''int x = 1;
@@ -26004,7 +26003,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
                 default { int x = x; x += 30; }
             }
             x += 40;
-        }''', switch_arms=True)
+        }''')
         enclosing, switch, after_switch = program.statements[0].if_block
         for reference in (switch.target, switch.cases[0][0][0], switch.cases[1][0][0].lhs, after_switch.lvalue):
             self.assertIs(resolution.references[id(reference)], enclosing)
@@ -26028,7 +26027,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
             }
             default { result = local; }
         }
-        result = local;''', switch_arms=True)
+        result = local;''')
         switch, after_switch = program.statements
         arm_local, conditional, after_if = switch.cases[0][1].statements
         if_local, nested_switch, after_nested = conditional.if_block
@@ -26045,14 +26044,13 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
 
     def test_switch_arm_duplicate_names_are_rejected(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
-            self.resolve('switch (0) { case 0 { int local; int local; } }', switch_arms=True)
+            self.resolve('switch (0) { case 0 { int local; int local; } }')
 
     def test_switch_arm_declarations_under_loops_are_outside_the_resolved_subset(self):
         for loop in ('for int i in [0:1]', 'while (false)'):
             with self.subTest(loop=loop), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-                self.resolve('if (true) { ' + loop + ' { switch (0) { case 0 { int local; } } } }',
-                             switch_arms=True)
+                self.resolve('if (true) { ' + loop + ' { switch (0) { case 0 { int local; } } } }')
 
 
 class BranchLocalIntLoweringTests(unittest.TestCase):
@@ -26118,14 +26116,58 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
                 convert(f'OPENQASM 3.0; {prefix} if (true) {{ int {name}; }}')
         convert('OPENQASM 3.0; if (true) { int x; }')
 
-    def test_local_declarations_in_loop_bodies_and_switch_arms_are_rejected(self):
+    def test_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
                 'for int i in [0:1] { int local; }',
                 'while (true) { int local; }',
-                'switch (0) { case 0 { int local; } }'):
+                'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.1; ' + statement)
+
+
+class SwitchLocalIntLoweringTests(unittest.TestCase):
+    def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
+        lines = convert('''OPENQASM 3.1; const int MATCH = 1; int x = 1; int r = 0;
+            switch (x) {
+                case MATCH, 2 { int x = x; r = x; }
+                default { int x = 4; r = x; }
+            }
+            r += x;''')
+        case_local, default_local = [line.split()[1] for line in lines
+                                     if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertNotEqual(case_local, default_local)
+        case_label = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default_label = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        switch_end = lines.index('@QASM2QCX_SWITCH_0_END')
+        comparisons = [line for line in lines if line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_0 ')]
+        self.assertEqual([line.split()[-1] for line in comparisons], ['1', '2'])
+        self.assertLess(lines.index(f'VAR {case_local} INT'), lines.index(comparisons[0]))
+        self.assertLess(lines.index(f'VAR {default_local} INT'), lines.index(comparisons[0]))
+        self.assertEqual(lines[case_label + 1:default_label - 1],
+                         [f'LET {case_local} := X1', f'LET R1 := {case_local}'])
+        self.assertEqual(lines[default_label + 1:switch_end],
+                         [f'LET {default_local} := 4', f'LET R1 := {default_local}'])
+        self.assertEqual(lines[switch_end + 1:], ['LET R1 += X1'])
+
+    def test_switch_selector_and_arm_initializer_can_read_an_enclosing_local(self):
+        lines = convert('''OPENQASM 3.1; int r = 0;
+            if (true) {
+                int x = 1;
+                switch (x) { case 1 { int x = x; r = x; } }
+                r += x;
+            }''')
+        enclosing, arm_local = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        comparison = next(line for line in lines if line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_0 '))
+        snapshot = comparison.split()[2]
+        self.assertIn(f'LET {snapshot} := {enclosing}', lines)
+        self.assertIn(f'LET {arm_local} := {enclosing}', lines)
+        self.assertIn(f'LET R1 := {arm_local}', lines)
+        self.assertIn(f'LET R1 += {enclosing}', lines)
+
+    def test_switch_with_a_local_still_requires_the_3_1_header(self):
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'OPENQASM 3.1'):
+            convert('OPENQASM 3.0; switch (0) { case 0 { int local; } }')
 
 
 class SwitchValidationFoundationTests(unittest.TestCase):

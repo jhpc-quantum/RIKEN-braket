@@ -934,20 +934,24 @@ class _DiagonalFixedGateAnalysis:
     classification: str
 
 
+def _validate_switch_version(version: str | None) -> None:
+    parts = version.split('.') if isinstance(version, str) else []
+    if (len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts)
+            or tuple(map(int, parts)) != (3, 1)):
+        raise UnsupportedOpenQASMError('switch requires an OPENQASM 3.1 header')
+
+
 class _BranchLocalIntResolver(visitor.QASMVisitor):
     """Record which branch-local declaration each source identifier refers to."""
 
-    def __init__(
-            self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str], *,
-            resolve_switch_arms: bool = False) -> None:
+    def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
         self.declarations: list[ast.ClassicalDeclaration] = []
         self.references: dict[int, ast.ClassicalDeclaration] = {}
         self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
         self.__visible_gates = set(default_gates)
-        self.__scoped_statements = ((ast.BranchingStatement, ast.SwitchStatement) if resolve_switch_arms
-                                    else (ast.BranchingStatement,))
+        self.__program_version = program.version
         for statement in program.statements:
-            if isinstance(statement, self.__scoped_statements):
+            if isinstance(statement, (ast.BranchingStatement, ast.SwitchStatement)):
                 self.__visit_scoped_statement(statement)
             elif isinstance(statement, ast.QuantumGateDefinition):
                 self.__visible_gates.add(statement.name.name)
@@ -961,6 +965,7 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
             self.__visit_block(statement.else_block)
             return
 
+        _validate_switch_version(self.__program_version)
         self.visit(statement.target)
         for labels, _ in statement.cases:
             self.__visit_value(labels)
@@ -987,7 +992,7 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
                     raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
-                elif isinstance(child, self.__scoped_statements):
+                elif isinstance(child, (ast.BranchingStatement, ast.SwitchStatement)):
                     self.__visit_scoped_statement(child)
                 else:
                     self.visit(child)
@@ -1007,7 +1012,7 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
     def visit_CompoundStatement(self, block: ast.CompoundStatement) -> None:
         for statement in block.statements:
             if isinstance(statement, (ast.ClassicalDeclaration, ast.ConstantDeclaration)):
-                raise UnsupportedOpenQASMError('block-local declaration outside an if or else body')
+                raise UnsupportedOpenQASMError('block-local declaration outside a supported conditional body')
             self.visit(statement)
 
     def visit_Identifier(self, identifier: ast.Identifier) -> None:
@@ -8949,11 +8954,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, statement: ast.SwitchStatement,
             iterators: set[str] | dict[str, ValueType] | None = None) -> tuple[tuple[int, ...], ...]:
         """Validate the initial INT switch subset without emitting instructions."""
-        version = self.__program_version
-        parts = version.split('.') if isinstance(version, str) else []
-        if (len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts)
-                or tuple(map(int, parts)) != (3, 1)):
-            raise UnsupportedOpenQASMError('switch requires an OPENQASM 3.1 header')
+        _validate_switch_version(self.__program_version)
         if not statement.cases:
             raise InvalidDeclarationException('switch requires at least one case')
         target_type, _ = self.__loop_expression_info(statement.target, iterators)
@@ -8999,9 +9000,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
 
-    @staticmethod
-    def __validate_switch_case_declarations(block: ast.CompoundStatement) -> None:
+    def __validate_switch_case_declarations(self, block: ast.CompoundStatement) -> None:
         for child in block.statements:
+            if (isinstance(child, ast.ClassicalDeclaration)
+                    and child.identifier.name in self.__local_int_types):
+                continue
             if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
                                   ast.QubitDeclaration, ast.QuantumGateDefinition)):
                 raise UnsupportedOpenQASMError('block-local declaration in switch case')
