@@ -213,7 +213,8 @@ The converter currently covers:
 - integer-set `for` loops with runtime-valued elements captured at loop entry
   and [initialized local `int` declarations](#integer-set-for-local-integers);
 - runtime iteration over one-dimensional `int`, `uint`, `float`, `bool`, and
-  `complex` arrays;
+  `complex` arrays, with [initialized local `int` declarations](#integer-array-for-local-integers)
+  in whole `int` array loops;
 - runtime iteration over mutable bit registers with scalar `bit` iterators;
 - unrolled iteration over named constant bit registers with scalar `bit` iterators;
 - scalar-bit iteration over static selections and runtime sets/ranges on named
@@ -261,8 +262,9 @@ subset covers declarations directly in `if`, `else`, `case`, and `default`
 bodies, including nested conditionals. For scopes inside loops, see
 [while-local integers](#while-local-integers),
 [expanded-range for-local integers](#expanded-range-for-local-integers),
-[runtime-range for-local integers](#runtime-range-for-local-integers), and
-[integer-set for-local integers](#integer-set-for-local-integers).
+[runtime-range for-local integers](#runtime-range-for-local-integers),
+[integer-set for-local integers](#integer-set-for-local-integers), and
+[integer-array for-local integers](#integer-array-for-local-integers).
 Declarations in anonymous blocks are outside this subset.
 
 ### Switch statements
@@ -8474,8 +8476,9 @@ A compile-time-expanded integer-range `for` body can declare mutable, unsized
 `int` variables with explicit initializers. The same scope rules apply in
 supported nested bodies. An initializer can read the current iterator value.
 A declaration directly in the loop body cannot reuse the iterator's name, but
-an inner scope can shadow it. Declarations in collection iteration are
-outside this subset, including declarations in loops nested within them.
+an inner scope can shadow it. Among collection loops, only
+[whole integer-array loops](#integer-array-for-local-integers) support local
+declarations, including declarations in loops nested within them.
 
 Each source declaration has one QCX `INT` slot. The converter emits its
 initializer at the declaration site in each generated iteration. An empty
@@ -8733,8 +8736,8 @@ variables with explicit initializers. This also applies in supported
 conditional and loop bodies nested within the range body. Declarations inside
 expanded integer ranges follow the
 [expanded-range rules](#expanded-range-for-local-integers).
-Collection iteration is outside this subset, including declarations in loops
-nested within it.
+Among collection loops, only [whole integer-array loops](#integer-array-for-local-integers)
+support local declarations, including declarations in loops nested within them.
 
 The bounds and step use the enclosing scope. The iterator is visible inside
 the body and may be read by initializers. A declaration directly in the body
@@ -8861,8 +8864,12 @@ OPENQASM 3.0;
 array[int, 3] values = {1, 3, 5};
 int total = 0;
 for int value in values {
-    total += value;
-    values[1] = 10;
+    int contribution = value;
+    if (value == 1) {
+        values[0] = 100;
+        values[1] = 10;
+    }
+    total += contribution;
 }
 // total is 16: the visited values are 1, 10, 5.
 ```
@@ -8909,6 +8916,22 @@ instructions. Unsigned-integer-array, floating-point-array, Boolean-array,
 complex-array, angle-array, and bit-register iteration are described below.
 Iteration over unsupported array types, aliases, or arbitrary array expressions
 remains unsupported. Static and runtime slice iteration are described below.
+
+### Integer-array for-local integers
+
+A `for int` body over a named whole one-dimensional `int` array can declare
+mutable, unsized `int` variables with explicit initializers. The source array
+is resolved in the enclosing scope. A declaration directly in the body
+cannot redeclare the iterator, but a nested scope can shadow it.
+
+The converter allocates one QCX `INT` slot per local and evaluates its
+initializer each time execution reaches the declaration. An initializer can
+read the copied iterator value. In the example above, the write to the
+current element leaves both the iterator and `contribution` intact, and the
+write to the next element changes the value read on the next iteration.
+A `break` or `continue` before the declaration skips initialization.
+Array slices, other array element types, bit-register iteration, and locals
+without initializers are outside this subset.
 
 ## Static array-slice for loops
 
@@ -10093,9 +10116,10 @@ A `while` body can declare mutable, unsized `int` variables with explicit
 initializers. The same rules apply in nested `while`, `if`, `else`,
 `case`, and `default` bodies inside it. When the `while` is nested in a
 `for`, the [expanded-range](#expanded-range-for-local-integers),
-[runtime-range](#runtime-range-for-local-integers), and
-[integer-set](#integer-set-for-local-integers) rules determine whether local
-declarations are supported.
+[runtime-range](#runtime-range-for-local-integers),
+[integer-set](#integer-set-for-local-integers), and
+[integer-array](#integer-array-for-local-integers) rules determine whether
+local declarations are supported.
 
 The loop condition uses the enclosing scope. Each local enters scope after
 its initializer. A local can shadow an enclosing variable, which becomes
@@ -11395,6 +11419,8 @@ initializers, static, runtime, and negative element indices, compound assignment
 live reads versus set snapshots, dimension-constant shadowing, repeated entry,
 mixed nesting, measurement-controlled transfers, gate parameters, skipped and
 executed zero-divisor operations, temporary reuse, and QCX integer endpoints.
+Local declaration cases check repeated initialization from live element reads,
+iterator shadowing, and errors in reached and skipped initializers.
 Mutation and position-based `break`/`continue` results are checked against
 explicit Python reference loops. Unit tests additionally cover invalid sizes,
 indices and initializers, unsupported array operations, singleton arrays,
