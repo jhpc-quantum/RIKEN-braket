@@ -26041,6 +26041,19 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
             convert('OPENQASM 3.1; int result; if (true) { { int x = 1; } result = x; }')
 
+    def test_duplicate_local_is_rejected_even_in_an_unreached_branch(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            convert('OPENQASM 3.0; if (false) { int local; int local; }')
+
+    def test_local_declarations_in_loop_bodies_and_switch_arms_are_rejected(self):
+        for statement in (
+                'for int i in [0:1] { int local; }',
+                'while (true) { int local; }',
+                'switch (0) { case 0 { int local; } }'):
+            with self.subTest(statement=statement), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert('OPENQASM 3.1; ' + statement)
+
 
 class SwitchValidationFoundationTests(unittest.TestCase):
     def test_empty_loop_validates_nested_switches_without_evaluating_runtime_code(self):
