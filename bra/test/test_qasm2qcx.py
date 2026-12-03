@@ -25935,7 +25935,9 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
     @staticmethod
     def resolve(source):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + source)
-        return program, qasm2qcx._BranchLocalIntResolver(program)
+        converter = qasm2qcx.QASM2QCXConverter
+        return program, qasm2qcx._BranchLocalIntResolver(
+            program, converter.default_gates_qcx_map, converter.stdgates_qcx_map)
 
     def test_nested_and_sibling_branches_have_separate_bindings(self):
         program, resolution = self.resolve('''int x = 1;
@@ -26044,6 +26046,16 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
     def test_duplicate_local_is_rejected_even_in_an_unreached_branch(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             convert('OPENQASM 3.0; if (false) { int local; int local; }')
+
+    def test_local_declaration_cannot_shadow_a_visible_gate(self):
+        for prefix, name in (
+                ('', 'U'),
+                ('include "stdgates.inc";', 'x'),
+                ('gate custom q { U(0, 0, 0) q; }', 'custom')):
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    qasm2qcx.DuplicateIdentifierException, rf'Identifier {name} '):
+                convert(f'OPENQASM 3.0; {prefix} if (true) {{ int {name}; }}')
+        convert('OPENQASM 3.0; if (true) { int x; }')
 
     def test_local_declarations_in_loop_bodies_and_switch_arms_are_rejected(self):
         for statement in (

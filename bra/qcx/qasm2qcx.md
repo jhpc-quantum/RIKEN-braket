@@ -199,7 +199,7 @@ The converter currently covers:
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
 - `if`, `else if`, and `else` control flow with comparisons and logical
-  conditions;
+  conditions and [branch-local `int` declarations](#branch-local-integers);
 - [OpenQASM 3.1 `switch` statements](#switch-statements) with native signed
   integer selectors;
 - compile-time unrolling of constant integer-range and integer-set `for` loops,
@@ -226,6 +226,35 @@ unenforced; signed expressions have the explicit restrictions documented below.
 Mutable OpenQASM `bit` values are represented by QCX `INT` variables whose elements
 are restricted to zero or one by the converter. A measurement is emitted as a
 QCX `M` operation followed immediately by assignment from `:OUTCOME`.
+
+### Branch-local integers
+
+An `if` or `else` body can declare mutable, unsized `int` variables. Each
+body has a separate scope, including nested conditionals. A declaration becomes
+visible after its initializer. It may shadow an enclosing variable, and
+sibling branches may reuse the same name. Duplicate declarations in one scope
+and declarations that shadow a visible gate are rejected.
+
+```qasm
+OPENQASM 3.0;
+int x = 4;
+int result = 0;
+if (x > 0) {
+  int x = x + 1;   // The initializer reads the outer x.
+  result = x;     // result becomes 5.
+} else {
+  int x = 0;
+  result = x;
+}
+result += x;      // The outer x is still 4, so result becomes 9.
+```
+
+The converter allocates a separate QCX `INT` for each local before dispatch.
+An initializer runs only when execution reaches its declaration. The supported
+subset covers declarations directly in top-level conditional bodies and in
+conditional bodies nested within them. Declare other types and constants
+outside these bodies. Declarations within loops, switch arms, and anonymous
+blocks are outside this subset.
 
 ### Switch statements
 
@@ -8292,9 +8321,8 @@ operators are supported as described above; Boolean bitwise operands require
 an explicit cast.
 Direct integer, floating-point, or complex conditions are also
 rejected; use a supported explicit comparison instead for integer and
-floating-point values. Variables used by a branch must be declared outside it;
-general block-local declarations are not yet supported. The scoped iteration
-variables described below are an exception.
+floating-point values. See [branch-local integers](#branch-local-integers)
+for the declarations supported in conditional bodies.
 
 ## Constant for loops
 
@@ -11682,6 +11710,9 @@ Set-loop coverage includes nonmonotonic and repeated values, constants and casts
 outer-dependent elements, mixed nesting, and Python reference checks for
 transfers by iterator value or runtime iteration position.
 
+`bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
+restoration, and runtime initializer errors in reached and skipped branches.
+
 `bra/test/qasm2qcx_while_loop_numerical.py` verifies runtime condition
 reevaluation, zero and multiple iterations, logical short-circuiting,
 measurement-controlled termination and transfers, mixed nested loops, iterator
@@ -11824,6 +11855,7 @@ python3 bra/test/qasm2qcx_integer_remainder_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_integer_power_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_negation_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_for_loop_numerical.py --bra bra/bin/bra
+python3 bra/test/qasm2qcx_branch_local_int_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_while_loop_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_runtime_for_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_runtime_step_numerical.py --bra bra/bin/bra

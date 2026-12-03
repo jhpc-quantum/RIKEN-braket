@@ -937,13 +937,18 @@ class _DiagonalFixedGateAnalysis:
 class _BranchLocalIntResolver(visitor.QASMVisitor):
     """Record which branch-local declaration each source identifier refers to."""
 
-    def __init__(self, program: ast.Program) -> None:
+    def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
         self.declarations: list[ast.ClassicalDeclaration] = []
         self.references: dict[int, ast.ClassicalDeclaration] = {}
         self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
+        self.__visible_gates = set(default_gates)
         for statement in program.statements:
             if isinstance(statement, ast.BranchingStatement):
                 self.__visit_branch(statement)
+            elif isinstance(statement, ast.QuantumGateDefinition):
+                self.__visible_gates.add(statement.name.name)
+            elif isinstance(statement, ast.Include) and statement.filename == 'stdgates.inc':
+                self.__visible_gates.update(stdgates)
 
     def __visit_branch(self, statement: ast.BranchingStatement) -> None:
         self.visit(statement.condition)
@@ -954,7 +959,7 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                 for child in block:
                     if isinstance(child, ast.ClassicalDeclaration):
                         name = child.identifier.name
-                        if name in scope:
+                        if name in scope or name in self.__visible_gates:
                             raise DuplicateIdentifierException(name)
                         if not isinstance(child.type, ast.IntType) or child.type.size is not None:
                             raise UnsupportedOpenQASMError(
@@ -1317,7 +1322,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 f'For-loop output exceeds {self.MAX_LOOP_OUTPUT_LINES} QCX lines')
 
     def __rename_branch_local_ints(self, program: ast.Program) -> ast.Program:
-        resolver = _BranchLocalIntResolver(program)
+        resolver = _BranchLocalIntResolver(program, self.default_gates_qcx_map, self.stdgates_qcx_map)
         if not resolver.declarations:
             return program
 
