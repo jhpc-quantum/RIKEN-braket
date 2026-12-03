@@ -25993,6 +25993,65 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
                     qasm2qcx.UnsupportedOpenQASMError, 'requires mutable unsized int'):
                 self.resolve('if (false) {} else { ' + declaration + ' }')
 
+    def test_switch_dispatch_names_resolve_before_entering_any_arm(self):
+        # Type and constant-expression checks are separate from binding resolution.
+        program, resolution = self.resolve('''if (true) {
+            int x = 1;
+            switch (x) {
+                case x, 2 { int x = x; x += 10; }
+                case x + 3 { int x = x; x += 20; }
+                default { int x = x; x += 30; }
+            }
+            x += 40;
+        }''')
+        enclosing, switch, after_switch = program.statements[0].if_block
+        for reference in (switch.target, switch.cases[0][0][0], switch.cases[1][0][0].lhs, after_switch.lvalue):
+            self.assertIs(resolution.references[id(reference)], enclosing)
+        arms = [block for _, block in switch.cases] + [switch.default]
+        self.assertEqual(resolution.declarations, [enclosing] + [arm.statements[0] for arm in arms])
+        for arm in arms:
+            declaration, assignment = arm.statements
+            self.assertIs(resolution.references[id(declaration.init_expression)], enclosing)
+            self.assertIs(resolution.references[id(assignment.lvalue)], declaration)
+
+    def test_nested_conditionals_and_switches_inherit_the_current_arm_scope(self):
+        program, resolution = self.resolve('''switch (0) {
+            case 0 {
+                int local = 1;
+                if (local == 1) {
+                    int local = local + 1;
+                    switch (local) { case 2 { int local = local; result = local; } }
+                    result = local;
+                }
+                result = local;
+            }
+            default { result = local; }
+        }
+        result = local;''')
+        switch, after_switch = program.statements
+        arm_local, conditional, after_if = switch.cases[0][1].statements
+        if_local, nested_switch, after_nested = conditional.if_block
+        nested_local, assignment = nested_switch.cases[0][1].statements
+        self.assertEqual(resolution.declarations, [arm_local, if_local, nested_local])
+        for reference, declaration in (
+                (conditional.condition.lhs, arm_local), (if_local.init_expression.lhs, arm_local),
+                (nested_switch.target, if_local), (nested_local.init_expression, if_local),
+                (assignment.rvalue, nested_local), (after_nested.rvalue, if_local),
+                (after_if.rvalue, arm_local)):
+            self.assertIs(resolution.references[id(reference)], declaration)
+        self.assertNotIn(id(switch.default.statements[0].rvalue), resolution.references)
+        self.assertNotIn(id(after_switch.rvalue), resolution.references)
+
+    def test_switch_arm_duplicate_names_are_rejected(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            self.resolve('switch (0) { case 0 { int local; int local; } }')
+
+    def test_switch_arm_declarations_under_loops_are_outside_the_resolved_subset(self):
+        for loop in ('for int i in [0:1]', 'while (false)'):
+            with self.subTest(loop=loop), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                self.resolve('if (true) { ' + loop + ' { switch (0) { case 0 { int local; } } } }')
+
 
 class BranchLocalIntLoweringTests(unittest.TestCase):
     def test_storage_is_declared_before_dispatch_and_initialized_in_each_branch(self):
@@ -26057,14 +26116,85 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
                 convert(f'OPENQASM 3.0; {prefix} if (true) {{ int {name}; }}')
         convert('OPENQASM 3.0; if (true) { int x; }')
 
-    def test_local_declarations_in_loop_bodies_and_switch_arms_are_rejected(self):
+    def test_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
                 'for int i in [0:1] { int local; }',
                 'while (true) { int local; }',
-                'switch (0) { case 0 { int local; } }'):
+                'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.1; ' + statement)
+
+
+class SwitchLocalIntLoweringTests(unittest.TestCase):
+    def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
+        lines = convert('''OPENQASM 3.1; const int MATCH = 1; int x = 1; int r = 0;
+            switch (x) {
+                case MATCH, 2 { int x = x; r = x; }
+                default { int x = 4; r = x; }
+            }
+            r += x;''')
+        case_local, default_local = [line.split()[1] for line in lines
+                                     if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertNotEqual(case_local, default_local)
+        case_label = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default_label = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        switch_end = lines.index('@QASM2QCX_SWITCH_0_END')
+        comparisons = [line for line in lines if line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_0 ')]
+        self.assertEqual([line.split()[-1] for line in comparisons], ['1', '2'])
+        self.assertLess(lines.index(f'VAR {case_local} INT'), lines.index(comparisons[0]))
+        self.assertLess(lines.index(f'VAR {default_local} INT'), lines.index(comparisons[0]))
+        self.assertEqual(lines[case_label + 1:default_label - 1],
+                         [f'LET {case_local} := X1', f'LET R1 := {case_local}'])
+        self.assertEqual(lines[default_label + 1:switch_end],
+                         [f'LET {default_local} := 4', f'LET R1 := {default_local}'])
+        self.assertEqual(lines[switch_end + 1:], ['LET R1 += X1'])
+
+    def test_switch_selector_and_arm_initializer_can_read_an_enclosing_local(self):
+        lines = convert('''OPENQASM 3.1; int r = 0;
+            if (true) {
+                int x = 1;
+                switch (x) { case 1 { int x = x; r = x; } }
+                r += x;
+            }''')
+        enclosing, arm_local = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        comparison = next(line for line in lines if line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_0 '))
+        snapshot = comparison.split()[2]
+        self.assertIn(f'LET {snapshot} := {enclosing}', lines)
+        self.assertIn(f'LET {arm_local} := {enclosing}', lines)
+        self.assertIn(f'LET R1 := {arm_local}', lines)
+        self.assertIn(f'LET R1 += {enclosing}', lines)
+
+    def test_switch_with_a_local_still_requires_the_3_1_header(self):
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'OPENQASM 3.1'):
+            convert('OPENQASM 3.0; switch (0) { case 0 { int local; } }')
+
+    def test_case_labels_use_enclosing_bindings(self):
+        lines = convert('''OPENQASM 3.1; const int MATCH = 2;
+            switch (2) { case 1 { int MATCH = 3; } case MATCH { int MATCH = 4; } }''')
+        self.assertTrue(any(line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_1 ')
+                            and line.endswith(' == 2') for line in lines))
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'case label requires a constant native INT'):
+            convert('''OPENQASM 3.1; const int MATCH = 2;
+                switch (2) { case MATCH { int MATCH = 3; switch (3) { case MATCH {} } } }''')
+
+    def test_switch_arm_locals_cannot_be_read_before_declaration_or_outside_the_arm(self):
+        for source in (
+                'switch (0) { case 0 { r = local; int local; } }',
+                'switch (0) { case 0 { int local = local; } }',
+                'switch (0) { case 0 { int local; } case 1 { r = local; } }',
+                'switch (0) { case 0 { int local; } default { r = local; } }',
+                'switch (0) { case 0 {} default { int local; } } r = local;'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.1; int r; ' + source)
+
+    def test_invalid_arm_declarations_are_rejected_even_when_unreached(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            convert('OPENQASM 3.1; switch (0) { case 0 {} default { int local; int local; } }')
+        for declaration in ('int[8] local;', 'float local;', 'const int local = 1;'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert('OPENQASM 3.1; switch (0) { case 0 {} default { ' + declaration + ' } }')
 
 
 class SwitchValidationFoundationTests(unittest.TestCase):
