@@ -1130,6 +1130,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__declared_quantum_registers: set[str] = set()
         self.__amplitude_indices: list[int] | None = None
         self.__branch_index: int = 0
+        self.__switch_index: int = 0
         self.__array_index: int = 0
         self.__register_shift_index: int = 0
         self.__register_equality_index: int = 0
@@ -1153,6 +1154,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_depth = 0
         self.__loop_iterations = 0
         self.__expanded_loop_statements = 0
+        self.__program_version = qasm_ast_root.version
 
         self.__is_initialization_process = True
         self.visit(qasm_ast_root)
@@ -6905,6 +6907,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                      ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
                      ast.BreakStatement, ast.ContinueStatement)
         for child in statements:
+            if isinstance(child, ast.SwitchStatement):
+                self.__validate_switch_statement(child, iterators)
+                for block in self.__switch_blocks(child):
+                    self.__validate_loop_syntax(block)
+                    self.__validate_loop_body(block.statements, iterators)
+                continue
             if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
                                   ast.QubitDeclaration)):
                 raise UnsupportedOpenQASMError('block-local declaration')
@@ -7208,6 +7216,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         # Nested for bodies need their own typed iterator scope and are checked
         # by __validate_loop_body. Never invent values for an empty loop.
+        if isinstance(node, ast.SwitchStatement):
+            return  # The loop body validator checks the controller and each arm.
         if isinstance(node, ast.ForInLoop):
             if (self.__runtime_array_slice_loop_info(node.set_declaration, node.type, iterators) is None
                     and self.__static_array_slice_loop_info(node.set_declaration, node.type, iterators) is None
@@ -7386,6 +7396,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if isinstance(child, ast.BranchingStatement) and (
                     self.__loop_has_control(child.if_block)
                     or self.__loop_has_control(child.else_block)):
+                return True
+            if isinstance(child, ast.SwitchStatement) and any(
+                    self.__loop_has_control(block.statements) for block in self.__switch_blocks(child)):
                 return True
         return False
 
@@ -8780,8 +8793,121 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if self.__inside_expanded_loop():
                 self.__check_loop_output_limit()
 
+    def __validate_switch_statement(
+            self, statement: ast.SwitchStatement,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> tuple[tuple[int, ...], ...]:
+        """Validate the initial INT switch subset without emitting instructions."""
+        version = self.__program_version
+        parts = version.split('.') if isinstance(version, str) else []
+        if (len(parts) != 2 or not all(part.isascii() and part.isdigit() for part in parts)
+                or tuple(map(int, parts)) != (3, 1)):
+            raise UnsupportedOpenQASMError('switch requires an OPENQASM 3.1 header')
+        if not statement.cases:
+            raise InvalidDeclarationException('switch requires at least one case')
+        target_type, _ = self.__loop_expression_info(statement.target, iterators)
+        if target_type != ValueType.INT or not self.__native_signed_operand(statement.target, iterators):
+            raise UnsupportedOpenQASMError('switch controller requires native INT')
+        self.__validate_bitwise_indices(statement.target, iterators)
+
+        iterator_names = set(iterators or ()) | {name for scope in self.__loop_bindings for name in scope}
+        seen: set[int] = set()
+        cases: list[tuple[int, ...]] = []
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        try:
+            for labels, block in statement.cases:
+                if not labels:
+                    raise InvalidDeclarationException('switch case requires at least one label')
+                values: list[int] = []
+                for label in labels:
+                    if self.__loop_bound_names(label) & iterator_names:
+                        raise UnsupportedOpenQASMError('switch case label cannot depend on a loop iterator')
+                    value_type, runtime = self.__loop_expression_info(label, iterators)
+                    if runtime or value_type != ValueType.INT or not self.__native_signed_operand(label, iterators):
+                        raise UnsupportedOpenQASMError('switch case label requires a constant native INT')
+                    self.__expression_kind = ExpressionKind.CONST_ARITHMETIC
+                    self.__value = self.__value_type = self.__value_kind = None
+                    self.__evaluate_constant = True
+                    self.visit(label)
+                    if self.__value_type != ValueType.INT or self.__value_kind != ValueKind.LITERAL:
+                        raise UnsupportedOpenQASMError('switch case label requires a constant native INT')
+                    value = int(self.__value)
+                    if not self.QCX_INT_MIN <= value <= self.QCX_INT_MAX:
+                        raise InvalidDeclarationException('switch case label outside native INT range')
+                    if value in seen:
+                        raise InvalidDeclarationException('duplicate switch case label')
+                    seen.add(value)
+                    values.append(value)
+                cases.append(tuple(values))
+                self.__validate_switch_case_declarations(block)
+            if statement.default is not None:
+                self.__validate_switch_case_declarations(statement.default)
+            return tuple(cases)
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
+
+    @staticmethod
+    def __validate_switch_case_declarations(block: ast.CompoundStatement) -> None:
+        for child in block.statements:
+            if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
+                                  ast.QubitDeclaration, ast.QuantumGateDefinition)):
+                raise UnsupportedOpenQASMError('block-local declaration in switch case')
+
     def visit_SwitchStatement(self, statement: ast.SwitchStatement) -> None:
-        raise UnsupportedOpenQASMError('switch statement')
+        cases = self.__validate_switch_statement(statement)
+        if self.__is_initialization_process:
+            for block in self.__switch_blocks(statement):
+                for child in block.statements:
+                    self.visit(child)
+            return
+
+        previous_used = self.__used_temporary_variables.copy()
+        previous_declarations = self.__declared_temporary_variables.copy()
+        index = self.__switch_index
+        self.__switch_index += 1
+        prefix = f'QASM2QCX_SWITCH_{index}'
+        end = prefix + '_END'
+        self.__branch_depth += 1
+        try:
+            value, value_type, value_kind = self.__condition_operand(statement.target)
+            if value_type != ValueType.INT:
+                raise UnsupportedOpenQASMError('switch controller requires native INT')
+            snapshot = self.__add_new_temporary_variable(ValueType.INT)
+            self.__qcx_lines.append(f'LET {snapshot} := {value}')
+            if value_kind == ValueKind.TEMPORARY:
+                self.__release_temporary_variable(str(value))
+            for case_index, labels in enumerate(cases):
+                for label in labels:
+                    self.__qcx_lines.append(f'JUMPIF {prefix}_CASE_{case_index} {snapshot} == {label}')
+            default_label = prefix + '_DEFAULT' if statement.default is not None else end
+            self.__qcx_lines.append(f'JUMP {default_label}')
+            self.__release_temporary_variable(snapshot)
+            for case_index, (_, block) in enumerate(statement.cases):
+                self.__qcx_lines.append(f'@{prefix}_CASE_{case_index}')
+                for child in block.statements:
+                    self.visit(child)
+                self.__qcx_lines.append(f'JUMP {end}')
+            if statement.default is not None:
+                self.__qcx_lines.append(f'@{default_label}')
+                for child in statement.default.statements:
+                    self.visit(child)
+            self.__qcx_lines.append(f'@{end}')
+            if self.__inside_expanded_loop():
+                self.__check_loop_output_limit()
+        finally:
+            self.__branch_depth -= 1
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
+        if self.__branch_depth == 0:
+            self.__hoist_temporary_declarations(previous_declarations)
+
+    @staticmethod
+    def __switch_blocks(statement: ast.SwitchStatement) -> Iterator[ast.CompoundStatement]:
+        for _, block in statement.cases:
+            yield block
+        if statement.default is not None:
+            yield statement.default
 
     def visit_ExpressionStatement(self, statement: ast.ExpressionStatement) -> None:
         raise UnsupportedOpenQASMError('expression statement')

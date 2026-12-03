@@ -25931,6 +25931,121 @@ class NativeConstantArithmeticBoundaryTests(unittest.TestCase):
         self.assertIn('LET U1 := 0', lines)
 
 
+class SwitchValidationFoundationTests(unittest.TestCase):
+    def test_empty_loop_validates_nested_switches_without_evaluating_runtime_code(self):
+        prefix = 'OPENQASM 3.1; int x = 0; array[int, 1] a = {0}; '
+        lines = convert(prefix + '''for int i in [1:0] {
+            switch(i) { case 0 { switch(1 / x) { case 0 { x = 1 / x; } } } }
+        }''')
+        self.assertFalse(any('QASM2QCX_SWITCH' in line or ' /=' in line for line in lines))
+        for body, diagnostic in (
+                ('switch(i) { case i {} }', 'cannot depend on a loop iterator'),
+                ('switch(a[1.5]) { case 0 {} }', 'index must be an integer'),
+                ('switch(i) { case 0 { switch(x) { case 1, 1 {} } } }', 'duplicate switch case label'),
+                ('switch(i) { case 0 {} default { int local; } }', 'block-local declaration')):
+            with self.subTest(body=body), self.assertRaisesRegex(qasm2qcx.QASM2QCXError, diagnostic):
+                convert(prefix + 'for int i in [1:0] { ' + body + ' }')
+
+    @staticmethod
+    def converter(version='3.1'):
+        program = qasm2qcx.openqasm3.parse(f'OPENQASM {version}; const int A = 1; int x = 0;')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        return converter
+
+    @staticmethod
+    def statement(body):
+        return qasm2qcx.openqasm3.parse('OPENQASM 3.1; switch (x) { ' + body + ' }').statements[0]
+
+    def test_validation_resolves_labels_and_restores_state(self) -> None:
+        c = self.converter()
+        fields = ('__expression_kind', '__value', '__value_type', '__value_kind', '__evaluate_constant')
+        before = tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields)
+        info = c._QASM2QCXConverter__validate_switch_statement(
+            self.statement('case A, -2 {} case A + 2 {} default {}'))
+        self.assertEqual(info, ((1, -2), (3,)))
+        self.assertEqual(tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields), before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_header_policy_does_not_change_programs_without_switch(self) -> None:
+        for header in ('', 'OPENQASM 3;', 'OPENQASM 3.0;', 'OPENQASM 3.2;'):
+            with self.subTest(header=header):
+                self.assertIn('LET X1 := 1', convert(header + ' int x = 1;'))
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'OPENQASM 3.1'):
+                    convert(header + ' int x = 1; switch(x) { case 1 {} }')
+
+    def test_switch_dispatch_captures_controller_once_and_does_not_fall_through(self) -> None:
+        lines = convert('''OPENQASM 3.1; int x = 1; int y = 0;
+            switch(x + 1) { case 1, 2 { x = 9; y = 3; } case 3 { y = 4; }
+                            default { y = 5; } }''')
+        comparisons = [line for line in lines if line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_')]
+        self.assertEqual(len(comparisons), 3)
+        self.assertEqual(len({line.split()[2] for line in comparisons}), 1)
+        self.assertEqual(sum(' += 1' in line for line in lines), 1)
+        for case in (0, 1):
+            start = lines.index(f'@QASM2QCX_SWITCH_0_CASE_{case}')
+            self.assertIn('JUMP QASM2QCX_SWITCH_0_END', lines[start:])
+        self.assertIn('@QASM2QCX_SWITCH_0_DEFAULT', lines)
+
+    def test_switch_without_default_jumps_to_end(self) -> None:
+        lines = convert('OPENQASM 3.1; int x = 1; switch(x) { case 1 {} }')
+        self.assertIn('JUMP QASM2QCX_SWITCH_0_END', lines)
+        self.assertNotIn('@QASM2QCX_SWITCH_0_DEFAULT', lines)
+
+    def test_failed_nested_switch_restores_branch_depth_and_caller_temporary(self) -> None:
+        c = self.converter()
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            c.visit(self.statement('case 0 { switch(x + 1) { case 1 { x = missing; } } }'))
+        self.assertEqual(c._QASM2QCXConverter__branch_depth, 0)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+    def test_switch_dispatch_counts_toward_expanded_loop_output_limit(self) -> None:
+        source = 'OPENQASM 3.1; for int i in [0:1] { switch(i) { case 0, 1 {} } }'
+        expected = convert(source)
+        with patch.object(qasm2qcx.QASM2QCXConverter, 'MAX_LOOP_OUTPUT_LINES', len(expected)):
+            self.assertEqual(convert(source), expected)
+        with patch.object(qasm2qcx.QASM2QCXConverter, 'MAX_LOOP_OUTPUT_LINES', len(expected) - 1):
+            with self.assertRaisesRegex(qasm2qcx.InvalidLoopRangeException, 'For-loop output exceeds'):
+                convert(source)
+
+    def test_invalid_labels_and_empty_switch_are_rejected(self) -> None:
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        for body in ('default {}', 'case 1, 1 {}', 'case 1 {} case 1 {}',
+                     'case x {}', 'case true {}', f'case {maximum + 1} {{}}',
+                     'case 1 { int y = 0; }', 'case 1 {} default { int y = 0; }'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                self.converter()._QASM2QCXConverter__validate_switch_statement(self.statement(body))
+
+    def test_invalid_label_restores_caller_expression_state(self) -> None:
+        c = self.converter()
+        fields = ('__expression_kind', '__value', '__value_type', '__value_kind', '__evaluate_constant')
+        before = tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields)
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            c._QASM2QCXConverter__validate_switch_statement(self.statement('case A, 1 {}'))
+        self.assertEqual(tuple(getattr(c, '_QASM2QCXConverter' + field) for field in fields), before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+    def test_controller_must_be_native_int(self) -> None:
+        native = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        for declaration, target, accepted in (('int x = 0;', 'x', True),
+                (f'int[{native}] x = 0;', 'x', True), ('int[8] x = 0;', 'x', native == 8),
+                ('uint x = 0;', 'x', False), ('float x = 0.0;', 'x', False),
+                ('bool x = false;', 'x', False)):
+            program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + declaration)
+            c = qasm2qcx.QASM2QCXConverter(program)
+            c.visit(program)
+            statement = qasm2qcx.openqasm3.parse(
+                f'OPENQASM 3.1; switch ({target}) {{ case 0 {{}} }}').statements[0]
+            with self.subTest(declaration=declaration):
+                if accepted:
+                    self.assertEqual(c._QASM2QCXConverter__validate_switch_statement(statement), ((0,),))
+                else:
+                    with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'controller requires native INT'):
+                        c._QASM2QCXConverter__validate_switch_statement(statement)
+
+
 class SizedSignedArrayReadFoundationTests(unittest.TestCase):
     def test_direct_reads_in_sized_scalar_assignments(self) -> None:
         source = '''OPENQASM 3.0; array[int[8], 2] a = {128, -129}; int i = -1;
