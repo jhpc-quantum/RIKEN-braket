@@ -26169,6 +26169,33 @@ class SwitchLocalIntLoweringTests(unittest.TestCase):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'OPENQASM 3.1'):
             convert('OPENQASM 3.0; switch (0) { case 0 { int local; } }')
 
+    def test_case_labels_use_enclosing_bindings(self):
+        lines = convert('''OPENQASM 3.1; const int MATCH = 2;
+            switch (2) { case 1 { int MATCH = 3; } case MATCH { int MATCH = 4; } }''')
+        self.assertTrue(any(line.startswith('JUMPIF QASM2QCX_SWITCH_0_CASE_1 ')
+                            and line.endswith(' == 2') for line in lines))
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'case label requires a constant native INT'):
+            convert('''OPENQASM 3.1; const int MATCH = 2;
+                switch (2) { case MATCH { int MATCH = 3; switch (3) { case MATCH {} } } }''')
+
+    def test_switch_arm_locals_cannot_be_read_before_declaration_or_outside_the_arm(self):
+        for source in (
+                'switch (0) { case 0 { r = local; int local; } }',
+                'switch (0) { case 0 { int local = local; } }',
+                'switch (0) { case 0 { int local; } case 1 { r = local; } }',
+                'switch (0) { case 0 { int local; } default { r = local; } }',
+                'switch (0) { case 0 {} default { int local; } } r = local;'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.1; int r; ' + source)
+
+    def test_invalid_arm_declarations_are_rejected_even_when_unreached(self):
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
+            convert('OPENQASM 3.1; switch (0) { case 0 {} default { int local; int local; } }')
+        for declaration in ('int[8] local;', 'float local;', 'const int local = 1;'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert('OPENQASM 3.1; switch (0) { case 0 {} default { ' + declaration + ' } }')
+
 
 class SwitchValidationFoundationTests(unittest.TestCase):
     def test_empty_loop_validates_nested_switches_without_evaluating_runtime_code(self):

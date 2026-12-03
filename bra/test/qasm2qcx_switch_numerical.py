@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute OpenQASM 3.1 switch dispatch and loop transfers with bra."""
+"""Execute OpenQASM 3.1 switch dispatch, local declarations, and loop transfers with bra."""
 
 import argparse
 import importlib.util
@@ -23,6 +23,41 @@ def check_switch(bra, source, description, *, expected=None, diagnostic=None):
             raise RuntimeError(f'{description} did not report {diagnostic!r}: {result}')
     elif result.returncode or result.stdout.splitlines() != [expected]:
         raise RuntimeError(f'{description} failed: {result}')
+
+
+def check_local_declarations(bra):
+    for selector, expected in ((1, '173001'), (2, '176002'), (3, '43003'), (4, '50004')):
+        source = f'''OPENQASM 3.1; const int FIRST = 1; int x = {selector}; int r = 0;
+            switch (x) {{
+                case FIRST, 2 {{
+                    int x = x + 10;
+                    if (x > 0) {{
+                        int x = x + 20;
+                        switch (x) {{ case 31, 32 {{ int x = x + 100; r = x; }} }}
+                        r += x;
+                    }}
+                    r += x;
+                }}
+                case 3 {{ int x = x + 40; r = x; }}
+                default {{ int x = 50; r = x; }}
+            }}
+            r = 1000 * r + x;'''
+        check_switch(bra, source, f'Local scopes with selector {selector}', expected=expected)
+
+    for failing_arm, case_value, default_value in (
+            (1, '1 / zero', '42'), (2, '31', '1 / zero')):
+        for selector in (1, 2):
+            source = f'''OPENQASM 3.1; int x = {selector}; int r = 0; int zero = 0;
+                switch (x) {{
+                    case 1 {{ int x = {case_value}; r = x; }}
+                    default {{ int x = {default_value}; r = x; }}
+                }}'''
+            if selector == failing_arm:
+                check_switch(bra, source, f'Reached local initializer in arm {failing_arm}',
+                             diagnostic='integer division by zero')
+            else:
+                expected = case_value if selector == 1 else default_value
+                check_switch(bra, source, f'Skipped local initializer in arm {failing_arm}', expected=expected)
 
 
 def main():
@@ -87,7 +122,8 @@ def main():
     check_switch(bra, source.replace('REACH', 'false'), 'Skipped invalid selector', expected='7')
     check_switch(bra, source.replace('REACH', 'true'), 'Reached invalid selector',
                  diagnostic='assertion failed')
-    print('Switch dispatch, loop transfer, and runtime error checks passed')
+    check_local_declarations(bra)
+    print('Switch dispatch, local scope, loop transfer, and runtime error checks passed')
 
 
 if __name__ == '__main__':
