@@ -65,6 +65,40 @@ class BackendTests(unittest.TestCase):
             'checksum = checksum * 2 + uint(b); visits += 1; } bool same = flags == "1";',
             (), (), ('checksum', 'visits', 'same'), (10, 4, 1))
 
+    def test_local_initializer_reads_the_copied_bit_on_repeated_visits(self):
+        for selector, expected_record, expected_visits in (('{2, 0, -2}', 110, 3), ('-2:2', 10100, 5)):
+            with self.subTest(selector=selector):
+                self.check_initializers(f'''bit[4] flags = "0100"; int visits = 0; int record = 0;
+                    for bit item in flags[{selector}] {{
+                        if (visits == 0) {{ flags[2] = false; flags[0] = true; }}
+                        int local = int(item);
+                        record = record * 10 + local;
+                        local = 99;
+                        visits += 1;
+                    }}
+                    bool changed = flags == "0001";''', (), (), ('record', 'visits', 'changed'),
+                                        (expected_record, expected_visits, 1))
+
+    def test_transfers_skip_local_initializers_in_mutable_and_constant_selections(self):
+        for qualifier in ('', 'const '):
+            for selector in ('0:3', '{0, 1, 2, 1}'):
+                with self.subTest(qualifier=qualifier, selector=selector):
+                    body = f'''{qualifier}bit[4] flags = "1010"; int visits = 0; int total = 0;
+                        for bit item in flags[{selector}] {{
+                            visits += 1;
+                            if (visits == 1 && skip_first) {{ continue; }}
+                            if (visits == 3) {{ break; }}
+                            int local = 12 / int(item);
+                            total += local;
+                        }}'''
+                    self.check_initializers('bool skip_first = true; ' + body, (), (),
+                                            ('visits', 'total'), (3, 12))
+                    result = self.execute(self.program('bool skip_first = false; ' + body))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('integer division by zero in LET', result.stderr)
+                    self.assertNotIn('runtime error:', result.stderr)
+                    type(self).checked += 1
+
     def test_header_names_resolve_before_iterator_shadowing(self):
         for name in ('flags', 'LOW', 'HIGH'):
             self.check_initializers('const int LOW = 0; const uint HIGH = 3; '
