@@ -219,7 +219,8 @@ The converter currently covers:
   named constant bit registers, with scalar `bit` iterators and
   [initialized local `int` declarations](#bit-register-for-local-integers);
 - scalar-bit iteration over static selections and runtime sets/ranges on named
-  mutable and constant bit registers;
+  mutable and constant bit registers, with
+  [initialized local `int` declarations in static selection loops](#static-selection-for-local-integers);
 - iteration over supported sized-angle bit selections with scalar `bit` iterators;
 - runtime `while` loops, including nested loops, `break`, `continue`, and
   [initialized local `int` declarations](#while-local-integers);
@@ -266,8 +267,9 @@ bodies, including nested conditionals. For scopes inside loops, see
 [runtime-range for-local integers](#runtime-range-for-local-integers),
 [integer-set for-local integers](#integer-set-for-local-integers),
 [array for-local integers](#array-for-local-integers),
-[array slice locals](#array-slice-locals), and
-[bit-register for-local integers](#bit-register-for-local-integers).
+[array slice locals](#array-slice-locals),
+[bit-register for-local integers](#bit-register-for-local-integers), and
+[static selection for-local integers](#static-selection-for-local-integers).
 Declarations in anonymous blocks are outside this subset.
 
 ### Switch statements
@@ -9499,9 +9501,9 @@ in the body cannot redeclare the iterator, but a nested scope can shadow it.
 Each declaration uses one QCX `INT` slot, including across all unrolled copies
 of a constant-register body. The initializer runs each time execution reaches
 the declaration, after the iterator is populated. A `break` or `continue`
-before the declaration skips its initializer. This support applies to whole
-registers. Local declarations in bit-register and angle-bit selection loops
-remain unsupported.
+before the declaration skips its initializer. See
+[static selection for-local integers](#static-selection-for-local-integers)
+for loops over register selections.
 
 ### Static selection sources
 
@@ -9551,6 +9553,22 @@ rejecting it remains a converter restriction. Mutable and constant selection
 loops support nesting, reentry, conditional gates, measurement, `break`, and
 `continue` with the same execution-path rules as whole-register loops.
 
+#### Static selection for-local integers
+
+Loops over static ranges and index sets of mutable or constant bit registers
+support mutable, unsized `int` locals with explicit initializers, including
+singleton selections. The initializer can read the copied iterator with
+`int(b)`. A declaration directly in the body cannot redeclare the iterator,
+but a nested scope can shadow it.
+
+Each declaration uses one QCX `INT` slot, including across the unrolled
+iterations of a constant selection. The initializer runs each time execution
+reaches it, after the selected bit has been copied. In the mutable example
+below, the initializer sees the changed value on the second visit to index
+zero. A `break` or `continue` before the declaration skips initialization.
+Runtime bit-register selections and angle-bit selections remain outside this
+local declaration subset.
+
 <!-- static-bit-selection-loop-example -->
 ```qasm
 OPENQASM 3.0;
@@ -9567,7 +9585,8 @@ for bit b in flags[{0, 1, 0, 3}] {
         saved = b; // Still 1: b is a copy.
     }
     if (visits == 1) { flags[3] = true; }
-    checksum = checksum * 3 + uint(b);
+    int contribution = int(b);
+    checksum = checksum * 3 + uint(contribution);
     visits += 1;
 }
 // Visits 1, 1, 0, 1: checksum is 37, visits is 4, flags is "1010".
@@ -9577,7 +9596,8 @@ int constant_visits = 0;
 for bit b in C[3:-1:0] {
     constant_visits += 1;
     if (!b) { continue; }
-    ones += uint(b);
+    int contribution = int(b);
+    ones += uint(contribution);
     if (ones == 2) { break; }
 }
 // Visits 1, 0, 1: ones is 2, constant_visits is 3, C is unchanged.
@@ -9596,9 +9616,8 @@ is released on success and failed lowering, preserving caller-owned storage.
 No new bra instruction or build option is required.
 
 Runtime singleton sets, multi-entry sets, and ranges are described next.
-Aliases, further indexing of a selection result,
-computed register expressions, and general block-local declarations remain
-outside this feature.
+Aliases, further indexing of a selection result, and computed register
+expressions remain outside this feature.
 
 ### Runtime singleton selection sources
 
@@ -10166,9 +10185,10 @@ initializers. The same rules apply in nested `while`, `if`, `else`,
 [runtime-range](#runtime-range-for-local-integers),
 [integer-set](#integer-set-for-local-integers),
 [whole-array](#array-for-local-integers),
-[array slice](#array-slice-locals), and
-[whole bit-register](#bit-register-for-local-integers) rules determine whether
-local declarations are supported.
+[array slice](#array-slice-locals),
+[whole bit-register](#bit-register-for-local-integers), and
+[static bit-register selection](#static-selection-for-local-integers) rules
+determine whether local declarations are supported.
 
 The loop condition uses the enclosing scope. Each local enters scope after
 its initializer. A local can shadow an enclosing variable, which becomes
@@ -11649,7 +11669,8 @@ and set iteration on mutable and constant registers, including singleton and
 129-bit sources. Independent bit-string references check order, counts,
 negative indices, repetitions, and source preservation. Cases also cover live
 mutations and measurements, copied iterator values, shadowing, mixed nesting,
-reentry, nearest-loop transfers, skipped/reached arithmetic failures, and the documented example.
+reentry, nearest-loop transfers, local initializer timing on repeated visits
+and bypassed declarations, and the documented example.
 Full quantum states check phase gates, inverse and power modifiers, negative
 controls, global phase, and fusion. Unit tests additionally check unsupported
 contexts, source visibility, validation in empty loops, body-once mutable
