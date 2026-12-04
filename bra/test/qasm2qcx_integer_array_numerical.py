@@ -23,11 +23,38 @@ def check_error(bra: pathlib.Path, source: str, diagnostic: str) -> None:
         raise RuntimeError(f'Expected array runtime error {diagnostic!r}: {result}')
 
 
+def check_local_declarations(bra: pathlib.Path) -> None:
+    check_program(bra, '''array[int, 3] values = {1, 3, 5};
+        int item = 99; int position = 0; int seen = 0; int total = 0;
+        for int item in values {
+            int local = item + 1;
+            if (position == 0) { values[0] = 100; values[1] = 10; }
+            seen = seen * 100 + item;
+            if (position == 1) { int item = local + 20; total += item; }
+            total += local;
+            local = 99;
+            position += 1;
+        }''', ('TOTAL31', 'SEEN15', 'ITEM15', 'VALUES63:0', 'VALUES63:1'),
+                  ['50', '11005', '99', '100', '10'])
+
+    body = '''array[int, 3] values = {0, 2, 0}; int position = -1; int total = 0;
+        for int item in values {
+            position += 1;
+            if (position == 0 && skip_first) { continue; }
+            if (position == 2) { break; }
+            int local = 12 / item;
+            total += local;
+        }'''
+    check_program(bra, 'bool skip_first = true; ' + body, ('TOTAL31', 'POSITION255'), ['6', '2'])
+    check_error(bra, 'bool skip_first = false; ' + body, 'integer division by zero in LET')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     bra = parser.parse_args().bra
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    check_local_declarations(bra)
 
     for source, expected in (
             ('array[int, 3] values = {1, 3, 5};', ['1', '3', '5']),
