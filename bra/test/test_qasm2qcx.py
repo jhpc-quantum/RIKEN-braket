@@ -26207,6 +26207,33 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         loop, = program.statements[-1].if_block
         self.assertEqual(resolution.declarations, loop.block)
 
+    def test_whole_bit_register_body_can_bind_locals_and_shadow_its_iterator(self):
+        for qualifier in ('', 'const '):
+            with self.subTest(qualifier=qualifier):
+                program, resolution = self.resolve(f'''{qualifier}bit[2] flags = "01";
+                    int result;
+                    for bit flags in flags {{
+                        int local = int(flags);
+                        if (true) {{ int flags = int(flags) + local; result = flags; }}
+                        result = int(flags);
+                    }}''')
+                loop = program.statements[-1]
+                local, conditional, after_if = loop.block
+                shadow, assignment = conditional.if_block
+                self.assertEqual(resolution.declarations, [local, shadow])
+                for reference in (loop.set_declaration, local.init_expression.argument,
+                                  shadow.init_expression.lhs.argument, after_if.rvalue.argument):
+                    self.assertNotIn(id(reference), resolution.references)
+                self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
+                self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
+
+    def test_whole_bit_register_body_rejects_iterator_redeclaration_and_missing_initializer(self):
+        prefix = 'bit[2] flags = "01"; for bit item in flags '
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier item '):
+            self.resolve(prefix + '{ int item = 0; }')
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'within for requires an initializer expression'):
+            self.resolve(prefix + '{ int local; }')
+
     def test_integer_slice_bounds_use_enclosing_binding_before_iterator_shadowing(self):
         program, resolution = self.resolve('''array[int, 4] values = {1, 2, 3, 4}; int result;
             if (true) {
@@ -26556,10 +26583,6 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
             f'LET {index} += 1', 'JUMP QASM2QCX_LOOP_0_BODY'])
         self.assertEqual(lines[end + 1:], ['LET R1 += VALUES63:0'])
 
-    def test_local_declarations_remain_unsupported_for_bit_register_loops(self):
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-            convert('OPENQASM 3.0; bit[2] values = "01"; for bit item in values { int local = 1; }')
-
     def test_int_iterator_does_not_bypass_array_element_type_validation(self):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'matching element and iterator types'):
             convert('''OPENQASM 3.0; array[float, 2] values = {1.0, 2.0};
@@ -26632,6 +26655,15 @@ class IntegerArraySliceForLocalIntLoweringTests(unittest.TestCase):
                 with self.subTest(bounds=bounds, body=body, suffix=suffix), self.assertRaises(
                         qasm2qcx.NoVariableNameException):
                     convert(prefix + f'for int item in values[{bounds}] {{ {body} }} {suffix}')
+
+
+class BitRegisterForLocalIntLoweringTests(unittest.TestCase):
+    def test_local_declarations_remain_unsupported_for_bit_selection_loops(self):
+        for declaration in ('bit[2] values = "01";', 'const bit[2] values = "01";',
+                            'angle[4] values = 0.0;'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert(f'OPENQASM 3.0; {declaration} for bit item in values[0:1] {{ int local = 1; }}')
 
 
 class TypedArrayForLocalIntLoweringTests(unittest.TestCase):
