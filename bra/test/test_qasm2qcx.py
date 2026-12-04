@@ -26206,9 +26206,34 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
             if (true) { for float item in values { int local = 1; } }''')
         self.assertEqual(resolution.declarations, [])
 
+    def test_integer_slice_bounds_use_enclosing_binding_before_iterator_shadowing(self):
+        program, resolution = self.resolve('''array[int, 4] values = {1, 2, 3, 4}; int result;
+            if (true) {
+                int i = 1;
+                for int i in values[i:i:i + 2] {
+                    int local = i;
+                    if (true) { int i = i + local; result = i; }
+                    result = i;
+                }
+                result = i;
+            }''')
+        enclosing, loop, after_loop = program.statements[-1].if_block
+        local, conditional, after_if = loop.block
+        shadow, assignment = conditional.if_block
+        bounds = loop.set_declaration.index[0]
+        self.assertEqual(resolution.declarations, [enclosing, local, shadow])
+        for reference in (bounds.start, bounds.step, bounds.end.lhs, after_loop.rvalue):
+            self.assertIs(resolution.references[id(reference)], enclosing)
+        for reference in (local.init_expression, shadow.init_expression.lhs, after_if.rvalue):
+            self.assertNotIn(id(reference), resolution.references)
+        self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
+        self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
+
     def test_integer_array_body_rejects_iterator_redeclaration(self):
-        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
-            self.resolve('array[int, 2] values; for int i in values { int i = 0; }')
+        for source in ('values', 'values[0:1]', 'values[first:1]'):
+            with self.subTest(source=source), self.assertRaisesRegex(
+                    qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
+                self.resolve(f'int first = 0; array[int, 2] values; for int i in {source} {{ int i = 0; }}')
 
     def test_set_body_local_cannot_redeclare_iterator_and_requires_an_initializer(self):
         for elements in ('{1, 1}', '{last, last}'):
@@ -26285,7 +26310,8 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
     def test_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
                 'for int i in [0:1] { int local; }',
-                'array[int, 2] values = {0, 1}; for int i in values[0:1] { while (true) { int local = i; } }',
+                'array[float, 2] values = {0.0, 1.0}; '
+                'for float i in values[0:1] { while (true) { int local = 1; } }',
                 'while (true) { int local; }',
                 'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
@@ -26395,11 +26421,6 @@ class RuntimeForLocalIntLoweringTests(unittest.TestCase):
                 ('for int i in [0:stop] { int i = 1; }', qasm2qcx.DuplicateIdentifierException)):
             with self.subTest(source=source), self.assertRaises(exception):
                 convert(prefix + source)
-
-    def test_initialized_locals_are_rejected_in_array_slice_loops(self):
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-            convert('OPENQASM 3.0; array[int, 2] values = {1, 2}; '
-                    'for int i in values[0:1] { int local = i; }')
 
 
 class ExpandedForLocalIntLoweringTests(unittest.TestCase):
@@ -26536,8 +26557,8 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
 
     def test_local_declarations_remain_unsupported_for_other_collection_paths(self):
         for declaration, iterator, source in (
-                ('array[int, 2] values = {1, 2};', 'int item', 'values[0:1]'),
-                ('int first = 0; array[int, 2] values = {1, 2};', 'int item', 'values[first:1]'),
+                ('array[uint, 2] values = {1, 2};', 'uint item', 'values[0:1]'),
+                ('int first = 0; array[uint, 2] values = {1, 2};', 'uint item', 'values[first:1]'),
                 ('array[float, 2] values = {1.0, 2.0};', 'float item', 'values'),
                 ('bit[2] values = "01";', 'bit item', 'values')):
             with self.subTest(declaration=declaration, source=source), self.assertRaisesRegex(
