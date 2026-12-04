@@ -26719,12 +26719,34 @@ class BitRegisterForLocalIntLoweringTests(unittest.TestCase):
                     start = write + 3
                 self.assertEqual(lines[start], '@QASM2QCX_LOOP_0_END')
 
-    def test_local_declarations_remain_unsupported_for_bit_selection_loops(self):
-        for declaration in ('bit[2] values = "01";', 'const bit[2] values = "01";',
-                            'angle[4] values = 0.0;'):
-            with self.subTest(declaration=declaration), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-                convert(f'OPENQASM 3.0; {declaration} for bit item in values[0:1] {{ int local = 1; }}')
+    def test_static_selections_can_bind_locals_and_shadow_the_iterator(self):
+        for qualifier in ('', 'const '):
+            for selector in ('first:1', '{first, 1, first}'):
+                with self.subTest(qualifier=qualifier, selector=selector):
+                    lines = convert(f'''OPENQASM 3.0; {qualifier}bit[2] flags = "01";
+                        const int first = 0; int total = 0;
+                        for bit first in flags[{selector}] {{
+                            int local = int(first);
+                            if (first) {{ int first = int(first) + local; total += first; }}
+                            total += int(first);
+                        }}
+                        total += first;''')
+                    self.assertEqual(sum(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines), 2)
+
+    def test_unsupported_selection_loops_reject_locals_even_in_skipped_bodies(self):
+        cases = (
+            ('bit[2] values = "01";', '{index}'),
+            ('const bit[2] values = "01";', '{index, 0}'),
+            ('bit[2] values = "01";', 'index:1'),
+            ('angle[4] values = 0.0;', '0:1'),
+        )
+        for declaration, selector in cases:
+            for outer in ('', 'for int unused in [1:0]'):
+                with self.subTest(declaration=declaration, selector=selector, outer=outer), self.assertRaisesRegex(
+                        qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                    loop = f'for bit item in values[{selector}] {{ if (item) {{ int local = 1; }} }}'
+                    source = f'{outer} {{ {loop} }}' if outer else loop
+                    convert(f'OPENQASM 3.0; {declaration} int index = 0; {source}')
 
 
 class TypedArrayForLocalIntLoweringTests(unittest.TestCase):
