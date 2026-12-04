@@ -26201,10 +26201,11 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
         self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
 
-    def test_other_collection_loops_do_not_collect_local_declarations(self):
-        _, resolution = self.resolve('''array[float, 2] values = {0.0, 1.0};
+    def test_typed_array_loop_collects_local_declarations(self):
+        program, resolution = self.resolve('''array[float, 2] values = {0.0, 1.0};
             if (true) { for float item in values { int local = 1; } }''')
-        self.assertEqual(resolution.declarations, [])
+        loop, = program.statements[-1].if_block
+        self.assertEqual(resolution.declarations, loop.block)
 
     def test_integer_slice_bounds_use_enclosing_binding_before_iterator_shadowing(self):
         program, resolution = self.resolve('''array[int, 4] values = {1, 2, 3, 4}; int result;
@@ -26311,7 +26312,7 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
         for statement in (
                 'for int i in [0:1] { int local; }',
                 'array[float, 2] values = {0.0, 1.0}; '
-                'for float i in values[0:1] { while (true) { int local = 1; } }',
+                'for float i in values[0:1] { while (true) { int local; } }',
                 'while (true) { int local; }',
                 'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
@@ -26555,15 +26556,9 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
             f'LET {index} += 1', 'JUMP QASM2QCX_LOOP_0_BODY'])
         self.assertEqual(lines[end + 1:], ['LET R1 += VALUES63:0'])
 
-    def test_local_declarations_remain_unsupported_for_other_collection_paths(self):
-        for declaration, iterator, source in (
-                ('array[uint, 2] values = {1, 2};', 'uint item', 'values[0:1]'),
-                ('int first = 0; array[uint, 2] values = {1, 2};', 'uint item', 'values[first:1]'),
-                ('array[float, 2] values = {1.0, 2.0};', 'float item', 'values'),
-                ('bit[2] values = "01";', 'bit item', 'values')):
-            with self.subTest(declaration=declaration, source=source), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-                convert(f'OPENQASM 3.0; {declaration} for {iterator} in {source} {{ int local = 1; }}')
+    def test_local_declarations_remain_unsupported_for_bit_register_loops(self):
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+            convert('OPENQASM 3.0; bit[2] values = "01"; for bit item in values { int local = 1; }')
 
     def test_int_iterator_does_not_bypass_array_element_type_validation(self):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'matching element and iterator types'):
