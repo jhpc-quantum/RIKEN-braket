@@ -10,11 +10,48 @@ from qasm2qcx_runtime_for_numerical import check_program, qasm2qcx
 from qasm2qcx_integer_array_numerical import check_error
 
 
+def check_local_declarations(bra: pathlib.Path) -> None:
+    for repeated, full, empty in (('-1:2', '0:2', '2:0'),
+                                  ('first:last', 'first:last', 'first:last')):
+        check_program(bra, f'''array[int, 3] values = {{1, 2, 3}};
+            int first = -1; int last = 2; int visits = 0; int item = 99; int total = 0;
+            for int item in values[{repeated}] {{
+                int local = item;
+                if (visits == 0) {{ values[2] = 9; first = 0; last = 0; }}
+                if (visits == 3) {{ int item = local - 1; total = total * 10 + item; }}
+                else {{ total = total * 10 + local; }}
+                local = 99;
+                visits += 1;
+            }}''', ('TOTAL31', 'VISITS63', 'ITEM15', 'FIRST31', 'LAST15', 'VALUES63:2'),
+                      ['3128', '4', '99', '0', '0', '9'])
+
+        check_program(bra, f'''array[int, 3] values = {{1, 2, 3}};
+            int first = 2; int last = 0; int zero = 0; int total = 7;
+            for int item in values[{empty}] {{ int local = 1 / zero; total = local; }}''',
+                      ('TOTAL31',), ['7'])
+
+        body = f'''array[int, 3] values = {{0, 2, 0}};
+            int first = 0; int last = 2; int position = -1; int total = 0;
+            for int item in values[{full}] {{
+                position += 1;
+                if (position == 0 && skip_first) {{ continue; }}
+                if (position == 2) {{ break; }}
+                int local = 12 / item;
+                total += local;
+            }}'''
+        check_program(bra, 'bool skip_first = true; ' + body, ('TOTAL31', 'POSITION255'), ['6', '2'])
+        check_error(bra, 'bool skip_first = false; ' + body, 'integer division by zero in LET')
+
+    check_error(bra, '''array[int, 3] values = {1, 2, 3}; int first = 0; int last = 3; int zero = 0;
+        for int item in values[first:last] { int local = 1 / zero; break; }''', 'assertion failed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     bra = parser.parse_args().bra
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    check_local_declarations(bra)
     document = (pathlib.Path(__file__).resolve().parents[1] / 'qcx/qasm2qcx.md').read_text()
     marker = '<!-- runtime-array-slice-loop-example -->'
     if document.count(marker) != 1:

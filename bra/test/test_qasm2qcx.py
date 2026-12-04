@@ -26628,6 +26628,16 @@ class IntegerArraySliceForLocalIntLoweringTests(unittest.TestCase):
         self.assertFalse(any(line.startswith(('LET QASM2QCX_LOCAL_', '@QASM2QCX_LOOP_0_BODY'))
                              or ' /= ZERO15' in line for line in lines))
 
+    def test_slice_locals_cannot_be_read_before_declaration_or_outside_body(self):
+        prefix = 'OPENQASM 3.0; array[int, 3] values = {1, 2, 3}; int first = 0; int r = 0; '
+        for bounds in ('0:2', 'first:2'):
+            for body, suffix in (('r = local; int local = item;', ''),
+                                 ('int local = local;', ''),
+                                 ('int local = item;', 'r = local;')):
+                with self.subTest(bounds=bounds, body=body, suffix=suffix), self.assertRaises(
+                        qasm2qcx.NoVariableNameException):
+                    convert(prefix + f'for int item in values[{bounds}] {{ {body} }} {suffix}')
+
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
