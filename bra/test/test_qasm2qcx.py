@@ -26201,10 +26201,11 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
         self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
 
-    def test_other_collection_loops_do_not_collect_local_declarations(self):
-        _, resolution = self.resolve('''array[float, 2] values = {0.0, 1.0};
+    def test_typed_array_loop_collects_local_declarations(self):
+        program, resolution = self.resolve('''array[float, 2] values = {0.0, 1.0};
             if (true) { for float item in values { int local = 1; } }''')
-        self.assertEqual(resolution.declarations, [])
+        loop, = program.statements[-1].if_block
+        self.assertEqual(resolution.declarations, loop.block)
 
     def test_integer_slice_bounds_use_enclosing_binding_before_iterator_shadowing(self):
         program, resolution = self.resolve('''array[int, 4] values = {1, 2, 3, 4}; int result;
@@ -26311,7 +26312,7 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
         for statement in (
                 'for int i in [0:1] { int local; }',
                 'array[float, 2] values = {0.0, 1.0}; '
-                'for float i in values[0:1] { while (true) { int local = 1; } }',
+                'for float i in values[0:1] { while (true) { int local; } }',
                 'while (true) { int local; }',
                 'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
@@ -26555,15 +26556,9 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
             f'LET {index} += 1', 'JUMP QASM2QCX_LOOP_0_BODY'])
         self.assertEqual(lines[end + 1:], ['LET R1 += VALUES63:0'])
 
-    def test_local_declarations_remain_unsupported_for_other_collection_paths(self):
-        for declaration, iterator, source in (
-                ('array[uint, 2] values = {1, 2};', 'uint item', 'values[0:1]'),
-                ('int first = 0; array[uint, 2] values = {1, 2};', 'uint item', 'values[first:1]'),
-                ('array[float, 2] values = {1.0, 2.0};', 'float item', 'values'),
-                ('bit[2] values = "01";', 'bit item', 'values')):
-            with self.subTest(declaration=declaration, source=source), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-                convert(f'OPENQASM 3.0; {declaration} for {iterator} in {source} {{ int local = 1; }}')
+    def test_local_declarations_remain_unsupported_for_bit_register_loops(self):
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+            convert('OPENQASM 3.0; bit[2] values = "01"; for bit item in values { int local = 1; }')
 
     def test_int_iterator_does_not_bypass_array_element_type_validation(self):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'matching element and iterator types'):
@@ -26637,6 +26632,59 @@ class IntegerArraySliceForLocalIntLoweringTests(unittest.TestCase):
                 with self.subTest(bounds=bounds, body=body, suffix=suffix), self.assertRaises(
                         qasm2qcx.NoVariableNameException):
                     convert(prefix + f'for int item in values[{bounds}] {{ {body} }} {suffix}')
+
+
+class TypedArrayForLocalIntLoweringTests(unittest.TestCase):
+    def test_initializer_uses_loaded_iterator_with_its_type_and_width(self):
+        cases = (
+            ('uint[4]', 'uint[8]', 'uint[4](1)', 'int(~item)', 'UINT',
+             (r'LET (?P<bits>\w+) := {iterator}', r'LET (?P=bits) \^= 255',
+              r'LET (?P<integer>\w+) := :INT:(?P=bits)', r'LET {local} := (?P=integer)')),
+            ('float', 'float', '1.5', 'int(item)', 'REAL',
+             (r'LET (?P<integer>\w+) := :INT:{iterator}', r'LET {local} := (?P=integer)')),
+            ('bool', 'bool', 'true', 'int(item)', 'INT',
+             (r'LET {local} := {iterator}',)),
+            ('complex', 'complex', '1 + 2im', 'int(real(item))', 'COMPLEX',
+             (r'LET (?P<real>\w+) := :REAL:{iterator}', r'LET (?P<integer>\w+) := :INT:(?P=real)',
+              r'LET {local} := (?P=integer)')),
+            ('angle[4]', 'angle[8]', 'angle[4]("0001")', 'item / angle[8]("00000001")', 'UINT',
+             (r'LET {iterator} <<= 4', r'LET (?P<numerator>\w+) := {iterator}',
+              r'LET (?P<unit>\w+) := 1', r'LET (?P<divisor>\w+) := (?P=unit)',
+              r'LET (?P<quotient>\w+) := (?P=numerator)', r'LET (?P=quotient) /= (?P=divisor)',
+              r'LET (?P=quotient) &= 255', r'LET {local} := :INT:(?P=quotient)')),
+        )
+        for element, iterator_type, value, initializer, storage, expected in cases:
+            for source in ('values', 'values[0:1]', 'values[first:1]'):
+                with self.subTest(element=element, source=source):
+                    lines = convert(f'''OPENQASM 3.0;
+                        array[{element}, 2] values = {{{value}, {value}}};
+                        int first = 0; int result = 0;
+                        for {iterator_type} item in {source} {{
+                            int local = {initializer};
+                            result += local;
+                        }}''')
+                    body = lines.index('@QASM2QCX_LOOP_0_BODY')
+                    advance = lines.index('@QASM2QCX_LOOP_0_NEXT')
+                    slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                    self.assertEqual(len(slots), 1)
+                    local = slots[0]
+                    self.assertLess(lines.index(f'VAR {local} INT'), body)
+                    load = next(index for index in range(body + 1, advance)
+                                if lines[index].startswith('LET ') and ' := VALUES63:' in lines[index])
+                    iterator = lines[load].split()[1]
+                    self.assertLess(lines.index(f'VAR {iterator} {storage}'), body)
+                    writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} ')]
+                    self.assertEqual(writes, [advance - 2])
+                    self.assertEqual(lines[advance - 1], f'LET RESULT63 += {local}')
+                    pattern = '\n'.join(expected).format(iterator=iterator, local=local)
+                    initializer_qcx = '\n'.join(lines[load + 1:advance - 1])
+                    self.assertRegex(initializer_qcx, rf'\A{pattern}\Z')
+
+    def test_real_and_complex_iterators_require_a_conversion_for_int_initializers(self):
+        for element, value in (('float', '1.5'), ('complex', '1 + 2im')):
+            with self.subTest(element=element), self.assertRaises(qasm2qcx.NoImplicitCastException):
+                convert(f'''OPENQASM 3.0; array[{element}, 2] values = {{{value}, {value}}};
+                    for {element} item in values {{ int local = item; }}''')
 
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
