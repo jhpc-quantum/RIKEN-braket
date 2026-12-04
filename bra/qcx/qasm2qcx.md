@@ -219,8 +219,9 @@ The converter currently covers:
   named constant bit registers, with scalar `bit` iterators and
   [initialized local `int` declarations](#bit-register-for-local-integers);
 - scalar-bit iteration over static selections and runtime sets/ranges on named
-  mutable and constant bit registers, with
-  [initialized local `int` declarations in static selection loops](#static-selection-for-local-integers);
+  mutable and constant bit registers, with initialized local `int` declarations in
+  [static](#static-selection-for-local-integers) and
+  [runtime](#runtime-selection-for-local-integers) selection loops;
 - iteration over supported sized-angle bit selections with scalar `bit` iterators;
 - runtime `while` loops, including nested loops, `break`, `continue`, and
   [initialized local `int` declarations](#while-local-integers);
@@ -268,8 +269,9 @@ bodies, including nested conditionals. For scopes inside loops, see
 [integer-set for-local integers](#integer-set-for-local-integers),
 [array for-local integers](#array-for-local-integers),
 [array slice locals](#array-slice-locals),
-[bit-register for-local integers](#bit-register-for-local-integers), and
-[static selection for-local integers](#static-selection-for-local-integers).
+[bit-register for-local integers](#bit-register-for-local-integers),
+[static selection for-local integers](#static-selection-for-local-integers), and
+[runtime selection for-local integers](#runtime-selection-for-local-integers).
 Declarations in anonymous blocks are outside this subset.
 
 ### Switch statements
@@ -9501,9 +9503,9 @@ in the body cannot redeclare the iterator, but a nested scope can shadow it.
 Each declaration uses one QCX `INT` slot, including across all unrolled copies
 of a constant-register body. The initializer runs each time execution reaches
 the declaration, after the iterator is populated. A `break` or `continue`
-before the declaration skips its initializer. See
-[static selection for-local integers](#static-selection-for-local-integers)
-for loops over register selections.
+before the declaration skips its initializer. The same local declaration rules
+apply to [static](#static-selection-for-local-integers) and
+[runtime](#runtime-selection-for-local-integers) register selections.
 
 ### Static selection sources
 
@@ -9566,8 +9568,8 @@ iterations of a constant selection. The initializer runs each time execution
 reaches it, after the selected bit has been copied. In the mutable example
 below, the initializer sees the changed value on the second visit to index
 zero. A `break` or `continue` before the declaration skips initialization.
-Runtime bit-register selections and angle-bit selections remain outside this
-local declaration subset.
+See [runtime selection for-local integers](#runtime-selection-for-local-integers)
+for selectors that depend on runtime values.
 
 <!-- static-bit-selection-loop-example -->
 ```qasm
@@ -9618,6 +9620,21 @@ No new bra instruction or build option is required.
 Runtime singleton sets, multi-entry sets, and ranges are described next.
 Aliases, further indexing of a selection result, and computed register
 expressions remain outside this feature.
+
+### Runtime selection for-local integers
+
+Loops over runtime singleton sets, multi-entry sets, and ranges of named
+mutable or constant bit registers can declare mutable, unsized `int` locals
+with explicit initializers. A declaration directly in the body cannot
+redeclare the iterator, but a nested scope can shadow it.
+
+The converter captures and checks the complete selection before running any
+initializer. Each local has one QCX `INT` slot. Its initializer runs each time
+execution reaches the declaration and can read the copied bit using `int(b)`.
+Changing a selector variable in the body leaves the captured positions intact.
+Changing a mutable source bit affects later visits to that position. A
+`break` or `continue` before the declaration skips its initializer.
+Angle-bit selection loops remain outside this local declaration subset.
 
 ### Runtime singleton selection sources
 
@@ -9674,7 +9691,8 @@ int visits = 0;
 for bit b in flags[{index}] {
     index = 0;
     flags[3] = false;
-    mutable_saved = b; // Still 1: both the index and bit were captured.
+    int contribution = int(b);
+    mutable_saved = contribution != 0; // Still 1: both the index and bit were captured.
     visits += 1;
 }
 // flags is now "0010"; the body ran once.
@@ -9768,7 +9786,8 @@ for bit b in flags[{i, j, i}] {
         j = 2;
         flags[0] = false;
     }
-    checksum = checksum * 2 + uint(b);
+    int contribution = int(b);
+    checksum = checksum * 2 + uint(contribution);
     visits += 1;
 }
 // Captured positions are 0, 3, 0; live reads are 1, 1, 0.
@@ -9804,9 +9823,8 @@ have their own subset below, and runtime sets also support
 [assignments](#runtime-bit-register-index-set-assignments). Runtime ranges also
 support [plain and bitwise compound assignments](#runtime-bit-register-range-assignments).
 They can also be [copied into registers or selections](#copies-from-runtime-bit-register-ranges).
-Scalar single-index loop sources,
-computed register sources, aliases, further indexing of selections, and general
-block-local declarations remain unsupported.
+Scalar single-index loop sources, computed register sources, aliases, and
+further indexing of selections remain unsupported.
 
 ### Runtime-dependent bit-register range loops
 
@@ -9873,7 +9891,8 @@ for bit b in flags[start:step:stop] {
         flags[3] = true;
         saved = b; // Still 1: b is a copy.
     }
-    ones += uint(b);
+    int contribution = int(b);
+    ones += uint(contribution);
     visits += 1;
 }
 // Reads 1,1,0,1,0,1,0,1: ones is 5, visits is 8, flags is "1010".
@@ -10186,8 +10205,9 @@ initializers. The same rules apply in nested `while`, `if`, `else`,
 [integer-set](#integer-set-for-local-integers),
 [whole-array](#array-for-local-integers),
 [array slice](#array-slice-locals),
-[whole bit-register](#bit-register-for-local-integers), and
-[static bit-register selection](#static-selection-for-local-integers) rules
+[whole bit-register](#bit-register-for-local-integers),
+[static bit-register selection](#static-selection-for-local-integers), and
+[runtime bit-register selection](#runtime-selection-for-local-integers) rules
 determine whether local declarations are supported.
 
 The loop condition uses the enclosing scope. Each local enters scope after
@@ -11709,6 +11729,8 @@ full-width UINT steps, ascending/descending ranges, negative aliases, unselected
 stop bounds, captured positions, live writes and measurements, scoped shadowing,
 mixed nesting, reentry, transfers, and skipped/reached arithmetic and bounds
 failures. Constant cases cross native word boundaries and include partial words.
+Local initializer cases cover all three runtime selection forms, including
+captured selectors, repeated reads, and validation before the body.
 It also verifies table-capacity limits before the body, phase gates, global
 phase, fusion, and the documented example. Unit tests cover metadata, validation
 in empty loops, single-copy bodies, table initialization and reservation, output

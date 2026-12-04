@@ -7038,9 +7038,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return array_slice.uint_type, True
         if self.__angle_selection_loop_info(bounds, statement.type, iterators) is not None:
             return None, False
-        bit_selection = self.__bit_selection_loop_info(bounds, statement.type, iterators)
-        if bit_selection is not None:
-            return None, isinstance(bit_selection, _StaticBitSelection)
+        if self.__bit_selection_loop_info(bounds, statement.type, iterators) is not None:
+            return None, True
         is_set = isinstance(bounds, ast.DiscreteSet)
         expressions = ([(value, f'element {index}') for index, value in enumerate(bounds.values)]
                        if is_set else [(bounds.start, 'start'), (bounds.end, 'end'),
@@ -7665,14 +7664,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__check_loop_output_limit()
 
     def __visit_bit_selection_for(self, statement: ast.ForInLoop) -> None:
-        # Resolve the source and static selectors before binding the iterator,
-        # so its name may shadow either the register or a selector constant.
+        # Resolve the source and selectors in the enclosing scope before
+        # binding an iterator that can shadow their names.
         selection = self.__bit_selection_loop_info(statement.set_declaration, statement.type)
         binding = _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', ValueType.BIT)
         with self.__iterator_binding(statement.identifier.name, binding):
-            self.__validate_loop_body(
-                statement.block, self.__loop_iterator_types(),
-                allow_local_ints=isinstance(selection, _StaticBitSelection))
+            self.__validate_loop_body(statement.block, self.__loop_iterator_types())
         self.__validate_loop_syntax(statement)
         if isinstance(selection, (_RuntimeBitRangeSelection, _RuntimeBitSetSelection)):
             if not self.__is_initialization_process:

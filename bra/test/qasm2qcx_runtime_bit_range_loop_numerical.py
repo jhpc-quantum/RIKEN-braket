@@ -79,6 +79,71 @@ class BackendTests(unittest.TestCase):
             'for bit b in flags[first:last] { flags[0] = false; checksum = checksum * 2 + uint(b); }',
             (), (), ('checksum',), (2,))
 
+    def test_local_initializers_use_captured_selectors_and_live_bits(self):
+        cases = (
+            ('{first}', 1, 1, 1),
+            ('{first, 0, last}', 3, 110, 101),
+            ('first:stride:last', 5, 10100, 10001),
+        )
+        for qualifier in ('', 'const '):
+            for selector, visits, mutable_record, constant_record in cases:
+                with self.subTest(qualifier=qualifier, selector=selector):
+                    mutate = '' if qualifier else 'flags[2] = false; flags[0] = true;'
+                    record = constant_record if qualifier else mutable_record
+                    self.check_initializers(f'''{qualifier}bit[4] flags = "0100";
+                        int first = -2; int stride = 1; int last = 2;
+                        int visits = 0; int record = 0;
+                        for bit item in flags[{selector}] {{
+                            if (visits == 0) {{ first = 99; stride = 0; last = -99; {mutate} }}
+                            int local = int(item);
+                            record = record * 10 + local;
+                            local = 99;
+                            visits += 1;
+                        }}''', (), (), ('record', 'visits', 'first', 'stride', 'last'),
+                                            (record, visits, 99, 0, -99))
+
+    def test_invalid_runtime_selection_fails_before_local_initialization(self):
+        for qualifier in ('', 'const '):
+            for selector in ('{last}', '{first, last}', 'first:last'):
+                with self.subTest(qualifier=qualifier, selector=selector):
+                    source = f'''{qualifier}bit[4] flags = "1010";
+                        int first = 0; int last = 4; int zero = 0; int total = 0;
+                        for bit item in flags[{selector}] {{
+                            int local = (1 + int(item)) / zero;
+                            total += local;
+                            break;
+                        }}'''
+                    result = self.execute(self.program(source))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('assertion_error', result.stderr)
+                    self.assertNotIn('division', result.stderr.lower())
+                    self.assertNotIn('runtime error:', result.stderr)
+                    type(self).checked += 1
+
+    def test_transfers_skip_runtime_selection_local_initializers(self):
+        for qualifier in ('', 'const '):
+            for selector, rounds in (('{round}', 3), ('{first, 1, last}', 1), ('first:last', 1)):
+                with self.subTest(qualifier=qualifier, selector=selector):
+                    body = f'''{qualifier}bit[4] flags = "1010";
+                        int first = 0; int last = 2; int visits = 0; int total = 0; int round = 0;
+                        while (round < {rounds}) {{
+                            for bit item in flags[{selector}] {{
+                                visits += 1;
+                                if (visits == 1 && skip_first) {{ continue; }}
+                                if (visits == 3) {{ break; }}
+                                int local = 12 / int(item);
+                                total += local;
+                            }}
+                            round += 1;
+                        }}'''
+                    self.check_initializers('bool skip_first = true; ' + body, (), (),
+                                            ('visits', 'total', 'round'), (3, 12, rounds))
+                    result = self.execute(self.program('bool skip_first = false; ' + body))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('integer division by zero in LET', result.stderr)
+                    self.assertNotIn('runtime error:', result.stderr)
+                    type(self).checked += 1
+
     def test_constant_ranges_read_every_bit_across_full_and_partial_words(self):
         word = self.module.QASM2QCXConverter.QCX_UINT_WIDTH
         for width in (1, word - 1, word, word + 1, 2 * word - 1, 2 * word, 2 * word + 1, 129):
