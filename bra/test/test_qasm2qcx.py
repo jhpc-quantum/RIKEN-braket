@@ -26581,6 +26581,54 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
                 convert(prefix + source)
 
 
+class IntegerArraySliceForLocalIntLoweringTests(unittest.TestCase):
+    def test_both_slice_paths_load_iterator_before_initializer_and_continue_skips_it(self):
+        for bounds in ('-1:2', 'first:stride:last'):
+            with self.subTest(bounds=bounds):
+                lines = convert(f'''OPENQASM 3.0; array[int, 3] values = {{2, 3, 5}};
+                    int first = -1; int stride = 1; int last = 2; int r = 0;
+                    for int item in values[{bounds}] {{
+                        if (item == 2) {{ continue; }}
+                        int local = item;
+                        r += local;
+                    }}''')
+                slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                self.assertEqual(len(slots), 1)
+                local = slots[0]
+                body = lines.index('@QASM2QCX_LOOP_0_BODY')
+                advance = lines.index('@QASM2QCX_LOOP_0_NEXT')
+                load = next(index for index in range(body + 1, advance)
+                            if lines[index].startswith('LET ') and ' := VALUES63:' in lines[index])
+                iterator = lines[load].split()[1]
+                update = f'LET {local} := {iterator}'
+                self.assertLess(lines.index(f'VAR {local} INT'), body)
+                self.assertLess(load, lines.index('JUMP QASM2QCX_LOOP_0_NEXT'))
+                self.assertLess(lines.index('JUMP QASM2QCX_LOOP_0_NEXT'), lines.index(update))
+                self.assertEqual(lines.count(update), 1)
+                self.assertEqual(lines[advance - 2:advance], [update, f'LET R1 += {local}'])
+                if bounds == 'first:stride:last':
+                    finish = lines.index('@QASM2QCX_LOOP_0_SLICE_FINISH')
+                    capture = next(index for index, line in enumerate(lines)
+                                   if line.startswith('LET QASM2QCX_POSITIONS_'))
+                    self.assertLess(capture, finish)
+                    self.assertLess(finish, body)
+                    self.assertTrue(lines[body - 1].startswith('JUMPIF QASM2QCX_LOOP_0_END '))
+                else:
+                    self.assertFalse(any(line.startswith('VAR QASM2QCX_POSITIONS_') for line in lines))
+
+    def test_empty_slices_validate_initializer_without_evaluating_it(self):
+        prefix = 'OPENQASM 3.0; array[int, 3] values = {1, 2, 3}; int first = 2; int zero = 0; '
+        for bounds in ('2:1', 'first:1'):
+            with self.subTest(bounds=bounds):
+                for expression, exception in (('missing + item', qasm2qcx.NoVariableNameException),
+                                              ('0.5', qasm2qcx.NoImplicitCastException)):
+                    with self.subTest(expression=expression), self.assertRaises(exception):
+                        convert(prefix + f'for int item in values[{bounds}] {{ int local = {expression}; }}')
+        lines = convert(prefix + 'for int item in values[2:1] { int local = 1 / zero; }')
+        self.assertFalse(any(line.startswith(('LET QASM2QCX_LOCAL_', '@QASM2QCX_LOOP_0_BODY'))
+                             or ' /= ZERO15' in line for line in lines))
+
+
 class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_grouped_case_and_default_have_distinct_storage_and_initializers(self):
         lines = convert('''OPENQASM 3.1; const int MATCH = 1; int x = 1; int r = 0;
