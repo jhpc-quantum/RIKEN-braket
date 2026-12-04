@@ -26808,6 +26808,66 @@ class BitRegisterForLocalIntLoweringTests(unittest.TestCase):
                         self.assertEqual(sum(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines), 2)
                         self.assertEqual(lines[-1], 'LET TOTAL31 += INDEX31')
 
+    def test_runtime_selection_captures_checked_positions_before_initializing_local(self):
+        cases = (
+            ('{first}', ('FIRST31',)),
+            ('{first, last, first}', ('FIRST31', 'LAST15', 'FIRST31')),
+            ('first:step:last', (':UINT:FIRST31', ':UINT:STEP15', ':UINT:LAST15')),
+        )
+        for qualifier in ('', 'const '):
+            for selector, capture_operands in cases:
+                with self.subTest(qualifier=qualifier, selector=selector):
+                    lines = convert(f'''OPENQASM 3.0; {qualifier}bit[4] flags = "1010";
+                        int first = 0; int last = 3; int step = 1; int total = 0;
+                        for bit first in flags[{selector}] {{
+                            int local = int(first);
+                            total += local;
+                        }}''')
+                    slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                    self.assertEqual(len(slots), 1)
+                    local, = slots
+                    writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} ')]
+                    self.assertEqual(len(writes), 1)
+                    write, = writes
+                    _, converted, _, cast_operand = lines[write - 1].split()
+                    self.assertTrue(cast_operand.startswith(':INT:'))
+                    iterator = cast_operand.removeprefix(':INT:')
+                    self.assertEqual(lines[write:write + 3],
+                                     [f'LET {local} := {converted}', f'LET TOTAL31 += {local}', '@QASM2QCX_LOOP_0_NEXT'])
+
+                    if qualifier:
+                        load = write - 5
+                        packed = lines[load].split()[1]
+                        lookup_index = lines[load + 1].split()[-1]
+                        self.assertEqual(lines[load:write - 1],
+                                         [f'LET {packed} := 10', f'LET {packed} >>= {lookup_index}',
+                                          f'LET {packed} &= 1', f'LET {iterator} := :INT:{packed}'])
+                    else:
+                        load = write - 2
+                        lookup_index = lines[load].split()[-1].split(':')[-1]
+                        self.assertEqual(lines[load], f'LET {iterator} := FLAGS31:{lookup_index}')
+                    self.assertLess(lines.index(f'VAR {local} INT'), load)
+
+                    capture_end = load
+                    if len(capture_operands) > 1:
+                        capture_end = lines.index('@QASM2QCX_LOOP_0_BODY')
+                        _, position, _, table_element = lines[capture_end + 1].split()
+                        self.assertEqual(position, lookup_index)
+                        table = table_element.split(':')[0]
+                        self.assertTrue(table.startswith('QASM2QCX_POSITIONS_'))
+                        self.assertTrue(any(line.startswith(f'LET {table}:') for line in lines[:capture_end]))
+                        self.assertLess(capture_end, load)
+                    self.assertEqual([line.split()[-1] for line in lines[:capture_end]
+                                      if line.startswith('LET ') and line.split()[-1] in capture_operands],
+                                     list(capture_operands))
+                    assertions = [index for index, line in enumerate(lines) if line.startswith('ASSERT ')]
+                    self.assertTrue(assertions)
+                    self.assertLess(max(assertions), capture_end)
+                    if len(capture_operands) == 1:
+                        self.assertIn(f'LET {lookup_index} := FIRST31', lines[:load])
+                        self.assertIn(f'ASSERT {lookup_index} >= -4', lines[:load])
+                        self.assertIn(f'ASSERT {lookup_index} < 4', lines[:load])
+
     def test_angle_bit_selection_loops_reject_locals_even_in_skipped_bodies(self):
         for selector in ('0:1', 'index:1'):
             for outer in ('', 'for int unused in [1:0]'):
