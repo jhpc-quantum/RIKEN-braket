@@ -8,14 +8,51 @@ Example:
 
 import argparse
 import pathlib
+import resource
 
 from qasm2qcx_runtime_for_numerical import check_program
+
+
+def check_local_declarations(bra: pathlib.Path) -> None:
+    check_program(bra, '''bit[3] flags = "001"; int visits = 0; int record = 0;
+        for bit item in flags {
+            if (visits == 0) { flags[0] = 0; flags[1] = 1; }
+            int local = int(item);
+            if (visits == 1) { int item = local + 2; record = record * 10 + item; }
+            else { record = record * 10 + local; }
+            local = 99;
+            visits += 1;
+        }''', ('RECORD63', 'VISITS63', 'FLAGS31:0', 'FLAGS31:1'), ['130', '3', '0', '1'])
+
+    for qualifier in ('', 'const '):
+        check_program(bra, f'''{qualifier}bit[1] flags = "1"; int total = 0; int visits = 0;
+            for bit flags in flags {{
+                int local = 7 + int(flags);
+                total += local;
+                visits += 1;
+            }}
+            bool restored = flags == "1";''',
+                      ('TOTAL31', 'VISITS63', 'RESTORED255'), ['8', '1', '1'])
+
+        body = f'''{qualifier}bit[4] flags = "1010"; int visits = 0; int total = 0;
+            for bit item in flags {{
+                visits += 1;
+                if (visits == 1 && skip_first) {{ continue; }}
+                if (visits == 3) {{ break; }}
+                int local = 12 / int(item);
+                total += local;
+            }}'''
+        check_program(bra, 'bool skip_first = true; ' + body, ('TOTAL31', 'VISITS63'), ['12', '3'])
+        check_program(bra, 'bool skip_first = false; ' + body, (), [],
+                      diagnostic='integer division by zero in LET')
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     bra = parser.parse_args().bra
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    check_local_declarations(bra)
 
     # Bit zero is the rightmost bit of the source bit string.
     for width in (1, 2, 3):
