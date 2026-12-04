@@ -26733,6 +26733,65 @@ class BitRegisterForLocalIntLoweringTests(unittest.TestCase):
                         total += first;''')
                     self.assertEqual(sum(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines), 2)
 
+    def test_static_selection_initializes_one_local_slot_after_each_bit_copy(self):
+        cases = (
+            ('100', '2:-1:1', (2, 1)),
+            ('100', '{2, 0, 2}', (2, 0, 2)),
+            ('1', '0:0', (0,)),
+            ('1', '{0}', (0,)),
+        )
+        for bits, selector, positions in cases:
+            for constant in ('', 'const '):
+                with self.subTest(bits=bits, selector=selector, constant=constant):
+                    lines = convert(f'''OPENQASM 3.0; {constant}bit[{len(bits)}] flags = "{bits}";
+                        int total = 0; bool skip = false; bool stop = false;
+                        for bit item in flags[{selector}] {{
+                            if (skip) {{ continue; }}
+                            if (stop) {{ break; }}
+                            int local = int(item);
+                            total += local;
+                        }}''')
+                    slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                    self.assertEqual(len(slots), 1)
+                    local, = slots
+                    writes = [i for i, line in enumerate(lines) if line.startswith(f'LET {local} ')]
+                    if constant:
+                        start = lines.index('LET STOP15 := 0') + 1
+                        operands = [bits[-1 - position] for position in positions]
+                        next_labels = [f'QASM2QCX_LOOP_0_NEXT_{index}' for index in range(len(positions))]
+                    else:
+                        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+                        _, position_index, _, selected_position = lines[body + 1].split()
+                        table = selected_position.split(':')[0]
+                        self.assertTrue(table.startswith('QASM2QCX_POSITIONS_'))
+                        self.assertEqual([line for line in lines[:body] if line.startswith(f'LET {table}:')],
+                                         [f'LET {table}:{i} := {position}' for i, position in enumerate(positions)])
+                        start = body + 2
+                        operands = ['FLAGS31' if len(bits) == 1 else f'FLAGS31:{position_index}']
+                        next_labels = ['QASM2QCX_LOOP_0_NEXT']
+                        advance = lines.index('@QASM2QCX_LOOP_0_NEXT')
+                        self.assertIn('JUMP QASM2QCX_LOOP_0_BODY', lines[advance:])
+                    self.assertLess(lines.index(f'VAR {local} INT'), start)
+                    self.assertEqual(len(writes), len(operands))
+                    iterator = lines[start].split()[1]
+                    for operand, next_label, write in zip(operands, next_labels, writes):
+                        self.assertEqual(lines[start], f'LET {iterator} := {operand}')
+                        transfers = lines[start + 1:write - 1]
+                        self.assertIn(f'JUMP {next_label}', transfers)
+                        self.assertIn('JUMP QASM2QCX_LOOP_0_END', transfers)
+                        converted = lines[write - 1].split()[1]
+                        self.assertEqual(lines[write - 1], f'LET {converted} := :INT:{iterator}')
+                        self.assertEqual(lines[write:write + 3],
+                                         [f'LET {local} := {converted}', f'LET TOTAL31 += {local}', f'@{next_label}'])
+                        start = write + 3
+
+    def test_static_selection_rejects_redeclaring_the_iterator(self):
+        for constant in ('', 'const '):
+            with self.subTest(constant=constant), self.assertRaisesRegex(
+                    qasm2qcx.DuplicateIdentifierException, 'Identifier item '):
+                convert(f'''OPENQASM 3.0; {constant}bit[2] flags = "01";
+                    for bit item in flags[0:1] {{ int item = int(item); }}''')
+
     def test_unsupported_selection_loops_reject_locals_even_in_skipped_bodies(self):
         cases = (
             ('bit[2] values = "01";', '{index}'),
