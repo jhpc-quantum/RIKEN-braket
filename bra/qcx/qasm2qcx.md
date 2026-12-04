@@ -212,9 +212,9 @@ The converter currently covers:
   [initialized local `int` declarations](#runtime-range-for-local-integers);
 - integer-set `for` loops with runtime-valued elements captured at loop entry
   and [initialized local `int` declarations](#integer-set-for-local-integers);
-- runtime iteration over one-dimensional `int`, `uint`, `float`, `bool`, and
-  `complex` arrays, with [initialized local `int` declarations](#integer-array-for-local-integers)
-  in whole `int` array loops and [slice loops](#integer-array-slice-locals);
+- runtime iteration over one-dimensional `int`, `uint`, `float`, `bool`,
+  `complex`, and `angle` arrays, with initialized local `int` declarations in
+  [whole-array loops](#array-for-local-integers) and [slice loops](#array-slice-locals);
 - runtime iteration over mutable bit registers with scalar `bit` iterators;
 - unrolled iteration over named constant bit registers with scalar `bit` iterators;
 - scalar-bit iteration over static selections and runtime sets/ranges on named
@@ -264,8 +264,8 @@ bodies, including nested conditionals. For scopes inside loops, see
 [expanded-range for-local integers](#expanded-range-for-local-integers),
 [runtime-range for-local integers](#runtime-range-for-local-integers),
 [integer-set for-local integers](#integer-set-for-local-integers),
-[integer-array for-local integers](#integer-array-for-local-integers), and
-[integer-array slice locals](#integer-array-slice-locals).
+[array for-local integers](#array-for-local-integers), and
+[array slice locals](#array-slice-locals).
 Declarations in anonymous blocks are outside this subset.
 
 ### Switch statements
@@ -8478,8 +8478,8 @@ A compile-time-expanded integer-range `for` body can declare mutable, unsized
 supported nested bodies. An initializer can read the current iterator value.
 A declaration directly in the loop body cannot reuse the iterator's name, but
 an inner scope can shadow it. Supported collection scopes include
-[whole integer-array loops](#integer-array-for-local-integers) and
-[integer-array slice loops](#integer-array-slice-locals).
+[whole-array loops](#array-for-local-integers) and
+[array slice loops](#array-slice-locals).
 
 Each source declaration has one QCX `INT` slot. The converter emits its
 initializer at the declaration site in each generated iteration. An empty
@@ -8738,8 +8738,8 @@ conditional and loop bodies nested within the range body. Declarations inside
 expanded integer ranges follow the
 [expanded-range rules](#expanded-range-for-local-integers).
 Supported collection scopes include
-[whole integer-array loops](#integer-array-for-local-integers) and
-[integer-array slice loops](#integer-array-slice-locals).
+[whole-array loops](#array-for-local-integers) and
+[array slice loops](#array-slice-locals).
 
 The bounds and step use the enclosing scope. The iterator is visible inside
 the body and may be read by initializers. A declaration directly in the body
@@ -8919,12 +8919,15 @@ complex-array, angle-array, and bit-register iteration are described below.
 Iteration over unsupported array types, aliases, or arbitrary array expressions
 remains unsupported. Static and runtime slice iteration are described below.
 
-### Integer-array for-local integers
+<a name="integer-array-for-local-integers"></a>
 
-A `for int` body over a named whole one-dimensional `int` array can declare
-mutable, unsized `int` variables with explicit initializers. The source array
-is resolved in the enclosing scope. A declaration directly in the body
-cannot redeclare the iterator, but a nested scope can shadow it.
+### Array for-local integers
+
+A `for` body over a named whole one-dimensional `int`, `uint`, `float`,
+`bool`, `complex`, or `angle` array can declare mutable, unsized `int`
+variables with explicit initializers. The source array is resolved in the
+enclosing scope. A declaration directly in the body cannot redeclare the
+iterator, but a nested scope can shadow it.
 
 The converter allocates one QCX `INT` slot per local and evaluates its
 initializer each time execution reaches the declaration. An initializer can
@@ -8932,9 +8935,11 @@ read the copied iterator value. In the example above, the write to the
 current element leaves both the iterator and `contribution` intact, and the
 write to the next element changes the value read on the next iteration.
 A `break` or `continue` before the declaration skips initialization.
-See [integer-array slice locals](#integer-array-slice-locals) for slice
-iteration. Other array element types, bit-register iteration, and locals
-without initializers are outside the supported subset.
+Initializers follow the existing conversion rules for the copied iterator.
+For example, a `float` iterator can be converted with `int(item)` and a
+`complex` iterator's real component with `int(real(item))`. An initializer
+uses the iterator's effective width after any `uint` or `angle` widening.
+See [array slice locals](#array-slice-locals) for slice iteration.
 
 ## Static array-slice for loops
 
@@ -8971,7 +8976,7 @@ for int value in values[4:-2:0] {
 The body is generated once and uses a private position and copied iterator;
 negative positions are normalized at each visit. `break`, `continue`, nested
 loops, and source shadowing follow the ordinary array-loop rules.
-See [integer-array slice locals](#integer-array-slice-locals) for supported
+See [array slice locals](#array-slice-locals) for supported
 local declarations. Discrete index sets, concatenation, multidimensional
 arrays, and aliases remain unsupported.
 
@@ -9014,13 +9019,13 @@ A reached selection exceeding that capacity fails before its body. The array
 element values are not snapshotted. Static slices continue to use their
 separate path and do not consume this runtime position storage.
 
-### Integer-array slice locals
+<a name="integer-array-slice-locals"></a>
 
-Static and runtime range slices of one-dimensional `int` arrays support
-mutable, unsized `int` declarations with explicit initializers. The source
-array, bounds, and step use the enclosing scope. An initializer can read the
-copied iterator value. A declaration directly in the body cannot redeclare
-the iterator, but a nested scope can shadow it.
+### Array slice locals
+
+Static and runtime range slices support [the same array types and local
+declarations as whole-array loops](#array-for-local-integers). The source array,
+bounds, and step use the enclosing scope.
 
 Each local uses one QCX `INT` slot. Its initializer runs every time
 execution reaches the declaration, after the current array element is
@@ -9140,7 +9145,7 @@ Nested integer-range/set loops, supported array and bit-register loops, and
 to that loop's next iteration. A float iterator does not enable floating-point
 ranges or discrete sets. Slices outside supported loops and assignments, multidimensional arrays, aliases, arbitrary
 array expressions, and arrays of other unsupported element types remain outside
-this subset; general block-local declarations remain unsupported.
+this subset.
 
 The body is generated once using the existing QCX loop instructions. A private
 `INT` index and copied `REAL` iterator remain reserved throughout the body,
@@ -9195,7 +9200,7 @@ numeric casts as described for Boolean array elements.
 Nested supported range, set, array, bit-register, and `while` loops are supported.
 `break` exits the nearest loop; `continue` proceeds to its next iteration. Boolean
 iterators do not enable Boolean ranges or sets. Slices outside supported loops and assignments, multidimensional arrays,
-aliases, arbitrary array expressions, and block-local declarations remain unsupported.
+aliases and arbitrary array expressions remain unsupported.
 
 The body is generated once using existing QCX loop instructions, with a private
 `INT` position and copied Boolean iterator reserved throughout the body. No new
@@ -9254,8 +9259,7 @@ skipped bodies and short-circuit operands. Iterator types, read-only bindings,
 conditions, and unsupported operators are validated even inside empty enclosing
 loops, without executing skipped arithmetic. Failed lowering releases loop-owned
 temporaries while preserving caller-owned storage. Slices outside supported loops and assignments, multidimensional
-arrays, aliases, arbitrary array expressions, and block-local declarations remain
-outside this subset.
+arrays, aliases, and arbitrary array expressions remain outside this subset.
 
 ## Angle-array for loops
 
@@ -9346,7 +9350,7 @@ while caller-owned storage is preserved. Runtime iteration counts do not consume
 expansion budgets; nested and enclosing expanded loops retain their accounting.
 No new bra instruction or build option is required. Angle ranges/sets, narrowing
 iterator widths, array slices outside supported loops, assignments and initializers, aliases, arbitrary array expressions, multidimensional
-or zero-length arrays, and block-local declarations remain unsupported.
+or zero-length arrays remain unsupported.
 Iteration over an element's bits uses scalar `bit` iterators, as described under
 [angle bit-selection loops](#angle-bit-selection-for-loops).
 
@@ -10143,8 +10147,8 @@ initializers. The same rules apply in nested `while`, `if`, `else`,
 `for`, the [expanded-range](#expanded-range-for-local-integers),
 [runtime-range](#runtime-range-for-local-integers),
 [integer-set](#integer-set-for-local-integers),
-[integer-array](#integer-array-for-local-integers), and
-[integer-array slice](#integer-array-slice-locals) rules determine whether
+[whole-array](#array-for-local-integers), and
+[array slice](#array-slice-locals) rules determine whether
 local declarations are supported.
 
 The loop condition uses the enclosing scope. Each local enters scope after
@@ -11467,8 +11471,9 @@ skipped checks, bounds failures, zero divisors, and checked conversions.
 loops against an independent index model, including 600 range shapes, all
 supported array element types, widening, live source mutations, captured bounds,
 empty and skipped loops, extreme steps, and failures before the body. It also
-checks local initialization for both slice forms, including repeated positions
-and initializers skipped by loop control, and executes the documented example.
+checks local initialization in whole-array loops and both slice forms, including
+repeated positions and initializers skipped by loop control, and executes the
+documented example.
 Run with `--bra /path/to/bra`, including a UBSan build.
 
 `bra/test/qasm2qcx_runtime_array_slice_source_numerical.py` checks runtime
