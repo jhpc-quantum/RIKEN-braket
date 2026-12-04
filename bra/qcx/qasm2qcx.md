@@ -215,8 +215,9 @@ The converter currently covers:
 - runtime iteration over one-dimensional `int`, `uint`, `float`, `bool`,
   `complex`, and `angle` arrays, with initialized local `int` declarations in
   [whole-array loops](#array-for-local-integers) and [slice loops](#array-slice-locals);
-- runtime iteration over mutable bit registers with scalar `bit` iterators;
-- unrolled iteration over named constant bit registers with scalar `bit` iterators;
+- runtime iteration over named mutable bit registers and unrolled iteration over
+  named constant bit registers, with scalar `bit` iterators and
+  [initialized local `int` declarations](#bit-register-for-local-integers);
 - scalar-bit iteration over static selections and runtime sets/ranges on named
   mutable and constant bit registers;
 - iteration over supported sized-angle bit selections with scalar `bit` iterators;
@@ -264,8 +265,9 @@ bodies, including nested conditionals. For scopes inside loops, see
 [expanded-range for-local integers](#expanded-range-for-local-integers),
 [runtime-range for-local integers](#runtime-range-for-local-integers),
 [integer-set for-local integers](#integer-set-for-local-integers),
-[array for-local integers](#array-for-local-integers), and
-[array slice locals](#array-slice-locals).
+[array for-local integers](#array-for-local-integers),
+[array slice locals](#array-slice-locals), and
+[bit-register for-local integers](#bit-register-for-local-integers).
 Declarations in anonymous blocks are outside this subset.
 
 ### Switch statements
@@ -9397,7 +9399,8 @@ bit[3] flags = "111";
 int total = 0;
 for bit value in flags {
     flags[1] = 0;
-    total += int(value);
+    int contribution = int(value);
+    total += contribution;
 }
 // total is 2: the visited values are 1, 0, 1.
 ```
@@ -9435,8 +9438,7 @@ explicit integer cast. Static register selections are also iterable, as describe
 [runtime multi-entry sets](#runtime-multi-entry-selection-sources) and
 [runtime ranges](#runtime-dependent-bit-register-range-loops).
 Runtime user-supplied qubit indices, other runtime-dependent register selections
-as iterable sources, aliases, general
-array-type iteration, and block-local declarations remain unsupported.
+as iterable sources, aliases, and general array-type iteration remain unsupported.
 
 ### Constant sources
 
@@ -9456,7 +9458,8 @@ int visits = 0;
 for bit value in FLAGS {
     visits += 1;
     if (!value) { continue; }
-    count += uint(value);
+    int contribution = int(value);
+    count += uint(contribution);
 }
 bool unchanged = FLAGS == "10001111";
 // Visits 1, 1, 1, 1, 0, 0, 0, 1; count is 5, visits is 8.
@@ -9482,8 +9485,23 @@ An empty enclosing constant loop validates the nested loop without expanding
 its body. Large registers can therefore hit expansion limits even though their
 declarations and constant expressions are otherwise supported. No new bra/QCX
 instruction is required. Computed register expressions, runtime-dependent
-selections outside the loop subsets below, aliases, scalar bits,
-and general block-local declarations remain unsupported for bit-register loop sources.
+selections outside the loop subsets below, aliases, and scalar bits remain
+unsupported for bit-register loop sources.
+
+### Bit-register for-local integers
+
+A `for bit` loop over a named whole `bit[N]` or `const bit[N]` register can
+declare mutable, unsized `int` variables with explicit initializers, as shown
+above. This includes `N = 1`. Initializers can read the copied scalar-bit
+iterator using an explicit cast such as `int(value)`. A declaration directly
+in the body cannot redeclare the iterator, but a nested scope can shadow it.
+
+Each declaration uses one QCX `INT` slot, including across all unrolled copies
+of a constant-register body. The initializer runs each time execution reaches
+the declaration, after the iterator is populated. A `break` or `continue`
+before the declaration skips its initializer. This support applies to whole
+registers. Local declarations in bit-register and angle-bit selection loops
+remain unsupported.
 
 ### Static selection sources
 
@@ -10147,8 +10165,9 @@ initializers. The same rules apply in nested `while`, `if`, `else`,
 `for`, the [expanded-range](#expanded-range-for-local-integers),
 [runtime-range](#runtime-range-for-local-integers),
 [integer-set](#integer-set-for-local-integers),
-[whole-array](#array-for-local-integers), and
-[array slice](#array-slice-locals) rules determine whether
+[whole-array](#array-for-local-integers),
+[array slice](#array-slice-locals), and
+[whole bit-register](#bit-register-for-local-integers) rules determine whether
 local declarations are supported.
 
 The loop condition uses the enclosing scope. Each local enters scope after
@@ -11610,9 +11629,10 @@ and cleanup preserving caller-owned storage.
 registers, bit-string element order, live mutation, casts and conditions,
 scalar assignments, mixed loop nesting and typed shadowing, repeated entry,
 measurement-controlled transfers and source updates, gate parameters, and
-skipped arithmetic and bounds checks. Mutation and position-based transfers
-are checked against 288 explicit Python reference cases. Unit tests additionally
-cover iterator typing, invalid sources and iterator types, storage cleanup,
+skipped arithmetic and bounds checks. It also checks when local initializers
+run in whole mutable and constant register loops. Mutation and position-based
+transfers are checked against 288 explicit Python reference cases. Unit tests
+also cover iterator typing, invalid sources and iterator types, storage cleanup,
 reserved names, fixed-size code generation, and expansion budgets.
 
 `bra/test/qasm2qcx_constant_bit_register_loop_numerical.py` checks literal-bit
