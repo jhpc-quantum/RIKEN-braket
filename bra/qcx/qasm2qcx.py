@@ -975,6 +975,8 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
         if isinstance(statement, ast.ForInLoop):
             source = statement.set_declaration
             if (isinstance(source, (ast.RangeDefinition, ast.DiscreteSet))
+                    or (isinstance(source, ast.Identifier)
+                        and isinstance(statement.type, ast.BitType) and statement.type.size is None)
                     or (isinstance(source, (ast.Identifier, ast.IndexExpression))
                         and isinstance(statement.type, (
                             ast.IntType, ast.UintType, ast.FloatType, ast.BoolType, ast.ComplexType, ast.AngleType)))):

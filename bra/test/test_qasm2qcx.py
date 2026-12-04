@@ -26207,6 +26207,33 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         loop, = program.statements[-1].if_block
         self.assertEqual(resolution.declarations, loop.block)
 
+    def test_whole_bit_register_body_can_bind_locals_and_shadow_its_iterator(self):
+        for qualifier in ('', 'const '):
+            with self.subTest(qualifier=qualifier):
+                program, resolution = self.resolve(f'''{qualifier}bit[2] flags = "01";
+                    int result;
+                    for bit flags in flags {{
+                        int local = int(flags);
+                        if (true) {{ int flags = int(flags) + local; result = flags; }}
+                        result = int(flags);
+                    }}''')
+                loop = program.statements[-1]
+                local, conditional, after_if = loop.block
+                shadow, assignment = conditional.if_block
+                self.assertEqual(resolution.declarations, [local, shadow])
+                for reference in (loop.set_declaration, local.init_expression.argument,
+                                  shadow.init_expression.lhs.argument, after_if.rvalue.argument):
+                    self.assertNotIn(id(reference), resolution.references)
+                self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
+                self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
+
+    def test_whole_bit_register_body_rejects_iterator_redeclaration_and_missing_initializer(self):
+        prefix = 'bit[2] flags = "01"; for bit item in flags '
+        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier item '):
+            self.resolve(prefix + '{ int item = 0; }')
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'within for requires an initializer expression'):
+            self.resolve(prefix + '{ int local; }')
+
     def test_integer_slice_bounds_use_enclosing_binding_before_iterator_shadowing(self):
         program, resolution = self.resolve('''array[int, 4] values = {1, 2, 3, 4}; int result;
             if (true) {
@@ -26556,10 +26583,6 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
             f'LET {index} += 1', 'JUMP QASM2QCX_LOOP_0_BODY'])
         self.assertEqual(lines[end + 1:], ['LET R1 += VALUES63:0'])
 
-    def test_local_declarations_remain_unsupported_for_bit_register_loops(self):
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-            convert('OPENQASM 3.0; bit[2] values = "01"; for bit item in values { int local = 1; }')
-
     def test_int_iterator_does_not_bypass_array_element_type_validation(self):
         with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'matching element and iterator types'):
             convert('''OPENQASM 3.0; array[float, 2] values = {1.0, 2.0};
@@ -26632,6 +26655,76 @@ class IntegerArraySliceForLocalIntLoweringTests(unittest.TestCase):
                 with self.subTest(bounds=bounds, body=body, suffix=suffix), self.assertRaises(
                         qasm2qcx.NoVariableNameException):
                     convert(prefix + f'for int item in values[{bounds}] {{ {body} }} {suffix}')
+
+
+class BitRegisterForLocalIntLoweringTests(unittest.TestCase):
+    def test_mutable_register_initializes_local_after_loading_each_bit(self):
+        for width, bits in ((1, '1'), (3, '101')):
+            with self.subTest(width=width):
+                lines = convert(f'''OPENQASM 3.0; bit[{width}] flags = "{bits}";
+                    int total = 0; bool skip = false;
+                    for bit item in flags {{
+                        if (skip) {{ continue; }}
+                        int local = int(item);
+                        total += local;
+                    }}''')
+                slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                self.assertEqual(len(slots), 1)
+                local = slots[0]
+                body = lines.index('@QASM2QCX_LOOP_0_BODY')
+                advance = lines.index('@QASM2QCX_LOOP_0_NEXT')
+                self.assertLess(lines.index(f'VAR {local} INT'), body)
+                _, iterator, _, source = lines[body + 1].split()
+                if width == 1:
+                    self.assertEqual(source, 'FLAGS31')
+                else:
+                    self.assertRegex(source, r'^FLAGS31:QASM2QCX_INT_\d+$')
+                skip = lines.index('JUMP QASM2QCX_LOOP_0_NEXT')
+                cast, initialize, accumulate = lines[advance - 3:advance]
+                converted = cast.split()[1]
+                self.assertLess(body + 1, skip)
+                self.assertLess(skip, advance - 3)
+                self.assertEqual(cast, f'LET {converted} := :INT:{iterator}')
+                self.assertEqual(initialize, f'LET {local} := {converted}')
+                self.assertEqual(accumulate, f'LET TOTAL31 += {local}')
+                self.assertEqual([line for line in lines if line.startswith(f'LET {local} ')], [initialize])
+                self.assertIn('JUMP QASM2QCX_LOOP_0_BODY', lines[advance:])
+
+    def test_constant_register_expands_initializers_using_one_local_slot(self):
+        for width, bits in ((1, '1'), (3, '110')):
+            with self.subTest(width=width):
+                lines = convert(f'''OPENQASM 3.0; const bit[{width}] flags = "{bits}";
+                    int total = 0; bool skip = false;
+                    for bit item in flags {{
+                        if (skip) {{ continue; }}
+                        int local = int(item);
+                        total += local;
+                    }}''')
+                slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                self.assertEqual(len(slots), 1)
+                local = slots[0]
+                writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} ')]
+                self.assertEqual(len(writes), width)
+                start = lines.index('LET SKIP15 := 0') + 1
+                self.assertLess(lines.index(f'VAR {local} INT'), start)
+                iterator = lines[start].split()[1]
+                for index, (bit, write) in enumerate(zip(reversed(bits), writes)):
+                    self.assertEqual(lines[start], f'LET {iterator} := {bit}')
+                    next_label = f'QASM2QCX_LOOP_0_NEXT_{index}'
+                    self.assertIn(f'JUMP {next_label}', lines[start + 1:write - 1])
+                    converted = lines[write - 1].split()[1]
+                    self.assertEqual(lines[write - 1], f'LET {converted} := :INT:{iterator}')
+                    self.assertEqual(lines[write:write + 3],
+                                     [f'LET {local} := {converted}', f'LET TOTAL31 += {local}', f'@{next_label}'])
+                    start = write + 3
+                self.assertEqual(lines[start], '@QASM2QCX_LOOP_0_END')
+
+    def test_local_declarations_remain_unsupported_for_bit_selection_loops(self):
+        for declaration in ('bit[2] values = "01";', 'const bit[2] values = "01";',
+                            'angle[4] values = 0.0;'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
+                convert(f'OPENQASM 3.0; {declaration} for bit item in values[0:1] {{ int local = 1; }}')
 
 
 class TypedArrayForLocalIntLoweringTests(unittest.TestCase):
