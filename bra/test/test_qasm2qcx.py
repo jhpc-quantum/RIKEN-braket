@@ -26206,9 +26206,34 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
             if (true) { for float item in values { int local = 1; } }''')
         self.assertEqual(resolution.declarations, [])
 
+    def test_integer_slice_bounds_use_enclosing_binding_before_iterator_shadowing(self):
+        program, resolution = self.resolve('''array[int, 4] values = {1, 2, 3, 4}; int result;
+            if (true) {
+                int i = 1;
+                for int i in values[i:i:i + 2] {
+                    int local = i;
+                    if (true) { int i = i + local; result = i; }
+                    result = i;
+                }
+                result = i;
+            }''')
+        enclosing, loop, after_loop = program.statements[-1].if_block
+        local, conditional, after_if = loop.block
+        shadow, assignment = conditional.if_block
+        bounds = loop.set_declaration.index[0]
+        self.assertEqual(resolution.declarations, [enclosing, local, shadow])
+        for reference in (bounds.start, bounds.step, bounds.end.lhs, after_loop.rvalue):
+            self.assertIs(resolution.references[id(reference)], enclosing)
+        for reference in (local.init_expression, shadow.init_expression.lhs, after_if.rvalue):
+            self.assertNotIn(id(reference), resolution.references)
+        self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
+        self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
+
     def test_integer_array_body_rejects_iterator_redeclaration(self):
-        with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
-            self.resolve('array[int, 2] values; for int i in values { int i = 0; }')
+        for source in ('values', 'values[0:1]', 'values[first:1]'):
+            with self.subTest(source=source), self.assertRaisesRegex(
+                    qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
+                self.resolve(f'int first = 0; array[int, 2] values; for int i in {source} {{ int i = 0; }}')
 
     def test_set_body_local_cannot_redeclare_iterator_and_requires_an_initializer(self):
         for elements in ('{1, 1}', '{last, last}'):
@@ -26285,7 +26310,8 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
     def test_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
                 'for int i in [0:1] { int local; }',
-                'array[int, 2] values = {0, 1}; for int i in values[0:1] { while (true) { int local = i; } }',
+                'array[float, 2] values = {0.0, 1.0}; '
+                'for float i in values[0:1] { while (true) { int local = 1; } }',
                 'while (true) { int local; }',
                 'while (true) { switch (0) { case 0 { int local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
@@ -26395,11 +26421,6 @@ class RuntimeForLocalIntLoweringTests(unittest.TestCase):
                 ('for int i in [0:stop] { int i = 1; }', qasm2qcx.DuplicateIdentifierException)):
             with self.subTest(source=source), self.assertRaises(exception):
                 convert(prefix + source)
-
-    def test_initialized_locals_are_rejected_in_array_slice_loops(self):
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-            convert('OPENQASM 3.0; array[int, 2] values = {1, 2}; '
-                    'for int i in values[0:1] { int local = i; }')
 
 
 class ExpandedForLocalIntLoweringTests(unittest.TestCase):
@@ -26536,8 +26557,8 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
 
     def test_local_declarations_remain_unsupported_for_other_collection_paths(self):
         for declaration, iterator, source in (
-                ('array[int, 2] values = {1, 2};', 'int item', 'values[0:1]'),
-                ('int first = 0; array[int, 2] values = {1, 2};', 'int item', 'values[first:1]'),
+                ('array[uint, 2] values = {1, 2};', 'uint item', 'values[0:1]'),
+                ('int first = 0; array[uint, 2] values = {1, 2};', 'uint item', 'values[first:1]'),
                 ('array[float, 2] values = {1.0, 2.0};', 'float item', 'values'),
                 ('bit[2] values = "01";', 'bit item', 'values')):
             with self.subTest(declaration=declaration, source=source), self.assertRaisesRegex(
@@ -26558,6 +26579,64 @@ class IntegerArrayForLocalIntLoweringTests(unittest.TestCase):
                 ('for int item in values { int local = item; } r = local;', qasm2qcx.NoVariableNameException)):
             with self.subTest(source=source), self.assertRaises(exception):
                 convert(prefix + source)
+
+
+class IntegerArraySliceForLocalIntLoweringTests(unittest.TestCase):
+    def test_both_slice_paths_load_iterator_before_initializer_and_continue_skips_it(self):
+        for bounds in ('-1:2', 'first:stride:last'):
+            with self.subTest(bounds=bounds):
+                lines = convert(f'''OPENQASM 3.0; array[int, 3] values = {{2, 3, 5}};
+                    int first = -1; int stride = 1; int last = 2; int r = 0;
+                    for int item in values[{bounds}] {{
+                        if (item == 2) {{ continue; }}
+                        int local = item;
+                        r += local;
+                    }}''')
+                slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                self.assertEqual(len(slots), 1)
+                local = slots[0]
+                body = lines.index('@QASM2QCX_LOOP_0_BODY')
+                advance = lines.index('@QASM2QCX_LOOP_0_NEXT')
+                load = next(index for index in range(body + 1, advance)
+                            if lines[index].startswith('LET ') and ' := VALUES63:' in lines[index])
+                iterator = lines[load].split()[1]
+                update = f'LET {local} := {iterator}'
+                self.assertLess(lines.index(f'VAR {local} INT'), body)
+                self.assertLess(load, lines.index('JUMP QASM2QCX_LOOP_0_NEXT'))
+                self.assertLess(lines.index('JUMP QASM2QCX_LOOP_0_NEXT'), lines.index(update))
+                self.assertEqual(lines.count(update), 1)
+                self.assertEqual(lines[advance - 2:advance], [update, f'LET R1 += {local}'])
+                if bounds == 'first:stride:last':
+                    finish = lines.index('@QASM2QCX_LOOP_0_SLICE_FINISH')
+                    capture = next(index for index, line in enumerate(lines)
+                                   if line.startswith('LET QASM2QCX_POSITIONS_'))
+                    self.assertLess(capture, finish)
+                    self.assertLess(finish, body)
+                    self.assertTrue(lines[body - 1].startswith('JUMPIF QASM2QCX_LOOP_0_END '))
+                else:
+                    self.assertFalse(any(line.startswith('VAR QASM2QCX_POSITIONS_') for line in lines))
+
+    def test_empty_slices_validate_initializer_without_evaluating_it(self):
+        prefix = 'OPENQASM 3.0; array[int, 3] values = {1, 2, 3}; int first = 2; int zero = 0; '
+        for bounds in ('2:1', 'first:1'):
+            with self.subTest(bounds=bounds):
+                for expression, exception in (('missing + item', qasm2qcx.NoVariableNameException),
+                                              ('0.5', qasm2qcx.NoImplicitCastException)):
+                    with self.subTest(expression=expression), self.assertRaises(exception):
+                        convert(prefix + f'for int item in values[{bounds}] {{ int local = {expression}; }}')
+        lines = convert(prefix + 'for int item in values[2:1] { int local = 1 / zero; }')
+        self.assertFalse(any(line.startswith(('LET QASM2QCX_LOCAL_', '@QASM2QCX_LOOP_0_BODY'))
+                             or ' /= ZERO15' in line for line in lines))
+
+    def test_slice_locals_cannot_be_read_before_declaration_or_outside_body(self):
+        prefix = 'OPENQASM 3.0; array[int, 3] values = {1, 2, 3}; int first = 0; int r = 0; '
+        for bounds in ('0:2', 'first:2'):
+            for body, suffix in (('r = local; int local = item;', ''),
+                                 ('int local = local;', ''),
+                                 ('int local = item;', 'r = local;')):
+                with self.subTest(bounds=bounds, body=body, suffix=suffix), self.assertRaises(
+                        qasm2qcx.NoVariableNameException):
+                    convert(prefix + f'for int item in values[{bounds}] {{ {body} }} {suffix}')
 
 
 class SwitchLocalIntLoweringTests(unittest.TestCase):
