@@ -46,12 +46,59 @@ def check_local_declarations(bra: pathlib.Path) -> None:
         for int item in values[first:last] { int local = 1 / zero; break; }''', 'assertion failed')
 
 
+def check_typed_array_local_declarations(bra: pathlib.Path) -> None:
+    cases = (
+        ('uint[4]', 'uint[8]', '1, 2, 3', 'uint[4](7)', 'int(~item)', (254, 248, 252)),
+        ('float', 'float', '1.5, 2.5, 3.5', '7.75', 'int(item)', (1, 7, 3)),
+        ('bool', 'bool', 'true, true, true', 'false', 'int(item)', (1, 0, 1)),
+        ('complex', 'complex', '1+2im, 2+3im, 3+4im', '7+8im', 'int(real(item))', (1, 7, 3)),
+        ('angle[4]', 'angle[8]', 'angle[4]("0001"), angle[4]("0010"), angle[4]("0011")',
+         'angle[4]("0111")', 'item / angle[8]("00000001")', (16, 112, 48)),
+    )
+    for element, iterator, values, replacement, initializer, expected in cases:
+        first, second, third = expected
+        # The nested local adds one to the middle value in the recorded result.
+        record = (first * 1000 + second + 1) * 1000 + third
+        for source in ('values', 'values[0:2]', 'values[first:step:last]'):
+            check_program(bra, f'''array[{element}, 3] values = {{{values}}};
+                int first = 0; int step = 1; int last = 2;
+                int visits = 0; int record = 0;
+                for {iterator} item in {source} {{
+                    if (visits == 0) {{ values[1] = {replacement}; first = 2; step = 0; last = 0; }}
+                    int local = {initializer};
+                    if (visits == 1) {{ int item = local + 1; record = record * 1000 + item; }}
+                    else {{ record = record * 1000 + local; }}
+                    local = 99;
+                    visits += 1;
+                }}''', ('RECORD63', 'VISITS63'), [str(record), '3'])
+
+    for source in ('values[2:0]', 'values[first:last]'):
+        check_program(bra, f'''array[float, 3] values = {{1.0, 2.0, 3.0}};
+            int first = 2; int last = 0; int zero = 0; int total = 7;
+            for float item in {source} {{ int local = int(item) / zero; total = local; }}''',
+                      ('TOTAL31',), ['7'])
+
+    for source in ('values', 'values[0:2]', 'values[first:last]'):
+        body = f'''array[float, 3] values = {{0.0, 2.0, 0.0}};
+            int first = 0; int last = 2; int position = -1; int total = 0;
+            for float item in {source} {{
+                position += 1;
+                if (position == 0 && skip_first) {{ continue; }}
+                if (position == 2) {{ break; }}
+                int local = 12 / int(item);
+                total += local;
+            }}'''
+        check_program(bra, 'bool skip_first = true; ' + body, ('TOTAL31', 'POSITION255'), ['6', '2'])
+        check_error(bra, 'bool skip_first = false; ' + body, 'integer division by zero in LET')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', required=True, type=pathlib.Path)
     bra = parser.parse_args().bra
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     check_local_declarations(bra)
+    check_typed_array_local_declarations(bra)
     document = (pathlib.Path(__file__).resolve().parents[1] / 'qcx/qasm2qcx.md').read_text()
     marker = '<!-- runtime-array-slice-loop-example -->'
     if document.count(marker) != 1:
