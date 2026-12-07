@@ -3,9 +3,12 @@
 
 import argparse
 import importlib.util
+import math
 import pathlib
 import resource
 import subprocess
+
+from qasm2qcx_inverse_numerical import check_amplitudes
 
 
 path = pathlib.Path(__file__).parents[1] / 'qcx' / 'qasm2qcx.py'
@@ -160,6 +163,44 @@ def check_bit_locals(bra):
         }}''', ['101', '1'])
 
 
+def check_measurement_locals(bra):
+    for preparation, expected in (('', '3'), ('U(pi, 0, pi) q;', '4')):
+        check_output(bra, f'''OPENQASM 3.1; qubit q; {preparation}
+            bit x = 1; int r = 0; int selector = 1;
+            switch (selector) {{
+                case 1 {{
+                    {{
+                        bit x = measure q;
+                        if (x) {{ r = 3; }} else {{ r = 2; }}
+                    }}
+                }}
+                default {{ r = 99; }}
+            }}
+            r += int(x);''', [expected, '1'])
+
+    prefix = 'OPENQASM 3.0; qubit q; bit x = 1; int r = 0; int last = 2; '
+    for header, update in (('for int i in [0:2]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            reset q;
+            if (i == 1) {{ U(pi, 0, pi) q; }}
+            bit x = measure q;
+            r = r * 10 + int(x);
+            x = true;
+        }}''', ['10', '1'])
+
+    prefix = 'qubit q; h q; s q; bool reached = false; int last = 1; '
+    amplitude = 1 / math.sqrt(2)
+    for body in (
+            'if (reached) { { bit outcome = measure q; } }',
+            'for int i in [0:1] { continue; bit outcome = measure q; }',
+            'for int i in [0:last] { break; bit outcome = measure q; }',
+            'while (true) { { break; bit outcome = measure q; } }',
+            'for int i in [1:0] { bit outcome = measure q; }'):
+        check_amplitudes(bra, prefix + body, [amplitude, 1j * amplitude])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -202,7 +243,8 @@ def main():
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
     check_bit_locals(bra)
-    print('Block-local integer, Boolean, and scalar-bit checks passed')
+    check_measurement_locals(bra)
+    print('Block-local declaration and measurement checks passed')
 
 
 if __name__ == '__main__':

@@ -36963,12 +36963,106 @@ class BlockLocalBitTests(unittest.TestCase):
             ('{ bit saved = saved; }', qasm2qcx.NoVariableNameException),
             ('{ bool saved = false; bit saved = 0; }', qasm2qcx.DuplicateIdentifierException),
             ('{ bit saved; }', qasm2qcx.UnsupportedOpenQASMError),
-            ('qubit q; { bit saved = measure q; }', qasm2qcx.UnsupportedOpenQASMError),
             ('{ bit[1] saved = "1"; }', qasm2qcx.UnsupportedOpenQASMError),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
+
+
+class BlockLocalMeasurementTests(unittest.TestCase):
+    def test_branch_measurement_copies_the_outcome_to_the_shadowing_bit(self):
+        lines = convert('''OPENQASM 3.0; qubit q; bit outcome = 0; int result = 0;
+            if (true) {
+                bit outcome = measure q;
+                if (outcome) { result += 2; }
+            }
+            result += int(outcome);''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        branch = lines.index('@QASM2QCX_IF_0')
+        measurement = lines.index('M 0')
+        self.assertLess(lines.index(f'VAR {local} INT'), branch)
+        self.assertLess(branch, measurement)
+        self.assertEqual(lines[measurement + 1], f'LET {local} := :OUTCOME')
+        self.assertIn(rf'JUMPIF QASM2QCX_IF_1 {local} \= 0',
+                      lines[measurement + 2:lines.index('@QASM2QCX_END_IF_0')])
+        self.assertRegex(lines[-2], r'^LET QASM2QCX_INT_\d+ := :INT:OUTCOME127$')
+
+    def test_switch_and_anonymous_block_use_the_qubit_binding_before_the_local(self):
+        lines = convert('''OPENQASM 3.1; include "stdgates.inc"; qubit[2] wires;
+            int selector = 0; int result = 0;
+            switch (selector) {
+                case 0 { { bit wires = measure wires[1]; if (wires) { result += 1; } } }
+                default { bit wires = measure wires[0]; if (wires) { result += 2; } }
+            }
+            x wires[0];''')
+        case, default = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        case_start = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default_start = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertEqual(lines[case_start + 1:case_start + 3], ['M 1', f'LET {case} := :OUTCOME'])
+        self.assertEqual(lines[default_start + 1:default_start + 3], ['M 0', f'LET {default} := :OUTCOME'])
+        self.assertEqual(lines[-1], 'X 0')
+
+    def test_local_measurements_require_scalar_bits_and_scalar_qubit_operands(self):
+        cases = (
+            ('qubit[1] q; { bit outcome = measure q; }', qasm2qcx.InvalidBitOperandException),
+            ('qubit[2] q; { bit outcome = measure q[0:0]; }', qasm2qcx.InvalidBitOperandException),
+            ('qubit[2] q; { bit outcome = measure q[2]; }', qasm2qcx.InvalidQubitOperandException),
+            ('qubit q; { bool outcome = measure q; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('qubit[1] q; { bit[1] outcome = measure q; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('qubit q; { bit outcome = measure q; } bit result = outcome;', qasm2qcx.NoVariableNameException),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+
+class LoopLocalMeasurementTests(unittest.TestCase):
+    def test_loop_transfers_bypass_measurement_and_outcome_copy(self):
+        cases = (
+            ('2', 'q[item]', (0, 1, 2), [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('last', 'q[1]', (1,), ['QASM2QCX_LOOP_0_NEXT']),
+        )
+        for stop, qubit, indices, next_labels in cases:
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; qubit[3] q; int last = 2; int total = 0;
+                    for int item in [0:{stop}] {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        {{ bit outcome = measure {qubit}; if (outcome) {{ total += 1; }} }}
+                    }}''')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                measurements = [index for index, line in enumerate(lines) if line.startswith('M ')]
+                self.assertEqual([lines[index] for index in measurements], [f'M {index}' for index in indices])
+                self.assertLess(lines.index(f'VAR {local} INT'), measurements[0])
+                before = 0
+                for measurement, next_label in zip(measurements, next_labels):
+                    self.assertIn(f'JUMP {next_label}', lines[before:measurement])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', lines[before:measurement])
+                    self.assertEqual(lines[measurement + 1], f'LET {local} := :OUTCOME')
+                    after = lines.index(f'@{next_label}')
+                    self.assertLess(measurement + 1, after)
+                    before = after
+
+    def test_empty_loop_validates_measurement_operands_without_emitting_measurements(self):
+        prefix = 'OPENQASM 3.0; qubit[2] q; qubit[1] one; qubit single; int last = 1; '
+        empty_loop = 'for int item in [1:0]'
+        lines = convert(prefix + empty_loop + ' { bit outcome = measure q[item]; }')
+        self.assertFalse(any(line.startswith('M ') or ':OUTCOME' in line for line in lines))
+        cases = (
+            ('bit outcome = measure missing;', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure q[2];', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure q[false];', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure q[last];', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure one;', qasm2qcx.InvalidBitOperandException),
+            ('bit outcome = measure q[0:0];', qasm2qcx.InvalidBitOperandException),
+            ('bit outcome = measure q[{0}];', qasm2qcx.InvalidBitOperandException),
+            ('for int single in [0:1] { bit outcome = measure single; }', qasm2qcx.InvalidQubitOperandException),
+            ('for int index in [0:last] { bit outcome = measure q[index]; }', qasm2qcx.InvalidQubitOperandException),
+        )
+        for body, error in cases:
+            with self.subTest(body=body), self.assertRaises(error):
+                convert(prefix + empty_loop + f' {{ {{ {body} }} }}')
 
 
 class LoopLocalBitTests(unittest.TestCase):

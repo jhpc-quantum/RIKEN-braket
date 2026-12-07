@@ -195,7 +195,8 @@ The converter currently covers:
   actual runtime selection lengths;
 - scalar `bool` variables and constants, Boolean literals, expression
   assignments, and [initialized block-local `bool` declarations](#block-local-booleans);
-- [block-local scalar `bit` declarations](#block-local-scalar-bits) with expression initializers;
+- [block-local scalar `bit` declarations](#block-local-scalar-bits) with
+  expression or measurement initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -339,9 +340,9 @@ or loop transfer that bypasses the declaration skips initialization.
 ### Block-local scalar bits
 
 Mutable scalar `bit` locals are supported in branches, `switch` arms,
-anonymous blocks, and supported loops. They require an explicit expression
-initializer. The initializer can read an enclosing binding of the same name,
-and leaving the block restores that binding.
+anonymous blocks, and supported loops. They require an explicit expression or
+measurement initializer. The initializer can read an enclosing binding of the
+same name, and leaving the block restores that binding.
 
 ```qasm
 OPENQASM 3.0;
@@ -363,7 +364,32 @@ and `1` can initialize the local. An indexed read copies the selected bit
 when execution reaches the declaration. Changes to the source leave that
 copy intact, and a later visit reads the source again. A branch or loop
 transfer that bypasses the declaration also skips its runtime index checks.
-Local bit registers and measurement initializers remain outside this subset.
+Local bit-register declarations remain outside this subset.
+
+#### Local measurement initializers
+
+A scalar `bit` local can be initialized by measuring a scalar qubit or a
+single qubit selected by a literal index. Inside loops, the index can also
+use a supported compile-time integer expression, including an expanded
+loop iterator.
+
+```qasm
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit q;
+int total = 0;
+x q;
+{
+    bit outcome = measure q;
+    if (outcome) { total += 1; }
+}
+// total is 1. outcome goes out of scope at the end of the block.
+```
+
+Each time execution reaches the declaration, QCX runs `M` and then copies
+`:OUTCOME` to the local slot. A branch, `break`, or `continue` that bypasses
+the declaration skips both operations. The converter still validates the
+qubit operand in skipped bodies.
 
 ### Switch statements
 
@@ -12078,7 +12104,9 @@ errors in reached and skipped paths for both constant and runtime-valued sets.
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
 restoration, and initializer timing for local integers, Booleans, and scalar
 bits. It covers copied bit values, reached and bypassed index checks,
-repeated visits, switch arms, and transfers in nested loops.
+repeated visits, switch arms, and transfers in nested loops. Measurement
+tests check basis-state outcomes and compare complex amplitudes to verify
+that bypassed declarations leave the state intact.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm
