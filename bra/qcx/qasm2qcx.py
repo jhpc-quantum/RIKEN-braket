@@ -942,9 +942,10 @@ def _validate_switch_version(version: str | None) -> None:
 
 
 class _BranchLocalIntResolver(visitor.QASMVisitor):
-    """Record which branch-local declaration each source identifier refers to."""
+    """Record which block-local declaration each source identifier refers to."""
 
-    _SCOPED_STATEMENTS = (ast.BranchingStatement, ast.SwitchStatement, ast.WhileLoop, ast.ForInLoop)
+    _SCOPED_STATEMENTS = (
+        ast.BranchingStatement, ast.SwitchStatement, ast.WhileLoop, ast.ForInLoop, ast.CompoundStatement)
 
     def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
         self.declarations: list[ast.ClassicalDeclaration] = []
@@ -961,8 +962,12 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                 self.__visible_gates.update(stdgates)
 
     def __visit_scoped_statement(
-            self, statement: ast.BranchingStatement | ast.SwitchStatement | ast.WhileLoop | ast.ForInLoop, *,
+            self, statement: ast.BranchingStatement | ast.SwitchStatement | ast.WhileLoop | ast.ForInLoop
+            | ast.CompoundStatement, *,
             loop: str | None = None) -> None:
+        if isinstance(statement, ast.CompoundStatement):
+            self.__visit_block(statement.statements, loop=loop)
+            return
         if isinstance(statement, ast.BranchingStatement):
             self.visit(statement.condition)
             self.__visit_block(statement.if_block, loop=loop)

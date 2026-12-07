@@ -25960,6 +25960,24 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
                 (sibling_assignment.lvalue, sibling)):
             self.assertIs(resolution.references[id(reference)], declaration)
 
+    def test_anonymous_blocks_resolve_initializers_and_restore_enclosing_bindings(self):
+        program, resolution = self.resolve('''int x = 1;
+            {
+                int x = x;
+                { int x = x; x += 2; }
+                x += 3;
+            }
+            x += 4;''')
+        block = program.statements[1]
+        local, nested, outer_assignment = block.statements
+        inner, inner_assignment = nested.statements
+        self.assertEqual(resolution.declarations, [local, inner])
+        self.assertNotIn(id(local.init_expression), resolution.references)
+        self.assertNotIn(id(program.statements[-1].lvalue), resolution.references)
+        self.assertIs(resolution.references[id(inner.init_expression)], local)
+        self.assertIs(resolution.references[id(inner_assignment.lvalue)], inner)
+        self.assertIs(resolution.references[id(outer_assignment.lvalue)], local)
+
     def test_declared_names_are_visible_in_source_order(self):
         program, resolution = self.resolve('''if (true) {
             result = later;
@@ -26317,9 +26335,32 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
                 convert('OPENQASM 3.0; ' + source)
 
-    def test_anonymous_block_declaration_inside_branch_is_rejected(self):
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-            convert('OPENQASM 3.1; int result; if (true) { { int x = 1; } result = x; }')
+    def test_anonymous_block_locals_are_invisible_outside_the_block(self):
+        for source in (
+                '{ int local = 1; } int result = local;',
+                'int result; if (true) { { int local = 1; } result = local; }',
+                'int result; { { int local = 1; } { result = local; } }'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_nested_anonymous_block_declarations_inside_a_branch_use_local_storage(self):
+        lines = convert('''OPENQASM 3.0; int x = 4; int result = 0;
+            if (true) { { int x = x + 1; result = x; } result += x; }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'LET RESULT63 := {local}', lines)
+        self.assertIn('LET RESULT63 += X1', lines)
+
+    def test_anonymous_blocks_enforce_local_declaration_rules(self):
+        for source, error, diagnostic in (
+                ('{ int local; int local; }', qasm2qcx.DuplicateIdentifierException, 'Identifier local '),
+                ('{ float local = 1.0; }', qasm2qcx.UnsupportedOpenQASMError, 'mutable unsized int'),
+                ('for int i in [0:1] { { int local; } }', qasm2qcx.UnsupportedOpenQASMError,
+                 'within for requires an initializer expression'),
+                ('while (false) { { int local; } }', qasm2qcx.UnsupportedOpenQASMError,
+                 'within while requires an initializer expression')):
+            with self.subTest(source=source), self.assertRaisesRegex(error, diagnostic):
+                convert('OPENQASM 3.0; ' + source)
+        convert('OPENQASM 3.0; { int local; local = 1; }')
 
     def test_duplicate_local_is_rejected_even_in_an_unreached_branch(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
