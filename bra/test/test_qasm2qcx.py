@@ -36923,6 +36923,54 @@ class BlockLocalBoolTests(unittest.TestCase):
                 convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalBitTests(unittest.TestCase):
+    def test_branch_and_anonymous_block_locals_shadow_scalar_bits(self):
+        lines = convert('''OPENQASM 3.0; bit saved = 0; bit[2] flags = "10"; int index = 1; int result = 0;
+            if (true) {
+                bit saved = saved || flags[index];
+                if (saved) { result += 2; }
+                { bit saved = !saved; if (!saved) { result += 3; } saved = false; }
+                if (saved) { result += 5; }
+            }
+            result += int(saved);''')
+        branch_local, inner_local = [line.split()[1] for line in lines
+                                     if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {branch_local} INT', lines)
+        self.assertIn(f'VAR {inner_local} INT', lines)
+        self.assertIn(r'JUMPIF QASM2QCX_BOOL_TRUE_0 SAVED31 \= 0', lines)
+        self.assertIn(rf'JUMPIF QASM2QCX_BOOL_FALSE_1 {branch_local} \= 0', lines)
+        self.assertIn(rf'JUMPIF QASM2QCX_END_IF_2 {inner_local} \= 0', lines)
+        self.assertIn(f'LET {inner_local} := 0', lines)
+        self.assertIn(rf'JUMPIF QASM2QCX_IF_3 {branch_local} \= 0', lines)
+        self.assertRegex(lines[-2], r'^LET QASM2QCX_INT_\d+ := :INT:SAVED31$')
+
+    def test_switch_arms_accept_scalar_bit_locals(self):
+        lines = convert('''OPENQASM 3.1; int selector = 0; int result = 0;
+            switch (selector) {
+                case 0 { bit ready = true; if (ready) { result = 7; } }
+                default { bit ready = 0; result = int(ready); }
+            }''')
+        case, default = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        case_body = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default_body = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertIn(f'LET {case} := 1', lines[case_body:default_body])
+        self.assertIn(rf'JUMPIF QASM2QCX_IF_0 {case} \= 0', lines[case_body:default_body])
+        self.assertIn(f'LET {default} := 0', lines[default_body:])
+
+    def test_scalar_bit_locals_follow_block_scope_and_initializer_requirements(self):
+        cases = (
+            ('{ bit saved = 0; } bit result = saved;', qasm2qcx.NoVariableNameException),
+            ('{ bit saved = saved; }', qasm2qcx.NoVariableNameException),
+            ('{ bool saved = false; bit saved = 0; }', qasm2qcx.DuplicateIdentifierException),
+            ('{ bit saved; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('qubit q; { bit saved = measure q; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('{ bit[1] saved = "1"; }', qasm2qcx.UnsupportedOpenQASMError),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+
 class LoopLocalBoolTests(unittest.TestCase):
     def test_runtime_loop_initializes_one_boolean_slot_after_continue(self):
         lines = convert('''OPENQASM 3.0; int last = 2; int total = 0;

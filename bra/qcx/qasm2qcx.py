@@ -1012,22 +1012,24 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
                     if not (isinstance(child.type, ast.BoolType)
-                            or (isinstance(child.type, ast.IntType) and child.type.size is None)):
-                        raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
+                            or (isinstance(child.type, (ast.IntType, ast.BitType)) and child.type.size is None)):
+                        raise UnsupportedOpenQASMError(
+                            'block-local declaration requires mutable unsized int, bool, or scalar bit')
                     if not isinstance(child.init_expression, ast.Expression):
                         if loop is not None:
                             raise UnsupportedOpenQASMError(
                                 f'block-local declaration within {loop} requires an initializer expression')
-                        if isinstance(child.type, ast.BoolType):
+                        if not isinstance(child.type, ast.IntType):
                             raise UnsupportedOpenQASMError(
-                                'block-local bool declaration requires an initializer expression')
+                                'block-local declaration requires an initializer expression')
                     # Look up initializer operands before adding the new binding.
                     self.__visit_value(child.init_expression)
                     scope[name] = child
                     self.declarations.append(child)
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
-                    raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
+                    raise UnsupportedOpenQASMError(
+                        'block-local declaration requires mutable unsized int, bool, or scalar bit')
                 elif isinstance(child, self._SCOPED_STATEMENTS):
                     self.__visit_scoped_statement(child, loop=loop)
                 else:
@@ -1309,7 +1311,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
-        self.__local_types: dict[str, ast.IntType | ast.BoolType] = {}
+        self.__local_types: dict[str, ast.IntType | ast.BoolType | ast.BitType] = {}
         self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
