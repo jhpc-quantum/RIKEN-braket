@@ -1429,7 +1429,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             program = self.__program_with_local_names
             if not self.__is_initialization_process:
                 for name, local_type in self.__local_types.items():
-                    width = self.__bit_register_source_sizes.get(name, 1)
+                    width = (self.__bit_register_source_sizes[name]
+                             if isinstance(local_type, ast.BitType) and local_type.size is not None else 1)
                     self.__declare_classical_variable(local_type, self.__capitalize_variable_name(name), width)
         for statement in program.statements:
             self.visit(statement)
@@ -7227,6 +7228,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if not isinstance(initializer, ast.Expression):
                     raise UnsupportedOpenQASMError('block-local declaration')
                 if isinstance(child.type, ast.BitType):
+                    if child.type.size is not None and isinstance(initializer, ast.BitstringLiteral):
+                        if not self.__loop_bound_names(child.type.size).isdisjoint(iterators):
+                            raise InvalidDeclarationException('Bit register width cannot depend on a for-loop iterator')
+                        self.__discover_local_bit_register(child.identifier.name, child.type, initializer)
+                        continue
                     self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
                     continue
                 value_type, runtime = self.__loop_expression_info(initializer, iterators)
@@ -12079,6 +12085,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise WrongClassicalDeclarationException(variable_name)
 
                 self.__bit_variable_name_size_map[variable_name] = num_elements
+                if variable_type.size is not None:
+                    self.__sized_bit_variables.add(variable_name)
                 self.__qcx_lines.append(
                     f'VAR {variable_name} INT'
                     + (f' {num_elements}' if num_elements > 1 else ''))
@@ -14476,9 +14484,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if isinstance(variable_type, ast.BitType) else 1)
         if not is_local:
             self.__declare_classical_variable(variable_type, variable_name, num_elements)
-        if (isinstance(variable_type, ast.BitType)
-                and variable_type.size is not None):
-            self.__sized_bit_variables.add(variable_name)
 
         if statement.init_expression is None:
             return

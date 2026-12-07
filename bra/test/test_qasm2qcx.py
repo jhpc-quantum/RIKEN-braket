@@ -37015,6 +37015,74 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
                 convert('OPENQASM 3.0; ' + source)
 
 
+class LoopLocalBitRegisterTests(unittest.TestCase):
+    def test_loop_transfers_bypass_all_register_writes(self):
+        cases = (
+            ('for int item in [0:2]', [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('for int item in [0:last]', ['QASM2QCX_LOOP_0_NEXT']),
+            ('while (item < last)', ['QASM2QCX_LOOP_0_CONDITION']),
+        )
+        for header, continue_labels in cases:
+            with self.subTest(header=header):
+                lines = convert(f'''OPENQASM 3.0; const int width = 3; int last = 2; int item = 1;
+                    {header} {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        {{ bit[width] flags = "101"; }}
+                    }}''')
+                slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                _, local, storage_type, width = slot.split()
+                self.assertEqual((storage_type, width), ('INT', '3'))
+                writes = [f'LET {local}:0 := 1', f'LET {local}:1 := 0', f'LET {local}:2 := 1']
+                starts = [i for i, line in enumerate(lines) if line == writes[0]]
+                self.assertEqual(len(starts), len(continue_labels))
+                before = lines.index(slot) + 1
+                for start, label in zip(starts, continue_labels):
+                    self.assertIn(f'JUMP {label}', lines[before:start])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', lines[before:start])
+                    self.assertEqual(lines[start:start + len(writes)], writes)
+                    before = start + len(writes)
+
+    def test_singleton_local_register_can_be_iterated_in_a_nested_loop(self):
+        lines = convert('''OPENQASM 3.0; const int width = 1; int total = 0;
+            for int outer in [0:1] {
+                bit[width] flags = "1";
+                for bit width in flags { if (width) { total += 1; } }
+            }''')
+        slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        _, local, storage_type = slot.split()
+        self.assertEqual(storage_type, 'INT')
+        initialize = [i for i, line in enumerate(lines) if line == f'LET {local} := 1']
+        self.assertEqual(len(initialize), 2)
+        for loop, index in enumerate(initialize, 1):
+            body = lines.index(f'@QASM2QCX_LOOP_{loop}_BODY')
+            self.assertLess(index, body)
+            self.assertTrue(lines[body + 1].endswith(f' := {local}'))
+
+    def test_skipped_nested_bodies_validate_width_and_literal(self):
+        prefix = 'OPENQASM 3.0; const int width = 3; for int outer in [1:0] { '
+        lines = convert(prefix + 'while (true) { bit[width] width = "101"; } }')
+        slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertTrue(slot.endswith(' INT 3'))
+        self.assertFalse(any(line.startswith('LET QASM2QCX_LOCAL_') for line in lines))
+        cases = (
+            ('0', '1', qasm2qcx.InvalidDeclarationException),
+            ('width', '10', qasm2qcx.InvalidBitOperandException),
+            ('outer + 3', '101', qasm2qcx.InvalidDeclarationException),
+            ('inner + 3', '101', qasm2qcx.InvalidDeclarationException),
+        )
+        for width, literal, error in cases:
+            with self.subTest(width=width, literal=literal), self.assertRaises(error):
+                convert(prefix + f'for int inner in [0:1] {{ bit[{width}] flags = "{literal}"; }} }}')
+
+    def test_iterator_widths_are_rejected_even_for_expanded_loops(self):
+        for stop in ('2', 'last'):
+            with self.subTest(stop=stop), self.assertRaisesRegex(
+                    qasm2qcx.InvalidDeclarationException, 'width cannot depend on a for-loop iterator'):
+                convert(f'''OPENQASM 3.0; const int width = 1; int last = 2;
+                    for int width in [1:{stop}] {{ bit[width] flags = "1"; }}''')
+
+
 class BlockLocalMeasurementTests(unittest.TestCase):
     def test_branch_measurement_copies_the_outcome_to_the_shadowing_bit(self):
         lines = convert('''OPENQASM 3.0; qubit q; bit outcome = 0; int result = 0;
