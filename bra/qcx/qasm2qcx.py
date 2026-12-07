@@ -1012,22 +1012,24 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
                     if not (isinstance(child.type, ast.BoolType)
-                            or (isinstance(child.type, ast.IntType) and child.type.size is None)):
-                        raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
+                            or (isinstance(child.type, (ast.IntType, ast.BitType)) and child.type.size is None)):
+                        raise UnsupportedOpenQASMError(
+                            'block-local declaration requires mutable unsized int, bool, or scalar bit')
                     if not isinstance(child.init_expression, ast.Expression):
                         if loop is not None:
                             raise UnsupportedOpenQASMError(
                                 f'block-local declaration within {loop} requires an initializer expression')
-                        if isinstance(child.type, ast.BoolType):
+                        if not isinstance(child.type, ast.IntType):
                             raise UnsupportedOpenQASMError(
-                                'block-local bool declaration requires an initializer expression')
+                                'block-local declaration requires an initializer expression')
                     # Look up initializer operands before adding the new binding.
                     self.__visit_value(child.init_expression)
                     scope[name] = child
                     self.declarations.append(child)
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
-                    raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
+                    raise UnsupportedOpenQASMError(
+                        'block-local declaration requires mutable unsized int, bool, or scalar bit')
                 elif isinstance(child, self._SCOPED_STATEMENTS):
                     self.__visit_scoped_statement(child, loop=loop)
                 else:
@@ -1309,7 +1311,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
-        self.__local_types: dict[str, ast.IntType | ast.BoolType] = {}
+        self.__local_types: dict[str, ast.IntType | ast.BoolType | ast.BitType] = {}
         self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
@@ -7132,6 +7134,28 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
 
+    def __validate_loop_bit_initializer(
+            self, expression: ast.Expression, iterators: dict[str, ValueType],
+            runtime_ints: set[str]) -> None:
+        if isinstance(expression, ast.IntegerLiteral) and expression.value in (0, 1):
+            return
+        value_type, _ = self.__loop_expression_info(expression, iterators)
+        if value_type not in (ValueType.BIT, ValueType.BOOL):
+            raise InvalidBitOperandException('Scalar bit assignment requires a bit or Boolean value')
+        self.__validate_bitwise_indices(expression, iterators)
+        if isinstance(expression, ast.IndexExpression) and isinstance(expression.collection, ast.Identifier):
+            source_type = self.__classical_source_types.get(expression.collection.name)
+            if isinstance(source_type, ast.BitType):
+                selector, = expression.index
+                _, runtime = self.__loop_expression_info(selector, iterators)
+                names = self.__loop_bound_names(selector)
+                # Check independent static indices now and expanded ones during lowering.
+                if runtime or names & runtime_ints:
+                    if source_type.size is None:
+                        raise InvalidBitOperandException('Runtime indexing requires a bit register')
+                elif not names.intersection(iterators):
+                    self.__static_bit_selection(expression, iterators)
+
     def __validate_loop_body(
             self, statements: list[ast.Statement], iterators: set[str] | dict[str, ValueType], *,
             runtime_ints: set[str] | None = None) -> None:
@@ -7159,6 +7183,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if (isinstance(child, ast.ClassicalDeclaration)
                     and child.identifier.name in self.__local_types
                     and isinstance(child.init_expression, ast.Expression)):
+                if isinstance(child.type, ast.BitType):
+                    self.__validate_loop_bit_initializer(child.init_expression, iterators, runtime_ints)
+                    continue
                 value_type, runtime = self.__loop_expression_info(child.init_expression, iterators)
                 if isinstance(child.type, ast.BoolType):
                     self.__validate_loop_bool_initializer(child.init_expression, value_type, runtime,

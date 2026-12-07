@@ -195,6 +195,7 @@ The converter currently covers:
   actual runtime selection lengths;
 - scalar `bool` variables and constants, Boolean literals, expression
   assignments, and [initialized block-local `bool` declarations](#block-local-booleans);
+- [block-local scalar `bit` declarations](#block-local-scalar-bits) with expression initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -334,6 +335,35 @@ can initialize a Boolean directly. Use `bool(value)` for a runtime integer.
 
 The initializer runs each time execution reaches the declaration. A branch
 or loop transfer that bypasses the declaration skips initialization.
+
+### Block-local scalar bits
+
+Mutable scalar `bit` locals are supported in branches, `switch` arms,
+anonymous blocks, and supported loops. They require an explicit expression
+initializer. The initializer can read an enclosing binding of the same name,
+and leaving the block restores that binding.
+
+```qasm
+OPENQASM 3.0;
+bit[2] flags = "01";
+int index = 0;
+int last = 1;
+int total = 0;
+for int i in [0:last] {
+    bit saved = flags[index];
+    flags[index] = false;
+    if (saved) { total += 1; }
+}
+// total is 1. The initializer reads 1 on the first visit and 0 on the second.
+```
+
+Each declaration uses one QCX `INT` slot and retains its scalar `bit` type.
+Scalar-bit expressions, Boolean expressions, and the integer literals `0`
+and `1` can initialize the local. An indexed read copies the selected bit
+when execution reaches the declaration. Changes to the source leave that
+copy intact, and a later visit reads the source again. A branch or loop
+transfer that bypasses the declaration also skips its runtime index checks.
+Local bit registers and measurement initializers remain outside this subset.
 
 ### Switch statements
 
@@ -12046,9 +12076,9 @@ cases cover capture-before-initialization order, shadowing, and initializer
 errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
-restoration, and initializer timing for local integers and Booleans. It
-covers reached and skipped initializers, repeated visits, switch arms, and
-transfers in nested loops.
+restoration, and initializer timing for local integers, Booleans, and scalar
+bits. It covers copied bit values, reached and bypassed index checks,
+repeated visits, switch arms, and transfers in nested loops.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm

@@ -122,6 +122,44 @@ def check_boolean_locals(bra):
         }''', ['2', '1'])
 
 
+def check_bit_locals(bra):
+    for selector, expected in ((0, '11'), (1, '12'), (2, '20')):
+        check_output(bra, f'''OPENQASM 3.1; bit x = 1; int r = 0; int selector = {selector};
+            if (selector < 2) {{
+                bit x = !x;
+                switch (selector) {{
+                    case 0 {{ bit x = !x; if (x) {{ r += 10; }} }}
+                    default {{ bit x = true; r += int(x) * 11; }}
+                }}
+                r += int(x);
+            }} else {{
+                {{ bit x = 0; r = 19 + int(x); }}
+            }}
+            r += int(x);''', [expected, '1'])
+
+    source = '''OPENQASM 3.0; bit x = 1; int r = 7; int bad = 2; bit[2] flags = "11";
+        if (REACHED) { { bit x = flags[bad]; r = int(x); } }'''
+    check_output(bra, source.replace('REACHED', 'false'), ['7', '1'])
+    result = run(bra, source.replace('REACHED', 'true'))
+    if result.returncode == 0 or 'assertion_error' not in result.stderr or result.stdout:
+        raise RuntimeError(f'Reached scalar-bit initializer did not report an invalid index: {result}')
+
+    prefix = '''OPENQASM 3.0; bit x = 1; int r = 0; int last = 4;
+        bit[2] flags = "11"; array[int, 5] positions = {99, 0, 0, 1, 99};'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            int index = positions[i];
+            bit x = flags[index];
+            flags[0] = false;
+            r = r * 10 + int(x);
+            x = false;
+        }}''', ['101', '1'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -163,7 +201,8 @@ def main():
 
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
-    print('Block-local integer and Boolean scope and initializer checks passed')
+    check_bit_locals(bra)
+    print('Block-local integer, Boolean, and scalar-bit checks passed')
 
 
 if __name__ == '__main__':
