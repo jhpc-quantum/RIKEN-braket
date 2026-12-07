@@ -1015,7 +1015,10 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             or (isinstance(child.type, (ast.IntType, ast.BitType)) and child.type.size is None)):
                         raise UnsupportedOpenQASMError(
                             'block-local declaration requires mutable unsized int, bool, or scalar bit')
-                    if not isinstance(child.init_expression, ast.Expression):
+                    initializer = child.init_expression
+                    if not (isinstance(initializer, ast.Expression)
+                            or (isinstance(child.type, ast.BitType)
+                                and isinstance(initializer, ast.QuantumMeasurement))):
                         if loop is not None:
                             raise UnsupportedOpenQASMError(
                                 f'block-local declaration within {loop} requires an initializer expression')
@@ -1023,7 +1026,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             raise UnsupportedOpenQASMError(
                                 'block-local declaration requires an initializer expression')
                     # Look up initializer operands before adding the new binding.
-                    self.__visit_value(child.init_expression)
+                    self.__visit_value(initializer)
                     scope[name] = child
                     self.declarations.append(child)
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
