@@ -197,6 +197,8 @@ The converter currently covers:
   assignments, and [initialized block-local `bool` declarations](#block-local-booleans);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
+- [block-local `bit[N]` declarations](#block-local-bit-registers) with
+  bit-string initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -364,7 +366,6 @@ and `1` can initialize the local. An indexed read copies the selected bit
 when execution reaches the declaration. Changes to the source leave that
 copy intact, and a later visit reads the source again. A branch or loop
 transfer that bypasses the declaration also skips its runtime index checks.
-Local bit-register declarations remain outside this subset.
 
 #### Local measurement initializers
 
@@ -390,6 +391,41 @@ Each time execution reaches the declaration, QCX runs `M` and then copies
 `:OUTCOME` to the local slot. A branch, `break`, or `continue` that bypasses
 the declaration skips both operations. The converter still validates the
 qubit operand in skipped bodies.
+
+### Block-local bit registers
+
+Mutable `bit[N]` locals are supported in branches, `switch` arms, anonymous
+blocks, and supported `for` and `while` loops. The converter resolves `N` as a
+positive compile-time integer in the scope visible before the declaration.
+`N` cannot depend on a loop iterator, including one in an unrolled loop. The
+initializer must be a bit-string literal of exactly `N` bits. The converter
+checks both the width and the literal even in a loop body that never executes.
+
+```qasm
+OPENQASM 3.0;
+const int WIDTH = 3;
+bit[WIDTH] flags = "111";
+int last = 2;
+int total = 0;
+for int i in [0:last] {
+    if (i == 0) { continue; }
+    bit[WIDTH] flags = "101";
+    total += popcount(flags);
+    flags = "010";
+}
+// total is 4 and the outer flags still holds "111".
+```
+
+Each declaration uses one fixed QCX storage allocation. The initializer
+writes every bit whenever execution reaches the declaration. A branch,
+`break`, or `continue` that skips the declaration leaves those writes
+unexecuted. A local can shadow an enclosing name, which becomes visible
+again outside the local scope. A `bit[1]` local retains register semantics
+with one QCX `INT` slot. For example, `flags[0]` is a scalar bit and
+`flags == "1"` compares the whole register.
+
+Register-copy and measurement initializers for local `bit[N]` declarations
+remain unsupported.
 
 ### Switch statements
 
@@ -10407,7 +10443,7 @@ The current prototype does not reliably support:
   whole-register casts other than the same-width
   angle/bit-register and UINT/bit-register conversions above, complex-to-Boolean casts,
   Boolean arithmetic, mixed Boolean/numeric comparisons, or block-local
-  declarations;
+  declarations beyond the supported subsets above;
 - scalar-bit shifts, runtime bit-register range expressions outside the supported
   iteration, copy, whole-register assignment/initializer, static-selection assignment,
   runtime index-set assignment, runtime-range destination assignment, UINT/ANGLE cast, population-count,
@@ -12102,11 +12138,13 @@ cases cover capture-before-initialization order, shadowing, and initializer
 errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
-restoration, and initializer timing for local integers, Booleans, and scalar
-bits. It covers copied bit values, reached and bypassed index checks,
-repeated visits, switch arms, and transfers in nested loops. Measurement
-tests check basis-state outcomes and compare complex amplitudes to verify
-that bypassed declarations leave the state intact.
+restoration, and initializer timing for local integers, Booleans, scalar
+bits, and bit registers. It covers copied bit values, reached and bypassed
+index checks, repeated visits, switch arms, and transfers in nested loops.
+Bit-register tests exercise singleton registers and verify that every bit is
+restored on later visits after a mutation. Measurement tests check basis-state
+outcomes and compare complex amplitudes to verify that bypassed declarations
+leave the state intact.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm
