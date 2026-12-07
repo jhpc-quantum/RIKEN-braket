@@ -61,6 +61,69 @@ class BackendTests(unittest.TestCase):
             'checksum = checksum * 3 + uint(b); visits += 1; }',
             (('phases', 2),), (9, 8), ('element', 'checksum', 'visits'), (1, 28, 4))
 
+    def test_local_initializers_read_live_bits_from_the_captured_array_element(self):
+        cases = (
+            ('{2, 0, -2}', 110, 3),
+            ('first', 1, 1),
+            ('{first, 0, last}', 110, 3),
+            ('first:stride:last', 10100, 5),
+        )
+        for selector, record, visits in cases:
+            with self.subTest(selector=selector):
+                self.check_initializers(f'''array[angle[4], 2] phases = {{angle[4]("0100"), angle[4]("1111")}};
+                    int element = 0; int first = -2; int stride = 1; int last = 2;
+                    int visits = 0; int record = 0;
+                    for bit item in phases[element][{selector}] {{
+                        if (visits == 0) {{
+                            element = 1; first = 99; stride = 0; last = -99;
+                            phases[0][2] = "0"; phases[0][0] = "1";
+                        }}
+                        int local = int(item);
+                        record = record * 10 + local;
+                        local = 99;
+                        visits += 1;
+                    }}''', (('phases', 2),), (1, 15), ('record', 'visits', 'element', 'first', 'stride', 'last'),
+                                        (record, visits, 1, 99, 0, -99))
+
+    def test_invalid_angle_bit_selections_fail_before_local_initialization(self):
+        prefix = '''array[angle[4], 1] phases = {angle[4]("1010")};
+            int element = 0; int bad = 1; int last = 4; int first = 0; int zero = 0;'''
+        for selection in ('phases[bad][0:1]', 'phases[element][last]',
+                          'phases[element][{first, last}]', 'phases[element][first:last]'):
+            with self.subTest(selection=selection):
+                result = self.execute(self.program(prefix + f'''for bit item in {selection} {{
+                    int local = (1 + int(item)) / zero;
+                    break;
+                }}'''))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('assertion_error', result.stderr)
+                self.assertNotIn('division', result.stderr.lower())
+                self.assertNotIn('runtime error:', result.stderr)
+                type(self).checked += 1
+
+    def test_transfers_skip_angle_bit_selection_local_initializers(self):
+        for selector, rounds in (('0:2', 1), ('round', 3), ('{first, 1, last}', 1), ('first:last', 1)):
+            with self.subTest(selector=selector):
+                body = f'''const angle[4] phase = angle[4]("1010");
+                    int first = 0; int last = 2; int round = 0; int visits = 0; int total = 0;
+                    while (round < {rounds}) {{
+                        for bit item in phase[{selector}] {{
+                            visits += 1;
+                            if (visits == 1 && skip_first) {{ continue; }}
+                            if (visits == 3) {{ break; }}
+                            int local = 12 / int(item);
+                            total += local;
+                        }}
+                        round += 1;
+                    }}'''
+                self.check_initializers('bool skip_first = true; ' + body, (), (),
+                                        ('visits', 'total', 'round'), (3, 12, rounds))
+                result = self.execute(self.program('bool skip_first = false; ' + body))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('integer division by zero in LET', result.stderr)
+                self.assertNotIn('runtime error:', result.stderr)
+                type(self).checked += 1
+
     def test_source_names_can_be_shadowed_by_bit_iterators(self):
         for declaration, operand, iterator, indices, expected in (
                 ('angle[4] a = angle[4]("1010");', 'a', 'a', '0:3', 2),

@@ -26868,14 +26868,97 @@ class BitRegisterForLocalIntLoweringTests(unittest.TestCase):
                         self.assertIn(f'ASSERT {lookup_index} >= -4', lines[:load])
                         self.assertIn(f'ASSERT {lookup_index} < 4', lines[:load])
 
-    def test_angle_bit_selection_loops_reject_locals_even_in_skipped_bodies(self):
+
+class AngleBitSelectionForLocalIntTests(unittest.TestCase):
+    def test_angle_bit_selections_bind_locals_and_restore_shadowed_names(self):
+        cases = (
+            ('angle[4] phase = 0.0;', 'phase[0:1]', ''),
+            ('const angle[4] phase = 0.0;', 'phase[index]', ''),
+            ('array[angle[4], 2] phases = {0.0, 0.0};', 'phases[index][{index, 1, index}]', ''),
+            ('array[angle[4], 2] phases = {0.0, 0.0};', 'phase[index:1]', 'for angle[4] phase in phases'),
+        )
+        for declaration, selection, outer in cases:
+            with self.subTest(selection=selection):
+                loop = f'''for bit index in {selection} {{
+                    int local = int(index);
+                    if (index) {{ int index = int(index) + local; total += index; }}
+                    total += int(index);
+                }}'''
+                source = f'{outer} {{ {loop} }}' if outer else loop
+                lines = convert(f'''OPENQASM 3.0; {declaration}
+                    int index = 0; int total = 0; {source} total += index;''')
+                self.assertEqual(sum(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines), 2)
+                self.assertEqual(lines[-1], 'LET TOTAL31 += INDEX31')
+
+    def test_angle_bit_selection_initializes_one_local_slot_after_extracting_the_bit(self):
+        phase = 'angle[4] phase = angle[4]("1010");'
+        array = 'array[angle[4], 2] phases = {angle[4]("1010"), angle[4]("0100")};'
+        cases = (
+            (phase, '', 'phase[3:-1:1]', 'PHASE31', ()),
+            (phase, '', 'phase[{3, 0, 3}]', 'PHASE31', ()),
+            ('const ' + phase, '', 'phase[index]', '10', ('INDEX31',)),
+            (array, '', 'phases[element][{index, 3, index}]', r'PHASES63:QASM2QCX_INT_\d+',
+             ('ELEMENT127', 'INDEX31', 'INDEX31')),
+            (array, '', 'phases[element][index:step:last]', r'PHASES63:QASM2QCX_INT_\d+',
+             ('ELEMENT127', ':UINT:INDEX31', ':UINT:STEP15', ':UINT:LAST15')),
+            (array, 'for angle[4] phase in phases', 'phase[index:step:last]', r'QASM2QCX_UINT_\d+',
+             (':UINT:INDEX31', ':UINT:STEP15', ':UINT:LAST15')),
+        )
+        for declaration, outer, selection, source_pattern, capture_operands in cases:
+            with self.subTest(selection=selection):
+                loop = f'for bit item in {selection} {{ int local = int(item); total += local; }}'
+                source = f'{outer} {{ {loop} }}' if outer else loop
+                lines = convert(f'''OPENQASM 3.0; {declaration} int element = 0; int index = 0;
+                    int step = 1; int last = 3; int total = 0; {source}''')
+                slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                self.assertEqual(len(slots), 1)
+                local, = slots
+                loop_label = f'QASM2QCX_LOOP_{1 if outer else 0}'
+                body = lines.index(f'@{loop_label}_BODY')
+                self.assertLess(lines.index(f'VAR {local} INT'), body)
+                advance = lines.index(f'@{loop_label}_NEXT')
+                load, shift, mask, copy, cast, initialize, accumulate = lines[body + 1:advance]
+                _, scratch, _, angle = load.split()
+                self.assertRegex(angle, rf'\A{source_pattern}\Z')
+                _, _, _, selected_position = shift.split()
+                table, index = selected_position.split(':')
+                self.assertTrue(table.startswith('QASM2QCX_POSITIONS_'))
+                self.assertEqual(shift, f'LET {scratch} >>= {table}:{index}')
+                self.assertEqual(mask, f'LET {scratch} &= 1')
+                iterator = copy.split()[1]
+                converted = cast.split()[1]
+                self.assertEqual(copy, f'LET {iterator} := :INT:{scratch}')
+                self.assertEqual(cast, f'LET {converted} := :INT:{iterator}')
+                self.assertEqual(initialize, f'LET {local} := {converted}')
+                self.assertEqual(accumulate, f'LET TOTAL31 += {local}')
+                self.assertEqual([line for line in lines if line.startswith(f'LET {local} ')], [initialize])
+
+                capture = lines[lines.index('LET TOTAL31 := 0') + 1:body]
+                self.assertTrue(any(line.startswith(f'LET {table}:') for line in capture))
+                reads = [line.split()[-1] for line in capture
+                         if line.startswith('LET ') and line.split()[-1] in capture_operands]
+                self.assertEqual(reads, list(capture_operands))
+                if capture_operands:
+                    self.assertTrue(any(line.startswith('ASSERT ') for line in capture))
+                if capture_operands and capture_operands[0] == 'ELEMENT127':
+                    element = angle.split(':')[1]
+                    self.assertIn(f'LET {element} := ELEMENT127', capture)
+                    self.assertIn(f'ASSERT {element} < 2', capture)
+
+    def test_skipped_angle_bit_selections_still_validate_local_declarations(self):
+        prefix = 'OPENQASM 3.0; angle[4] phase = 0.0; int index = 0; '
         for selector in ('0:1', 'index:1'):
-            for outer in ('', 'for int unused in [1:0]'):
-                with self.subTest(selector=selector, outer=outer), self.assertRaisesRegex(
-                        qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
-                    loop = f'for bit item in values[{selector}] {{ if (item) {{ int local = 1; }} }}'
-                    source = f'{outer} {{ {loop} }}' if outer else loop
-                    convert(f'OPENQASM 3.0; angle[4] values = 0.0; int index = 0; {source}')
+            loop = f'for bit item in phase[{selector}]'
+            empty_outer = prefix + 'for int unused in [1:0]'
+            lines = convert(empty_outer + f' {{ {loop} {{ int local = int(item); }} }}')
+            self.assertFalse(any(line.startswith('LET QASM2QCX_LOCAL_') for line in lines))
+            for body, error in (
+                    ('int item = 0;', qasm2qcx.DuplicateIdentifierException),
+                    ('int local;', qasm2qcx.UnsupportedOpenQASMError),
+                    ('int[8] local = 0;', qasm2qcx.UnsupportedOpenQASMError),
+                    ('int local = item;', qasm2qcx.NoImplicitCastException)):
+                with self.subTest(selector=selector, body=body), self.assertRaises(error):
+                    convert(empty_outer + f' {{ {loop} {{ {body} }} }}')
 
 
 class TypedArrayForLocalIntLoweringTests(unittest.TestCase):

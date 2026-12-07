@@ -222,7 +222,8 @@ The converter currently covers:
   mutable and constant bit registers, with initialized local `int` declarations in
   [static](#static-selection-for-local-integers) and
   [runtime](#runtime-selection-for-local-integers) selection loops;
-- iteration over supported sized-angle bit selections with scalar `bit` iterators;
+- iteration over supported sized-angle bit selections with scalar `bit` iterators
+  and [initialized local `int` declarations](#angle-bit-selection-for-local-integers);
 - runtime `while` loops, including nested loops, `break`, `continue`, and
   [initialized local `int` declarations](#while-local-integers);
 - scalar expressions used as gate parameters; and
@@ -270,8 +271,9 @@ bodies, including nested conditionals. For scopes inside loops, see
 [array for-local integers](#array-for-local-integers),
 [array slice locals](#array-slice-locals),
 [bit-register for-local integers](#bit-register-for-local-integers),
-[static selection for-local integers](#static-selection-for-local-integers), and
-[runtime selection for-local integers](#runtime-selection-for-local-integers).
+[static selection for-local integers](#static-selection-for-local-integers),
+[runtime selection for-local integers](#runtime-selection-for-local-integers), and
+[angle-bit selection for-local integers](#angle-bit-selection-for-local-integers).
 Declarations in anonymous blocks are outside this subset.
 
 ### Switch statements
@@ -9634,7 +9636,7 @@ execution reaches the declaration and can read the copied bit using `int(b)`.
 Changing a selector variable in the body leaves the captured positions intact.
 Changing a mutable source bit affects later visits to that position. A
 `break` or `continue` before the declaration skips its initializer.
-Angle-bit selection loops remain outside this local declaration subset.
+The same declaration rules apply to [angle-bit selection loops](#angle-bit-selection-for-local-integers).
 
 ### Runtime singleton selection sources
 
@@ -9988,6 +9990,20 @@ to loop variables; rejecting them remains a converter limitation. The source
 angle retains its own mutability rules, so constant angles and outer angle
 iterators cannot be modified.
 
+### Angle-bit selection for-local integers
+
+Loops over supported static and runtime angle-bit selections can declare
+mutable, unsized `int` locals with explicit initializers. A local can read
+the copied scalar bit with `int(b)`. A declaration directly in the body
+cannot redeclare the iterator, but a nested scope can shadow it.
+
+Each declaration uses one QCX `INT` slot. The converter captures and checks
+the source element index and bit selectors before entering the loop body.
+The initializer runs each time execution reaches it, using the bit copied
+for that visit.
+Repeated visits to a mutable source bit can see intervening writes. A
+`break` or `continue` before the declaration skips its initializer.
+
 <!-- angle-bit-selection-loop-example -->
 ```qasm
 OPENQASM 3.0;
@@ -9999,7 +10015,8 @@ int visits = 0;
 for bit b in a[{0, 1, 0, 3}] {
     if (visits == 0) { a[1] = "1"; a[0] = "0"; }
     if (visits == 1) { a[3] = "1"; }
-    checksum = checksum * 3 + uint(b);
+    int contribution = int(b);
+    checksum = checksum * 3 + uint(contribution);
     visits += 1;
 }
 // Visits 1, 1, 0, 1: checksum is 37, visits is 4, a is "1010".
@@ -10040,7 +10057,7 @@ option is required.
 Unsized angles, computed angle sources or cast results, computed expressions
 and runtime-dependent range expression reads on ordinary bit-register sources
 outside the loop subsets above, runtime range destinations on angle sources, aliases,
-multidimensional arrays, and block-local declarations remain outside this feature.
+and multidimensional arrays remain outside this feature.
 
 ### Runtime-dependent angle bit-range loops
 
@@ -10109,7 +10126,8 @@ for bit b in phases[element][start:step:stop] {
         phases[0][3] = "1";
         saved = b; // Still 1: the iterator holds a copy.
     }
-    ones += uint(b);
+    int contribution = int(b);
+    ones += uint(contribution);
     visits += 1;
 }
 // Visits 1, 1, 0, 1, 0, 1, 0, 1: ones is 5 and visits is 8.
@@ -10206,9 +10224,10 @@ initializers. The same rules apply in nested `while`, `if`, `else`,
 [whole-array](#array-for-local-integers),
 [array slice](#array-slice-locals),
 [whole bit-register](#bit-register-for-local-integers),
-[static bit-register selection](#static-selection-for-local-integers), and
-[runtime bit-register selection](#runtime-selection-for-local-integers) rules
-determine whether local declarations are supported.
+[static bit-register selection](#static-selection-for-local-integers),
+[runtime bit-register selection](#runtime-selection-for-local-integers), and
+[angle-bit selection](#angle-bit-selection-for-local-integers) rules determine
+whether local declarations are supported.
 
 The loop condition uses the enclosing scope. Each local enters scope after
 its initializer. A local can shadow an enclosing variable, which becomes
@@ -10560,10 +10579,11 @@ Run with `--bra /path/to/bra`, including a UBSan build.
 `bra/test/qasm2qcx_angle_bit_selection_loop_numerical.py` checks selection order,
 repeated bits, copied iterator values, and live source mutation at every supported
 angle width. It covers constants, scalar variables, angle iterators, array
-elements, static selectors and runtime single indices, once-only index capture,
+elements, static and runtime selectors, once-only index capture,
 shadowing, nested loops, reentry, nearest-loop transfers, reached/skipped errors,
-and INT/UINT boundaries. Full quantum states check phase gates, modifiers, and
-fusion, including the documented loop example above. Unit tests additionally
+and INT/UINT boundaries. Local initializer tests cover captured indices, live
+reads, and bypassed declarations. Full quantum states check phase gates,
+modifiers, and fusion, including the documented loop example above. Unit tests additionally
 check body-once lowering, expansion accounting, source-order visibility, typed
 validation in empty loops, read-only bindings, declaration hoisting, and storage
 cleanup after index-capture and body failures. Run with `--bra /path/to/bra`,
