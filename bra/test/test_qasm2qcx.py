@@ -36963,7 +36963,52 @@ class BlockLocalBitTests(unittest.TestCase):
             ('{ bit saved = saved; }', qasm2qcx.NoVariableNameException),
             ('{ bool saved = false; bit saved = 0; }', qasm2qcx.DuplicateIdentifierException),
             ('{ bit saved; }', qasm2qcx.UnsupportedOpenQASMError),
-            ('{ bit[1] saved = "1"; }', qasm2qcx.UnsupportedOpenQASMError),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+
+class BlockLocalBitRegisterTests(unittest.TestCase):
+    def test_anonymous_block_width_uses_the_enclosing_binding(self):
+        lines = convert('''OPENQASM 3.0; const int N = 3; int total = 0;
+            { bit[N] N = "101"; total = popcount(N); }
+            total += N;''')
+        slots = [line.split() for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(slots), 1)
+        _, local, storage_type, width = slots[0]
+        self.assertEqual((storage_type, width), ('INT', '3'))
+        start = lines.index('LET TOTAL31 := 0')
+        self.assertEqual(lines[start + 1:start + 4], [
+            f'LET {local}:0 := 1', f'LET {local}:1 := 0', f'LET {local}:2 := 1'])
+        self.assertEqual(lines[-1], 'LET TOTAL31 += 3')
+
+    def test_switch_arms_keep_singleton_and_wider_register_storage_separate(self):
+        lines = convert('''OPENQASM 3.1; int selector = 0; int total = 0;
+            switch (selector) {
+                case 0 { bit[1] flags = "1"; if (flags == "1") { total += 1; } }
+                default { bit[2] flags = "10"; total = popcount(flags); }
+            }''')
+        slots = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        singleton, register = slots
+        case = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertLess(lines.index(f'VAR {singleton} INT'), case)
+        self.assertLess(lines.index(f'VAR {register} INT 2'), case)
+        self.assertEqual(lines[case + 1], f'LET {singleton} := 1')
+        self.assertEqual(lines[default + 1:default + 3], [f'LET {register}:0 := 0', f'LET {register}:1 := 1'])
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3.0; int total = 0; if (true) { bit[1] flags = "1"; if (flags) { total += 1; } }')
+
+    def test_register_locals_require_fixed_widths_and_matching_bit_strings(self):
+        cases = (
+            ('{ bit[0] flags = "1"; }', qasm2qcx.InvalidDeclarationException),
+            ('{ bit[2] flags = "1"; }', qasm2qcx.InvalidBitOperandException),
+            ('{ bit[1] flags = "10"; }', qasm2qcx.InvalidBitOperandException),
+            ('{ bit[1] flags; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] source = "1"; { bit[1] flags = source; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('const int N = 2; { int N = 2; { bit[N] flags = "10"; } }', qasm2qcx.NoVariableNameException),
+            ('{ bit[1] flags = "1"; } bit result = flags[0];', qasm2qcx.NoVariableNameException),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
