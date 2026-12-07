@@ -1011,14 +1011,19 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not (isinstance(child.type, ast.BoolType)
-                            or (isinstance(child.type, (ast.IntType, ast.BitType)) and child.type.size is None)):
+                    if not (isinstance(child.type, (ast.BoolType, ast.BitType))
+                            or (isinstance(child.type, ast.IntType) and child.type.size is None)):
                         raise UnsupportedOpenQASMError(
-                            'block-local declaration requires mutable unsized int, bool, or scalar bit')
+                            'block-local declaration requires mutable unsized int, bool, or bit')
                     initializer = child.init_expression
-                    if not (isinstance(initializer, ast.Expression)
-                            or (isinstance(child.type, ast.BitType)
-                                and isinstance(initializer, ast.QuantumMeasurement))):
+                    if isinstance(child.type, ast.BitType) and child.type.size is not None:
+                        if not isinstance(initializer, ast.BitstringLiteral):
+                            raise UnsupportedOpenQASMError(
+                                'block-local bit register requires a bit-string initializer')
+                        self.visit(child.type.size)
+                    elif not (isinstance(initializer, ast.Expression)
+                              or (isinstance(child.type, ast.BitType)
+                                  and isinstance(initializer, ast.QuantumMeasurement))):
                         if loop is not None:
                             raise UnsupportedOpenQASMError(
                                 f'block-local declaration within {loop} requires an initializer expression')
@@ -1032,7 +1037,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
                     raise UnsupportedOpenQASMError(
-                        'block-local declaration requires mutable unsized int, bool, or scalar bit')
+                        'block-local declaration requires mutable unsized int, bool, or bit')
                 elif isinstance(child, self._SCOPED_STATEMENTS):
                     self.__visit_scoped_statement(child, loop=loop)
                 else:
@@ -1424,7 +1429,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             program = self.__program_with_local_names
             if not self.__is_initialization_process:
                 for name, local_type in self.__local_types.items():
-                    self.__declare_classical_variable(local_type, self.__capitalize_variable_name(name))
+                    width = (self.__bit_register_source_sizes[name]
+                             if isinstance(local_type, ast.BitType) and local_type.size is not None else 1)
+                    self.__declare_classical_variable(local_type, self.__capitalize_variable_name(name), width)
         for statement in program.statements:
             self.visit(statement)
 
@@ -7221,6 +7228,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if not isinstance(initializer, ast.Expression):
                     raise UnsupportedOpenQASMError('block-local declaration')
                 if isinstance(child.type, ast.BitType):
+                    if child.type.size is not None and isinstance(initializer, ast.BitstringLiteral):
+                        if not self.__loop_bound_names(child.type.size).isdisjoint(iterators):
+                            raise InvalidDeclarationException('Bit register width cannot depend on a for-loop iterator')
+                        self.__discover_local_bit_register(child.identifier.name, child.type, initializer)
+                        continue
                     self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
                     continue
                 value_type, runtime = self.__loop_expression_info(initializer, iterators)
@@ -12073,6 +12085,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise WrongClassicalDeclarationException(variable_name)
 
                 self.__bit_variable_name_size_map[variable_name] = num_elements
+                if variable_type.size is not None:
+                    self.__sized_bit_variables.add(variable_name)
                 self.__qcx_lines.append(
                     f'VAR {variable_name} INT'
                     + (f' {num_elements}' if num_elements > 1 else ''))
@@ -14397,11 +14411,24 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__release_temporary_variable(str(value))
                 raise
 
+    def __discover_local_bit_register(
+            self, name: str, variable_type: ast.BitType, initializer: ast.BitstringLiteral) -> None:
+        if name in self.__bit_register_source_sizes:
+            return
+        width = self.__bit_type_size(variable_type, name)
+        if initializer.width != width:
+            raise InvalidBitOperandException(
+                f'Bit-string width {initializer.width} does not match target size {width}')
+        self.__bit_register_source_sizes[name] = width
+
     def visit_ClassicalDeclaration(self, statement: ast.ClassicalDeclaration) -> None:
         source_name = statement.identifier.name
         is_local = source_name in self.__local_types
         if self.__is_initialization_process:
             if is_local:
+                if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
+                        and isinstance(statement.init_expression, ast.BitstringLiteral)):
+                    self.__discover_local_bit_register(source_name, statement.type, statement.init_expression)
                 return
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)
                          else statement.type)
@@ -14457,9 +14484,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if isinstance(variable_type, ast.BitType) else 1)
         if not is_local:
             self.__declare_classical_variable(variable_type, variable_name, num_elements)
-        if (isinstance(variable_type, ast.BitType)
-                and variable_type.size is not None):
-            self.__sized_bit_variables.add(variable_name)
 
         if statement.init_expression is None:
             return
