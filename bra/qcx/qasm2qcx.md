@@ -200,6 +200,7 @@ The converter currently covers:
 - OpenQASM barriers as ordering-only operations;
 - `if`, `else if`, and `else` control flow with comparisons and logical
   conditions and [branch-local `int` declarations](#branch-local-integers);
+- [anonymous blocks](#anonymous-block-local-integers) with scoped `int` declarations;
 - [OpenQASM 3.1 `switch` statements](#switch-statements) with native signed
   integer selectors and local `int` declarations in `case` and `default` blocks;
 - compile-time unrolling of constant integer-range and integer-set `for` loops,
@@ -274,7 +275,36 @@ bodies, including nested conditionals. For scopes inside loops, see
 [static selection for-local integers](#static-selection-for-local-integers),
 [runtime selection for-local integers](#runtime-selection-for-local-integers), and
 [angle-bit selection for-local integers](#angle-bit-selection-for-local-integers).
-Declarations in anonymous blocks are outside this subset.
+
+### Anonymous-block local integers
+
+A standalone `{ ... }` block introduces a local scope at program level or
+inside supported control flow. It can declare mutable, unsized `int`
+variables. The initializer sees the bindings visible before the declaration.
+The new binding lasts until the end of the block, when any shadowed binding
+becomes visible again.
+
+```qasm
+OPENQASM 3.0;
+int x = 4;
+int r = 0;
+{
+    int x = x + 1;
+    {
+        int x = x + 2;
+        r = x;
+    }
+    r += x;
+}
+r += x;
+// r is 16 and the global x is still 4.
+```
+
+Each local uses one QCX `INT` slot. An anonymous block inside a loop requires
+explicit initializers for its local declarations. Each initializer runs when
+execution reaches the declaration, including on repeated visits. A `break`
+or `continue` inside an anonymous block targets the nearest enclosing loop
+and skips any initializer it bypasses.
 
 ### Switch statements
 
@@ -11987,7 +12017,9 @@ cases cover capture-before-initialization order, shadowing, and initializer
 errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
-restoration, and runtime initializer errors in reached and skipped branches.
+restoration, and initializer timing in branches and anonymous blocks. It
+covers reached and skipped initializers, repeated visits, and transfers in
+nested loops.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm
