@@ -7103,6 +7103,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                      ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
                      ast.BreakStatement, ast.ContinueStatement)
         for child in statements:
+            if isinstance(child, ast.CompoundStatement):
+                self.__validate_loop_body(child.statements, iterators)
+                continue
             if isinstance(child, ast.SwitchStatement):
                 self.__validate_switch_statement(child, iterators)
                 for block in self.__switch_blocks(child):
@@ -7595,6 +7598,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # Transfers inside nested loops belong to those loops, not this one.
         for child in statements:
             if isinstance(child, (ast.BreakStatement, ast.ContinueStatement)):
+                return True
+            if isinstance(child, ast.CompoundStatement) and self.__loop_has_control(child.statements):
                 return True
             if isinstance(child, ast.BranchingStatement) and (
                     self.__loop_has_control(child.if_block)

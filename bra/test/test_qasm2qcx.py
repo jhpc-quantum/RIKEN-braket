@@ -26388,6 +26388,55 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
                 convert('OPENQASM 3.1; ' + statement)
 
 
+class AnonymousBlockLocalIntLoopTests(unittest.TestCase):
+    def test_expanded_and_runtime_loops_keep_local_initializers_between_transfers(self):
+        for stop, next_labels in (('2', [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+                                  ('last', ['QASM2QCX_LOOP_0_NEXT'])):
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; int last = 2; int total = 0;
+                    for int item in [0:{stop}] {{
+                        {{
+                            if (item == 0) {{ continue; }}
+                            int local = item;
+                            total += local;
+                            if (item == 1) {{ break; }}
+                        }}
+                    }}
+                    total += 1;''')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+                self.assertEqual(len(writes), len(next_labels))
+                self.assertLess(lines.index(f'VAR {local} INT'), writes[0])
+                for next_label, write in zip(next_labels, writes):
+                    self.assertLess(lines.index(f'JUMP {next_label}'), write)
+                    self.assertEqual(lines[write + 1], f'LET TOTAL31 += {local}')
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', lines[write + 2:lines.index(f'@{next_label}')])
+                self.assertEqual(lines[-2:], ['@QASM2QCX_LOOP_0_END', 'LET TOTAL31 += 1'])
+
+    def test_transfers_inside_anonymous_blocks_belong_to_the_nearest_loop(self):
+        lines = convert('''OPENQASM 3.0; int total = 0;
+            for int outer in [0:1] {
+                { for int inner in [0:1] { { int local = inner; total += local; break; } } }
+                total += outer;
+            }''')
+        declarations = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(declarations), 1)
+        self.assertEqual([line for line in lines if line.startswith('JUMP QASM2QCX_LOOP_')],
+                         ['JUMP QASM2QCX_LOOP_1_END'] * 2 + ['JUMP QASM2QCX_LOOP_2_END'] * 2)
+        self.assertNotIn('@QASM2QCX_LOOP_0_END', lines)
+        for inner in (1, 2):
+            self.assertIn(f'@QASM2QCX_LOOP_{inner}_END', lines)
+
+    def test_empty_loops_validate_anonymous_block_initializers(self):
+        prefix = 'OPENQASM 3.0; int zero = 0; for int item in [1:0]'
+        lines = convert(prefix + ' { { int local = 1 / zero; } }')
+        self.assertFalse(any(line.startswith('LET QASM2QCX_LOCAL_') for line in lines))
+        for initializer, error in (('missing', qasm2qcx.NoVariableNameException),
+                                   ('0.5', qasm2qcx.NoImplicitCastException)):
+            with self.subTest(initializer=initializer), self.assertRaises(error):
+                convert(prefix + f' {{ {{ int local = {initializer}; }} }}')
+
+
 class WhileLocalIntLoweringTests(unittest.TestCase):
     def test_storage_precedes_the_loop_and_initializers_stay_in_the_body(self):
         lines = convert('''OPENQASM 3.0; int x = 0; int r = 0;
