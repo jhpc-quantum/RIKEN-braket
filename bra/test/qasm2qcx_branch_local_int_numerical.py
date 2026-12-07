@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute OpenQASM block-local scalar declarations with bra."""
+"""Execute supported OpenQASM block-local declarations with bra."""
 
 import argparse
 import importlib.util
@@ -201,6 +201,48 @@ def check_measurement_locals(bra):
         check_amplitudes(bra, prefix + body, [amplitude, 1j * amplitude])
 
 
+def check_bit_register_locals(bra):
+    for selector, expected in ((0, '513'), (1, '1'), (2, '6')):
+        check_output(bra, f'''OPENQASM 3.1; bit[3] flags = "110";
+            int x = 0; int r = 0; int selector = {selector};
+            if (selector < 2) {{
+                switch (selector) {{
+                    case 0 {{
+                        bit[3] flags = "101";
+                        r = int(uint[3](flags));
+                        {{
+                            bit[1] flags = "1";
+                            if (flags == "1") {{ r = r * 10 + 1; }}
+                            flags[0] = false;
+                        }}
+                        flags[2] = false;
+                        flags[1] = true;
+                        r = r * 10 + int(uint[3](flags));
+                    }}
+                    default {{
+                        bit[1] flags = "1";
+                        for bit value in flags {{ r += int(value); }}
+                    }}
+                }}
+            }} else {{ r = int(uint[3](flags)); }}
+            x = int(uint[3](flags));''', [expected, '6'])
+
+    prefix = '''OPENQASM 3.0; const int width = 3; bit[width] flags = "110";
+        int x = 0; int r = 0; int last = 4;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bit[width] flags = "101";
+            r = r * 10 + int(uint[3](flags));
+            flags = "010";
+            r = r * 10 + int(uint[3](flags));
+        }}
+        x = int(uint[3](flags));''', ['525252', '6'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -244,6 +286,7 @@ def main():
     check_boolean_locals(bra)
     check_bit_locals(bra)
     check_measurement_locals(bra)
+    check_bit_register_locals(bra)
     print('Block-local declaration and measurement checks passed')
 
 
