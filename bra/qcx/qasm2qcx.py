@@ -7159,6 +7159,36 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 elif not names.intersection(iterators):
                     self.__static_bit_selection(expression, iterators)
 
+    def __validate_loop_measurement_initializer(
+            self, measurement: ast.QuantumMeasurement, iterators: dict[str, ValueType],
+            runtime_ints: set[str]) -> None:
+        qubit = measurement.qubit
+        name = self.__operand_name(qubit)
+        if name in iterators:
+            raise InvalidQubitOperandException('For-loop iterator is not a qubit operand')
+        if (name not in self.__quantum_registers
+                or (not self.__is_initialization_process and name not in self.__declared_quantum_registers)):
+            raise InvalidQubitOperandException(f'Qubit register {name} is not declared')
+        if isinstance(qubit, ast.Identifier):
+            if name in self.__sized_quantum_registers:
+                raise InvalidBitOperandException('Measurement operands must both be scalars or both be registers')
+            return
+        if len(qubit.indices) != 1:
+            raise UnsupportedOpenQASMError('multidimensional qubit indexing')
+        selectors = qubit.indices[0]
+        if self.__is_register_bit_selection(qubit):
+            raise InvalidBitOperandException('Measurement operands must both be scalars or both be registers')
+        if len(selectors) != 1:
+            raise UnsupportedOpenQASMError('multidimensional qubit indexing')
+        index = selectors[0]
+        value_type, runtime = self.__loop_expression_info(index, iterators)
+        names = self.__loop_bound_names(index)
+        if value_type not in (ValueType.INT, ValueType.UINT) or runtime or names & runtime_ints:
+            raise InvalidQubitOperandException('Measurement qubit index must be a compile-time integer')
+        # Expanded iterator indices are checked once their values are known.
+        if not names.intersection(iterators):
+            self.__static_bit_indices(selectors, self.__quantum_registers[name], name, iterators, kind='qubit')
+
     def __validate_loop_body(
             self, statements: list[ast.Statement], iterators: set[str] | dict[str, ValueType], *,
             runtime_ints: set[str] | None = None) -> None:
@@ -7183,15 +7213,19 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__validate_loop_syntax(block)
                     self.__validate_loop_body(block.statements, iterators, runtime_ints=runtime_ints)
                 continue
-            if (isinstance(child, ast.ClassicalDeclaration)
-                    and child.identifier.name in self.__local_types
-                    and isinstance(child.init_expression, ast.Expression)):
-                if isinstance(child.type, ast.BitType):
-                    self.__validate_loop_bit_initializer(child.init_expression, iterators, runtime_ints)
+            if isinstance(child, ast.ClassicalDeclaration) and child.identifier.name in self.__local_types:
+                initializer = child.init_expression
+                if isinstance(child.type, ast.BitType) and isinstance(initializer, ast.QuantumMeasurement):
+                    self.__validate_loop_measurement_initializer(initializer, iterators, runtime_ints)
                     continue
-                value_type, runtime = self.__loop_expression_info(child.init_expression, iterators)
+                if not isinstance(initializer, ast.Expression):
+                    raise UnsupportedOpenQASMError('block-local declaration')
+                if isinstance(child.type, ast.BitType):
+                    self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
+                    continue
+                value_type, runtime = self.__loop_expression_info(initializer, iterators)
                 if isinstance(child.type, ast.BoolType):
-                    self.__validate_loop_bool_initializer(child.init_expression, value_type, runtime,
+                    self.__validate_loop_bool_initializer(initializer, value_type, runtime,
                                                            iterators, runtime_ints)
                 elif value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
                     raise NoImplicitCastException

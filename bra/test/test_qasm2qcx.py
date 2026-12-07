@@ -37017,6 +37017,54 @@ class BlockLocalMeasurementTests(unittest.TestCase):
                 convert('OPENQASM 3.0; ' + source)
 
 
+class LoopLocalMeasurementTests(unittest.TestCase):
+    def test_loop_transfers_bypass_measurement_and_outcome_copy(self):
+        cases = (
+            ('2', 'q[item]', (0, 1, 2), [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('last', 'q[1]', (1,), ['QASM2QCX_LOOP_0_NEXT']),
+        )
+        for stop, qubit, indices, next_labels in cases:
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; qubit[3] q; int last = 2; int total = 0;
+                    for int item in [0:{stop}] {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        {{ bit outcome = measure {qubit}; if (outcome) {{ total += 1; }} }}
+                    }}''')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                measurements = [index for index, line in enumerate(lines) if line.startswith('M ')]
+                self.assertEqual([lines[index] for index in measurements], [f'M {index}' for index in indices])
+                self.assertLess(lines.index(f'VAR {local} INT'), measurements[0])
+                before = 0
+                for measurement, next_label in zip(measurements, next_labels):
+                    self.assertIn(f'JUMP {next_label}', lines[before:measurement])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', lines[before:measurement])
+                    self.assertEqual(lines[measurement + 1], f'LET {local} := :OUTCOME')
+                    after = lines.index(f'@{next_label}')
+                    self.assertLess(measurement + 1, after)
+                    before = after
+
+    def test_empty_loop_validates_measurement_operands_without_emitting_measurements(self):
+        prefix = 'OPENQASM 3.0; qubit[2] q; qubit[1] one; qubit single; int last = 1; '
+        empty_loop = 'for int item in [1:0]'
+        lines = convert(prefix + empty_loop + ' { bit outcome = measure q[item]; }')
+        self.assertFalse(any(line.startswith('M ') or ':OUTCOME' in line for line in lines))
+        cases = (
+            ('bit outcome = measure missing;', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure q[2];', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure q[false];', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure q[last];', qasm2qcx.InvalidQubitOperandException),
+            ('bit outcome = measure one;', qasm2qcx.InvalidBitOperandException),
+            ('bit outcome = measure q[0:0];', qasm2qcx.InvalidBitOperandException),
+            ('bit outcome = measure q[{0}];', qasm2qcx.InvalidBitOperandException),
+            ('for int single in [0:1] { bit outcome = measure single; }', qasm2qcx.InvalidQubitOperandException),
+            ('for int index in [0:last] { bit outcome = measure q[index]; }', qasm2qcx.InvalidQubitOperandException),
+        )
+        for body, error in cases:
+            with self.subTest(body=body), self.assertRaises(error):
+                convert(prefix + empty_loop + f' {{ {{ {body} }} }}')
+
+
 class LoopLocalBitTests(unittest.TestCase):
     def test_indexed_initializer_copies_one_bit_after_continue(self):
         lines = convert('''OPENQASM 3.0; bit[2] flags = "01"; int last = 1; int total = 0;
