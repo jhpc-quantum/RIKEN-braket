@@ -36923,6 +36923,57 @@ class BlockLocalBoolTests(unittest.TestCase):
                 convert('OPENQASM 3.0; ' + source)
 
 
+class LoopLocalBoolTests(unittest.TestCase):
+    def test_runtime_loop_initializes_one_boolean_slot_after_continue(self):
+        lines = convert('''OPENQASM 3.0; int last = 2; int total = 0;
+            for int item in [0:last] {
+                if (item == 0) { continue; }
+                bool ready = item > 0;
+                if (ready) { total += 1; }
+            }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        initialize, = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+        self.assertLess(lines.index(f'VAR {local} INT'), lines.index('@QASM2QCX_LOOP_0_BODY'))
+        self.assertLess(lines.index('JUMP QASM2QCX_LOOP_0_NEXT'), initialize)
+        self.assertLess(initialize, lines.index(rf'JUMPIF QASM2QCX_IF_1 {local} \= 0'))
+        self.assertLess(initialize, lines.index('@QASM2QCX_LOOP_0_NEXT'))
+
+    def test_loop_boolean_initializers_accept_bits_and_integer_constants(self):
+        lines = convert('''OPENQASM 3.0; bit[2] flags = "01"; const uint ONE = 1;
+            for bit item in flags {
+                bool copied = item;
+                bool yes = ONE;
+                bool no = 1 - 1;
+            }''')
+        copied, yes, no = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+        iterator = lines[body + 1].split()[1]
+        self.assertEqual(lines[body + 2:body + 5],
+                         [f'LET {copied} := {iterator}', f'LET {yes} := 1', f'LET {no} := 0'])
+
+    def test_expanded_integer_iterators_supply_literals_and_can_shadow_runtime_iterators(self):
+        lines = convert('''OPENQASM 3.0; int last = 1;
+            for int item in [0:last] {
+                for int item in [0:1] { bool ready = item; }
+            }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual([line for line in lines if line.startswith(f'LET {local} ')],
+                         [f'LET {local} := 0', f'LET {local} := 1'])
+
+    def test_skipped_loop_bodies_still_validate_boolean_initializers(self):
+        prefix = 'OPENQASM 3.0; int last = 1; int zero = 0; '
+        for body in ('bool ready = float(1);', 'bool ready = 1 + 1;', 'bool ready = last;',
+                     'for int item in [0:last] { bool ready = item; }',
+                     'for int item in {last, 0} { bool ready = item; }',
+                     'for int item in [0:last] { for int inner in [0:item] { bool ready = inner; } }'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.NoImplicitCastException):
+                convert(prefix + f'for int unused in [1:0] {{ {body} }}')
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            convert(prefix + 'for int unused in [1:0] { bool ready = missing > 0; }')
+        lines = convert(prefix + 'for int unused in [1:0] { bool ready = bool(1 / zero); }')
+        self.assertFalse(any('/=' in line or line.startswith('LET QASM2QCX_LOCAL_') for line in lines))
+
+
 class BooleanExpressionTests(unittest.TestCase):
     def test_runtime_short_circuit_defers_literal_division_by_zero(self) -> None:
         for expression in ('false && 1 / 0 > 0', 'true || bool(1 / 0)',
