@@ -193,8 +193,8 @@ The converter currently covers:
   known-width register RHS values;
 - shift compound assignments into runtime bit-register ranges using their
   actual runtime selection lengths;
-- scalar `bool` variables and constants, Boolean literals, and expression
-  assignments;
+- scalar `bool` variables and constants, Boolean literals, expression
+  assignments, and [initialized block-local `bool` declarations](#block-local-booleans);
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -305,6 +305,35 @@ explicit initializers for its local declarations. Each initializer runs when
 execution reaches the declaration, including on repeated visits. A `break`
 or `continue` inside an anonymous block targets the nearest enclosing loop
 and skips any initializer it bypasses.
+
+### Block-local Booleans
+
+Mutable scalar `bool` locals are supported in `if` and `else` bodies,
+`switch` arms, anonymous blocks, and supported loops. They require explicit
+initializers. An initializer can read an enclosing variable of the same name,
+and that binding becomes visible again when execution leaves the block.
+
+```qasm
+OPENQASM 3.0;
+int count = 2;
+int r = 0;
+bool ready = false;
+{
+    bool ready = count > 0;
+    if (ready) { r = count; }
+}
+if (!ready) { r += 1; }
+// r is 3 and the outer ready is still false.
+```
+
+Each local uses one QCX `INT` slot and retains its OpenQASM `bool` type for
+conditions, expressions, and assignments. The usual
+[Boolean conversion rules](#boolean-values-and-conversions) apply to the
+initializer. For example, a scalar bit and an integer constant `0` or `1`
+can initialize a Boolean directly. Use `bool(value)` for a runtime integer.
+
+The initializer runs each time execution reaches the declaration. A branch
+or loop transfer that bypasses the declaration skips initialization.
 
 ### Switch statements
 
@@ -6982,8 +7011,8 @@ Whole-register Boolean casts, including `bool(register)` when `register` is a
 Complex-to-Boolean casts,
 Boolean arithmetic, and mixed Boolean/numeric comparisons remain unsupported;
 explicitly cast Boolean values
-to a numeric type before using them in these operations. Boolean array elements
-and iterators follow these same rules. Block-local declarations remain unsupported.
+to a numeric type before using them in these operations. Boolean array elements,
+iterators, and [block-local Booleans](#block-local-booleans) follow these same rules.
 
 ### Quantum instructions and gate parameters
 
@@ -12017,9 +12046,9 @@ cases cover capture-before-initialization order, shadowing, and initializer
 errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
-restoration, and initializer timing in branches and anonymous blocks. It
-covers reached and skipped initializers, repeated visits, and transfers in
-nested loops.
+restoration, and initializer timing for local integers and Booleans. It
+covers reached and skipped initializers, repeated visits, switch arms, and
+transfers in nested loops.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm

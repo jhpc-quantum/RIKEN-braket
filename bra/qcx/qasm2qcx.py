@@ -941,7 +941,7 @@ def _validate_switch_version(version: str | None) -> None:
         raise UnsupportedOpenQASMError('switch requires an OPENQASM 3.1 header')
 
 
-class _BranchLocalIntResolver(visitor.QASMVisitor):
+class _BlockLocalResolver(visitor.QASMVisitor):
     """Record which block-local declaration each source identifier refers to."""
 
     _SCOPED_STATEMENTS = (
@@ -1011,18 +1011,23 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not isinstance(child.type, ast.IntType) or child.type.size is not None:
-                        raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
-                    if loop is not None and not isinstance(child.init_expression, ast.Expression):
-                        raise UnsupportedOpenQASMError(
-                            f'block-local declaration within {loop} requires an initializer expression')
+                    if not (isinstance(child.type, ast.BoolType)
+                            or (isinstance(child.type, ast.IntType) and child.type.size is None)):
+                        raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
+                    if not isinstance(child.init_expression, ast.Expression):
+                        if loop is not None:
+                            raise UnsupportedOpenQASMError(
+                                f'block-local declaration within {loop} requires an initializer expression')
+                        if isinstance(child.type, ast.BoolType):
+                            raise UnsupportedOpenQASMError(
+                                'block-local bool declaration requires an initializer expression')
                     # Look up initializer operands before adding the new binding.
                     self.__visit_value(child.init_expression)
                     scope[name] = child
                     self.declarations.append(child)
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
-                    raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
+                    raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
                 elif isinstance(child, self._SCOPED_STATEMENTS):
                     self.__visit_scoped_statement(child, loop=loop)
                 else:
@@ -1304,15 +1309,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
-        self.__local_int_types: dict[str, ast.IntType] = {}
-        self.__program_with_local_names = self.__rename_branch_local_ints(qasm_ast_root)
+        self.__local_types: dict[str, ast.IntType | ast.BoolType] = {}
+        self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
         # names. Register each declaration once, before loop traversal.
-        for name, local_type in self.__local_int_types.items():
+        for name, local_type in self.__local_types.items():
             self.__register_source_identifier(name)
             self.__classical_source_types[name] = local_type
-            self.__signed_declaration_types[name] = self.__signed_integer_type(local_type)
+            if isinstance(local_type, ast.IntType):
+                self.__signed_declaration_types[name] = self.__signed_integer_type(local_type)
             self.__reserved_variable_names.add(self.__capitalize_variable_name(name))
         self.visit(qasm_ast_root)
         self.__is_initialization_process = False
@@ -1379,8 +1385,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidLoopRangeException(
                 f'For-loop output exceeds {self.MAX_LOOP_OUTPUT_LINES} QCX lines')
 
-    def __rename_branch_local_ints(self, program: ast.Program) -> ast.Program:
-        resolver = _BranchLocalIntResolver(program, self.default_gates_qcx_map, self.stdgates_qcx_map)
+    def __rename_block_locals(self, program: ast.Program) -> ast.Program:
+        resolver = _BlockLocalResolver(program, self.default_gates_qcx_map, self.stdgates_qcx_map)
         if not resolver.declarations:
             return program
 
@@ -1397,7 +1403,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if storage not in occupied:
                     break
             names[id(declaration)] = name
-            self.__local_int_types[name] = declaration.type
+            self.__local_types[name] = declaration.type
             identifier = copy.copy(declaration.identifier)
             identifier.name = name
             memo[id(declaration.identifier)] = identifier
@@ -1412,7 +1418,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if program is self.__source_program:
             program = self.__program_with_local_names
             if not self.__is_initialization_process:
-                for name, local_type in self.__local_int_types.items():
+                for name, local_type in self.__local_types.items():
                     self.__declare_classical_variable(local_type, self.__capitalize_variable_name(name))
         for statement in program.statements:
             self.visit(statement)
@@ -6349,7 +6355,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for block in (statement.if_block, statement.else_block):
                 for child_statement in block:
                     if (isinstance(child_statement, ast.ClassicalDeclaration)
-                            and child_statement.identifier.name in self.__local_int_types):
+                            and child_statement.identifier.name in self.__local_types):
                         self.visit(child_statement)
                         continue
                     if isinstance(
@@ -7025,23 +7031,24 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         return names
 
     def __validate_nested_loop_bounds(
-            self, statement: ast.ForInLoop, iterators: set[str] | dict[str, ValueType]
-            ) -> _UnsignedIntegerType | None:
+            self, statement: ast.ForInLoop, iterators: set[str] | dict[str, ValueType],
+            runtime_ints: set[str] | None = None) -> tuple[_UnsignedIntegerType | None, bool]:
         # Outer iterator values may not exist for an empty outer loop. Validate
         # names and independent iteration values now; defer value-dependent checks until
         # an actual iteration, rather than fabricating an outer value.
         bounds = statement.set_declaration
         iterator_names = set(iterators)
         if isinstance(bounds, ast.Identifier):
-            return self.__collection_loop_info(
+            uint_type = self.__collection_loop_info(
                 bounds, statement.type, iterators, allow_angle_widening=True, allow_uint_widening=True)[3]
+            return uint_type, True
         array_slice = (self.__runtime_array_slice_loop_info(bounds, statement.type, iterators)
                        or self.__static_array_slice_loop_info(bounds, statement.type, iterators))
         if array_slice is not None:
-            return array_slice.uint_type
+            return array_slice.uint_type, True
         if (self.__angle_selection_loop_info(bounds, statement.type, iterators) is not None
                 or self.__bit_selection_loop_info(bounds, statement.type, iterators) is not None):
-            return None  # BIT iterators do not carry UINT width metadata.
+            return None, True  # BIT iterators do not carry UINT width metadata.
         is_set = isinstance(bounds, ast.DiscreteSet)
         expressions = ([(value, f'element {index}') for index, value in enumerate(bounds.values)]
                        if is_set else [(bounds.start, 'start'), (bounds.end, 'end'),
@@ -7054,6 +7061,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                      | set(self.__const_bit_variable_values_map)
                      | set(self.__const_bit_register_values)
                      | set(self.__const_angle_values))
+        runtime_selector = False
         runtime_range = False
         runtime_step = False
         for expression, part in expressions:
@@ -7064,6 +7072,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for name in names - iterator_names - constants - {'pi', 'tau', 'euler'} - allowed_runtime:
                 raise NoVariableNameException(name)
             value_type, runtime = self.__loop_expression_info(expression, iterators)
+            runtime_selector |= runtime or bool(runtime_ints and names & runtime_ints)
             if value_type not in (ValueType.INT, ValueType.UINT):
                 raise InvalidLoopRangeException(
                     f'For-loop set {part} must be an integer' if is_set
@@ -7081,7 +7090,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (runtime_range and not runtime_step
                 and (bounds.step is None or not self.__loop_bound_names(bounds.step) & iterator_names)):
             self.__validated_runtime_range_step(bounds)
-        return None
+        return None, runtime_selector
 
     def __loop_iterator_types(
             self, name: str | None = None, value_type: ValueType = ValueType.INT) -> dict[str, ValueType]:
@@ -7091,12 +7100,47 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             types[name] = value_type
         return types
 
+    def __runtime_int_iterator_names(self) -> set[str]:
+        # Signed iterators can be either expanded literals or live QCX operands.
+        bindings = {name: binding for scope in self.__loop_bindings for name, binding in scope.items()}
+        return {name for name, binding in bindings.items()
+                if isinstance(binding, _RuntimeIteratorBinding) and binding.value_type == ValueType.INT}
+
+    def __validate_loop_bool_initializer(
+            self, expression: ast.Expression, value_type: ValueType, runtime: bool,
+            iterators: dict[str, ValueType], runtime_ints: set[str]) -> None:
+        if value_type in (ValueType.BOOL, ValueType.BIT):
+            return
+        names = self.__loop_bound_names(expression)
+        if value_type not in (ValueType.INT, ValueType.UINT) or runtime or names & runtime_ints:
+            raise NoImplicitCastException
+        if names.intersection(iterators):
+            # An expanded iterator supplies its literal value during lowering.
+            # An empty enclosing loop has no such value to check.
+            return
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        try:
+            self.__expression_kind = ExpressionKind.CONST_ARITHMETIC
+            self.__value = self.__value_type = self.__value_kind = None
+            self.__evaluate_constant = True
+            self.visit(expression)
+            if self.__value_kind != ValueKind.LITERAL:
+                raise NoImplicitCastException
+            self.__converted_operand(self.__value, self.__value_type, self.__value_kind, ValueType.BOOL)
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
+
     def __validate_loop_body(
-            self, statements: list[ast.Statement], iterators: set[str] | dict[str, ValueType]) -> None:
+            self, statements: list[ast.Statement], iterators: set[str] | dict[str, ValueType], *,
+            runtime_ints: set[str] | None = None) -> None:
         # Validate without executing the body, including zero-iteration loops.
         if isinstance(iterators, set):
             active_types = self.__loop_iterator_types()
             iterators = {name: active_types.get(name, ValueType.INT) for name in iterators}
+        if runtime_ints is None:
+            runtime_ints = self.__runtime_int_iterator_names()
         supported = (ast.QuantumGate, ast.QuantumPhase,
                      ast.QuantumMeasurementStatement, ast.QuantumReset,
                      ast.QuantumBarrier, ast.ClassicalAssignment,
@@ -7104,19 +7148,22 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                      ast.BreakStatement, ast.ContinueStatement)
         for child in statements:
             if isinstance(child, ast.CompoundStatement):
-                self.__validate_loop_body(child.statements, iterators)
+                self.__validate_loop_body(child.statements, iterators, runtime_ints=runtime_ints)
                 continue
             if isinstance(child, ast.SwitchStatement):
                 self.__validate_switch_statement(child, iterators)
                 for block in self.__switch_blocks(child):
                     self.__validate_loop_syntax(block)
-                    self.__validate_loop_body(block.statements, iterators)
+                    self.__validate_loop_body(block.statements, iterators, runtime_ints=runtime_ints)
                 continue
             if (isinstance(child, ast.ClassicalDeclaration)
-                    and child.identifier.name in self.__local_int_types
+                    and child.identifier.name in self.__local_types
                     and isinstance(child.init_expression, ast.Expression)):
-                value_type, _ = self.__loop_expression_info(child.init_expression, iterators)
-                if value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
+                value_type, runtime = self.__loop_expression_info(child.init_expression, iterators)
+                if isinstance(child.type, ast.BoolType):
+                    self.__validate_loop_bool_initializer(child.init_expression, value_type, runtime,
+                                                           iterators, runtime_ints)
+                elif value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
                     raise NoImplicitCastException
                 continue
             if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
@@ -7260,21 +7307,25 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if condition_type not in (ValueType.BOOL, ValueType.BIT):
                     raise UnsupportedOpenQASMError('non-Boolean loop condition')
             if isinstance(child, ast.BranchingStatement):
-                self.__validate_loop_body(child.if_block, iterators)
-                self.__validate_loop_body(child.else_block, iterators)
+                self.__validate_loop_body(child.if_block, iterators, runtime_ints=runtime_ints)
+                self.__validate_loop_body(child.else_block, iterators, runtime_ints=runtime_ints)
             if isinstance(child, ast.ForInLoop):
                 self.__validate_loop_header(child, iterators)
-                uint_type = self.__validate_nested_loop_bounds(child, iterators)
+                uint_type, runtime = self.__validate_nested_loop_bounds(child, iterators, runtime_ints)
                 value_type = self.__source_value_type(child.type)
                 # Width metadata must follow the same nested shadowing as
                 # value types, even when no enclosing iteration executes.
                 angle_type = self.__angle_type(child.type, iterators) if value_type == ValueType.ANGLE else None
                 binding = _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', value_type, uint_type, angle_type)
+                nested_runtime_ints = runtime_ints - {child.identifier.name}
+                if runtime and value_type == ValueType.INT:
+                    nested_runtime_ints.add(child.identifier.name)
                 with self.__iterator_binding(child.identifier.name, binding):
-                    self.__validate_loop_body(child.block, iterators | {child.identifier.name: value_type})
+                    self.__validate_loop_body(child.block, iterators | {child.identifier.name: value_type},
+                                              runtime_ints=nested_runtime_ints)
             if isinstance(child, ast.WhileLoop):
                 self.__validate_loop_syntax(child.while_condition)
-                self.__validate_loop_body(child.block, iterators)
+                self.__validate_loop_body(child.block, iterators, runtime_ints=runtime_ints)
 
     def __validate_integer_operator_assignment_types(
             self, statement: ast.ClassicalAssignment, iterators: dict[str, ValueType]) -> None:
@@ -7634,7 +7685,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__visit_runtime_for(statement, step)
             return
         values = self.__loop_values(statement)
-        self.__validate_loop_body(statement.block, self.__loop_iterator_types(statement.identifier.name))
+        self.__validate_loop_body(
+            statement.block, self.__loop_iterator_types(statement.identifier.name),
+            runtime_ints=self.__runtime_int_iterator_names() - {statement.identifier.name})
         self.__validate_loop_syntax(statement)
         count = self.__loop_value_count(values)
         if count > self.MAX_LOOP_ITERATIONS - self.__loop_iterations:
@@ -8798,7 +8851,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__release_temporary_variable(temporary)
 
     def __visit_runtime_set(self, statement: ast.ForInLoop) -> None:
-        self.__validate_loop_body(statement.block, self.__loop_iterator_types(statement.identifier.name))
+        self.__validate_loop_body(
+            statement.block, self.__loop_iterator_types(statement.identifier.name),
+            runtime_ints=self.__runtime_int_iterator_names() | {statement.identifier.name})
         self.__validate_loop_syntax(statement)
         count = len(statement.set_declaration.values)
         if count > self.MAX_LOOP_ITERATIONS - self.__loop_iterations:
@@ -8849,7 +8904,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__release_temporary_variable(iterator)
 
     def __visit_runtime_for(self, statement: ast.ForInLoop, step: int | ast.Expression) -> None:
-        self.__validate_loop_body(statement.block, self.__loop_iterator_types(statement.identifier.name))
+        self.__validate_loop_body(
+            statement.block, self.__loop_iterator_types(statement.identifier.name),
+            runtime_ints=self.__runtime_int_iterator_names() | {statement.identifier.name})
         self.__validate_loop_syntax(statement)
         loop_index = self.__loop_index
         self.__loop_index += 1
@@ -9054,7 +9111,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_switch_case_declarations(self, block: ast.CompoundStatement) -> None:
         for child in block.statements:
             if (isinstance(child, ast.ClassicalDeclaration)
-                    and child.identifier.name in self.__local_int_types):
+                    and child.identifier.name in self.__local_types):
                 continue
             if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
                                   ast.QubitDeclaration, ast.QuantumGateDefinition)):
@@ -14278,7 +14335,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def visit_ClassicalDeclaration(self, statement: ast.ClassicalDeclaration) -> None:
         source_name = statement.identifier.name
-        is_local = source_name in self.__local_int_types
+        is_local = source_name in self.__local_types
         if self.__is_initialization_process:
             if is_local:
                 return

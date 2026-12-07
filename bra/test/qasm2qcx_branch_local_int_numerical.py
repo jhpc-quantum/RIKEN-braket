@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute OpenQASM branch-local and anonymous-block integers with bra."""
+"""Execute OpenQASM block-local scalar declarations with bra."""
 
 import argparse
 import importlib.util
@@ -72,6 +72,56 @@ def check_anonymous_blocks(bra):
         }''', ['19', '4'])
 
 
+def check_boolean_locals(bra):
+    check_output(bra, '''OPENQASM 3.0; bool x = false; bit source = 1; int count = 2; int r = 0;
+        if (count > 0) {
+            bool x = !x && count > 0;
+            if (x) { r += 10; }
+            {
+                bool x = !x;
+                if (!x) { r += 2; }
+                x = source;
+                if (x) { r += 3; }
+            }
+            if (x) { r += 4; }
+        }
+        if (!x) { r += 1; }''', ['20', '0'])
+
+    for selector, expected in ((1, '7'), (2, None), (3, '9')):
+        source = f'''OPENQASM 3.1; int selector = {selector}; bool x = false; int r = 0; int zero = 0;
+            switch (selector) {{
+                case 1 {{ bool x = selector == 1; if (x) {{ r = 7; }} }}
+                case 2 {{ bool x = 1 / zero > 0; r = int(x); }}
+                default {{ bool x = 1; if (x) {{ r = 9; }} }}
+            }}'''
+        if expected is None:
+            result = run(bra, source)
+            if result.returncode == 0 or 'integer division by zero' not in result.stderr or result.stdout:
+                raise RuntimeError(f'Reached Boolean initializer did not report division by zero: {result}')
+        else:
+            check_output(bra, source, [expected, '0'])
+
+    prefix = 'OPENQASM 3.0; bool x = false; int r = 0; int last = 4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bool x = 12 / (i * (4 - i)) > 0 && !x && i != 2;
+            r = r * 10 + int(x);
+            x = false;
+        }}''', ['101', '0'])
+
+    check_output(bra, '''OPENQASM 3.0; bool x = true; int r = 0;
+        bit[3] flags = "101"; int first = 0; int last = 2;
+        for bit item in flags[first:last] {
+            bool x = item;
+            if (x) { r += 1; }
+            x = false;
+        }''', ['2', '1'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -112,7 +162,8 @@ def main():
                 check_output(bra, source, [then_value if selected_arm == 1 else else_value, str(selected_arm)])
 
     check_anonymous_blocks(bra)
-    print('Branch-local and anonymous-block integer scope and initializer checks passed')
+    check_boolean_locals(bra)
+    print('Block-local integer and Boolean scope and initializer checks passed')
 
 
 if __name__ == '__main__':
