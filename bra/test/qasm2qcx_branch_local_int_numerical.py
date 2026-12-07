@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute OpenQASM if/else-local integer declarations with bra."""
+"""Execute OpenQASM branch-local and anonymous-block integers with bra."""
 
 import argparse
 import importlib.util
@@ -24,6 +24,52 @@ def check_output(bra, source, expected):
     result = run(bra, source)
     if result.returncode or result.stdout.splitlines() != expected:
         raise RuntimeError(f'Expected {expected}, got {result}')
+
+
+def check_anonymous_blocks(bra):
+    check_output(bra, '''OPENQASM 3.0; int x = 4; int r = 0;
+        {
+            int x = x + 1;
+            r = x;
+            { int x = x + 2; r += x; }
+            r += x;
+        }
+        r += x;
+        if (true) { { int x = x + 3; r += x; } r += x; }''', ['32', '4'])
+
+    for selected in ('false', 'true'):
+        source = f'''OPENQASM 3.0; int x = 4; int r = 7; int zero = 0;
+            if ({selected}) {{ {{ int x = 1 / zero; r = x; }} }}'''
+        if selected == 'false':
+            check_output(bra, source, ['7', '4'])
+        else:
+            result = run(bra, source)
+            if result.returncode == 0 or 'integer division by zero' not in result.stderr or result.stdout:
+                raise RuntimeError(f'Reached anonymous-block initializer did not report division by zero: {result}')
+
+    prefix = 'OPENQASM 3.0; int x = 7; int r = 0; int last = 4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            {{
+                if (i == 0) {{ continue; }}
+                if (i == 3) {{ break; }}
+                int x = x + i + 12 / (i * (3 - i));
+                r = r * 100 + x;
+                x = 99;
+            }}
+        }}''', ['1415', '7'])
+
+    check_output(bra, '''OPENQASM 3.0; int x = 4; int r = 0;
+        for int outer in [0:1] {
+            {
+                for int inner in [0:2] {
+                    { if (inner == 0) { continue; } int x = x + outer + inner; r += x; break; }
+                }
+            }
+            r += x;
+        }''', ['19', '4'])
 
 
 def main():
@@ -65,7 +111,8 @@ def main():
             else:
                 check_output(bra, source, [then_value if selected_arm == 1 else else_value, str(selected_arm)])
 
-    print('Branch-local integer scope and initializer checks passed')
+    check_anonymous_blocks(bra)
+    print('Branch-local and anonymous-block integer scope and initializer checks passed')
 
 
 if __name__ == '__main__':
