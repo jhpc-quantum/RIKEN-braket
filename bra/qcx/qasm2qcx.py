@@ -941,7 +941,7 @@ def _validate_switch_version(version: str | None) -> None:
         raise UnsupportedOpenQASMError('switch requires an OPENQASM 3.1 header')
 
 
-class _BranchLocalIntResolver(visitor.QASMVisitor):
+class _BlockLocalResolver(visitor.QASMVisitor):
     """Record which block-local declaration each source identifier refers to."""
 
     _SCOPED_STATEMENTS = (
@@ -1011,18 +1011,23 @@ class _BranchLocalIntResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not isinstance(child.type, ast.IntType) or child.type.size is not None:
-                        raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
-                    if loop is not None and not isinstance(child.init_expression, ast.Expression):
-                        raise UnsupportedOpenQASMError(
-                            f'block-local declaration within {loop} requires an initializer expression')
+                    if not (isinstance(child.type, ast.BoolType)
+                            or (isinstance(child.type, ast.IntType) and child.type.size is None)):
+                        raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
+                    if not isinstance(child.init_expression, ast.Expression):
+                        if loop is not None:
+                            raise UnsupportedOpenQASMError(
+                                f'block-local declaration within {loop} requires an initializer expression')
+                        if isinstance(child.type, ast.BoolType):
+                            raise UnsupportedOpenQASMError(
+                                'block-local bool declaration requires an initializer expression')
                     # Look up initializer operands before adding the new binding.
                     self.__visit_value(child.init_expression)
                     scope[name] = child
                     self.declarations.append(child)
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
-                    raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int')
+                    raise UnsupportedOpenQASMError('block-local declaration requires mutable unsized int or bool')
                 elif isinstance(child, self._SCOPED_STATEMENTS):
                     self.__visit_scoped_statement(child, loop=loop)
                 else:
@@ -1304,15 +1309,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
-        self.__local_int_types: dict[str, ast.IntType] = {}
-        self.__program_with_local_names = self.__rename_branch_local_ints(qasm_ast_root)
+        self.__local_types: dict[str, ast.IntType | ast.BoolType] = {}
+        self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
         # names. Register each declaration once, before loop traversal.
-        for name, local_type in self.__local_int_types.items():
+        for name, local_type in self.__local_types.items():
             self.__register_source_identifier(name)
             self.__classical_source_types[name] = local_type
-            self.__signed_declaration_types[name] = self.__signed_integer_type(local_type)
+            if isinstance(local_type, ast.IntType):
+                self.__signed_declaration_types[name] = self.__signed_integer_type(local_type)
             self.__reserved_variable_names.add(self.__capitalize_variable_name(name))
         self.visit(qasm_ast_root)
         self.__is_initialization_process = False
@@ -1379,8 +1385,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidLoopRangeException(
                 f'For-loop output exceeds {self.MAX_LOOP_OUTPUT_LINES} QCX lines')
 
-    def __rename_branch_local_ints(self, program: ast.Program) -> ast.Program:
-        resolver = _BranchLocalIntResolver(program, self.default_gates_qcx_map, self.stdgates_qcx_map)
+    def __rename_block_locals(self, program: ast.Program) -> ast.Program:
+        resolver = _BlockLocalResolver(program, self.default_gates_qcx_map, self.stdgates_qcx_map)
         if not resolver.declarations:
             return program
 
@@ -1397,7 +1403,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if storage not in occupied:
                     break
             names[id(declaration)] = name
-            self.__local_int_types[name] = declaration.type
+            self.__local_types[name] = declaration.type
             identifier = copy.copy(declaration.identifier)
             identifier.name = name
             memo[id(declaration.identifier)] = identifier
@@ -1412,7 +1418,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if program is self.__source_program:
             program = self.__program_with_local_names
             if not self.__is_initialization_process:
-                for name, local_type in self.__local_int_types.items():
+                for name, local_type in self.__local_types.items():
                     self.__declare_classical_variable(local_type, self.__capitalize_variable_name(name))
         for statement in program.statements:
             self.visit(statement)
@@ -6349,7 +6355,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for block in (statement.if_block, statement.else_block):
                 for child_statement in block:
                     if (isinstance(child_statement, ast.ClassicalDeclaration)
-                            and child_statement.identifier.name in self.__local_int_types):
+                            and child_statement.identifier.name in self.__local_types):
                         self.visit(child_statement)
                         continue
                     if isinstance(
@@ -7113,7 +7119,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__validate_loop_body(block.statements, iterators)
                 continue
             if (isinstance(child, ast.ClassicalDeclaration)
-                    and child.identifier.name in self.__local_int_types
+                    and child.identifier.name in self.__local_types
                     and isinstance(child.init_expression, ast.Expression)):
                 value_type, _ = self.__loop_expression_info(child.init_expression, iterators)
                 if value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
@@ -9054,7 +9060,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_switch_case_declarations(self, block: ast.CompoundStatement) -> None:
         for child in block.statements:
             if (isinstance(child, ast.ClassicalDeclaration)
-                    and child.identifier.name in self.__local_int_types):
+                    and child.identifier.name in self.__local_types):
                 continue
             if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
                                   ast.QubitDeclaration, ast.QuantumGateDefinition)):
@@ -14278,7 +14284,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def visit_ClassicalDeclaration(self, statement: ast.ClassicalDeclaration) -> None:
         source_name = statement.identifier.name
-        is_local = source_name in self.__local_int_types
+        is_local = source_name in self.__local_types
         if self.__is_initialization_process:
             if is_local:
                 return

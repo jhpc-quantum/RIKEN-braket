@@ -25936,7 +25936,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
     def resolve(source):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3.1; ' + source)
         converter = qasm2qcx.QASM2QCXConverter
-        return program, qasm2qcx._BranchLocalIntResolver(
+        return program, qasm2qcx._BlockLocalResolver(
             program, converter.default_gates_qcx_map, converter.stdgates_qcx_map)
 
     def test_nested_and_sibling_branches_have_separate_bindings(self):
@@ -26497,7 +26497,7 @@ class RuntimeForLocalIntLoweringTests(unittest.TestCase):
             visit_declaration(converter, statement)
             name = statement.identifier.name
             if (converter._QASM2QCXConverter__is_initialization_process
-                    and name in converter._QASM2QCXConverter__local_int_types):
+                    and name in converter._QASM2QCXConverter__local_types):
                 visit_declaration(converter, statement)
                 revisited.append(name)
 
@@ -36861,18 +36861,66 @@ class BooleanStorageTests(unittest.TestCase):
                                 'qubit q; bool a = true; const bool yes = true; '
                                 + statement)
 
-    def test_rejects_boolean_local_declarations_and_duplicates(self) -> None:
-        for source in (
-                'if (true) { bool a = false; }',):
-            with self.subTest(source=source):
-                with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
-                    convert('OPENQASM 3.0; ' + source)
+    def test_rejects_duplicate_boolean_declarations(self) -> None:
         for source in (
                 'bool a; bool a;', 'bool a; bit a;',
-                'const bool a = true; bool a;'):
+                'const bool a = true; bool a;',
+                'if (true) { bool a = false; int a = 0; }',
+                '{ int a = 0; bool a = false; }'):
             with self.subTest(source=source):
                 with self.assertRaises(qasm2qcx.DuplicateIdentifierException):
                     convert('OPENQASM 3.0; ' + source)
+
+
+class BlockLocalBoolTests(unittest.TestCase):
+    def test_branch_initializer_uses_outer_binding_and_local_is_a_condition(self):
+        lines = convert('''OPENQASM 3.0; int count = 2; int result = 0; bool ready = false;
+            if (count > 0) {
+                bool ready = !ready && count > 0;
+                if (ready) { result = 7; }
+            } else {
+                bool ready = true;
+                if (ready) { result = 9; }
+            }
+            if (!ready) { result += 1; }''')
+        then_local, else_local = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        then_body = lines.index('@QASM2QCX_IF_0')
+        else_body = lines.index('@QASM2QCX_ELSE_0')
+        end = lines.index('@QASM2QCX_END_IF_0')
+        for local in (then_local, else_local):
+            self.assertLess(lines.index(f'VAR {local} INT'), then_body)
+        self.assertIn(r'JUMPIF QASM2QCX_BOOL_FALSE_0 READY31 \= 0', lines[then_body:else_body])
+        self.assertIn(rf'JUMPIF QASM2QCX_IF_1 {then_local} \= 0', lines[then_body:else_body])
+        self.assertIn(f'LET {else_local} := 1', lines[else_body:end])
+        self.assertIn(rf'JUMPIF QASM2QCX_IF_2 {else_local} \= 0', lines[else_body:end])
+        self.assertIn(r'JUMPIF QASM2QCX_END_IF_3 READY31 \= 0', lines[end:])
+
+    def test_anonymous_blocks_and_switch_arms_accept_boolean_locals(self):
+        lines = convert('''OPENQASM 3.1; int selector = 1; int result = 0; bool ready = false;
+            {
+                bool ready = !ready;
+                switch (selector) {
+                    case 1 { bool ready = ready && selector == 1; result = int(ready); }
+                    default { bool ready = 0; result = int(ready); }
+                }
+                ready = false;
+            }
+            result += int(ready);''')
+        block, case, default = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(rf'JUMPIF QASM2QCX_CONDITION_0 {block} \= 0', lines)
+        self.assertIn(f'LET RESULT63 := {case}', lines)
+        self.assertIn(f'LET {default} := 0', lines)
+        self.assertIn(f'LET RESULT63 := {default}', lines)
+        self.assertEqual(lines[-2:], [f'LET {block} := 0', 'LET RESULT63 += READY31'])
+
+    def test_boolean_locals_require_initializers_and_do_not_escape_their_scope(self):
+        for source in ('if (true) { bool ready; }', '{ bool ready; }'):
+            with self.subTest(source=source), self.assertRaisesRegex(
+                    qasm2qcx.UnsupportedOpenQASMError, 'requires an initializer expression'):
+                convert('OPENQASM 3.0; ' + source)
+        for source in ('{ bool ready = ready; }', '{ bool ready = true; } bool result = ready;'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; ' + source)
 
 
 class BooleanExpressionTests(unittest.TestCase):
