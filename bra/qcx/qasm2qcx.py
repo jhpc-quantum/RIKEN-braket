@@ -7134,6 +7134,28 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
 
+    def __validate_loop_bit_initializer(
+            self, expression: ast.Expression, iterators: dict[str, ValueType],
+            runtime_ints: set[str]) -> None:
+        if isinstance(expression, ast.IntegerLiteral) and expression.value in (0, 1):
+            return
+        value_type, _ = self.__loop_expression_info(expression, iterators)
+        if value_type not in (ValueType.BIT, ValueType.BOOL):
+            raise InvalidBitOperandException('Scalar bit assignment requires a bit or Boolean value')
+        self.__validate_bitwise_indices(expression, iterators)
+        if isinstance(expression, ast.IndexExpression) and isinstance(expression.collection, ast.Identifier):
+            source_type = self.__classical_source_types.get(expression.collection.name)
+            if isinstance(source_type, ast.BitType):
+                selector, = expression.index
+                _, runtime = self.__loop_expression_info(selector, iterators)
+                names = self.__loop_bound_names(selector)
+                # Check independent static indices now and expanded ones during lowering.
+                if runtime or names & runtime_ints:
+                    if source_type.size is None:
+                        raise InvalidBitOperandException('Runtime indexing requires a bit register')
+                elif not names.intersection(iterators):
+                    self.__static_bit_selection(expression, iterators)
+
     def __validate_loop_body(
             self, statements: list[ast.Statement], iterators: set[str] | dict[str, ValueType], *,
             runtime_ints: set[str] | None = None) -> None:
@@ -7161,6 +7183,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if (isinstance(child, ast.ClassicalDeclaration)
                     and child.identifier.name in self.__local_types
                     and isinstance(child.init_expression, ast.Expression)):
+                if isinstance(child.type, ast.BitType):
+                    self.__validate_loop_bit_initializer(child.init_expression, iterators, runtime_ints)
+                    continue
                 value_type, runtime = self.__loop_expression_info(child.init_expression, iterators)
                 if isinstance(child.type, ast.BoolType):
                     self.__validate_loop_bool_initializer(child.init_expression, value_type, runtime,

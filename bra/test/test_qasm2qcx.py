@@ -36971,6 +36971,64 @@ class BlockLocalBitTests(unittest.TestCase):
                 convert('OPENQASM 3.0; ' + source)
 
 
+class LoopLocalBitTests(unittest.TestCase):
+    def test_indexed_initializer_copies_one_bit_after_continue(self):
+        lines = convert('''OPENQASM 3.0; bit[2] flags = "01"; int last = 1; int total = 0;
+            for int item in [0:last] {
+                if (item == 0) { continue; }
+                bit saved = flags[item];
+                if (saved) { total += 1; }
+            }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+        skip = lines.index('JUMP QASM2QCX_LOOP_0_NEXT')
+        advance = lines.index('@QASM2QCX_LOOP_0_NEXT')
+        initialize, = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+        _, copied_bit, _, source = lines[initialize - 1].split()
+        source_index = source.split(':')[-1]
+        self.assertLess(lines.index(f'VAR {local} INT'), body)
+        self.assertLess(body, skip)
+        self.assertIn(f'ASSERT {source_index} >= -2', lines[skip + 1:initialize - 1])
+        self.assertIn(f'ASSERT {source_index} < 2', lines[skip + 1:initialize - 1])
+        self.assertEqual(lines[initialize - 1], f'LET {copied_bit} := FLAGS31:{source_index}')
+        self.assertEqual(lines[initialize], f'LET {local} := {copied_bit}')
+        self.assertIn(rf'JUMPIF QASM2QCX_IF_1 {local} \= 0', lines[initialize + 1:advance])
+
+    def test_loop_bit_initializers_accept_scalar_bits_booleans_and_integer_literals(self):
+        lines = convert('''OPENQASM 3.0; bit[2] flags = "01"; const bit[2] C = "10";
+            for bit item in flags {
+                bit copied = item; bit constant = C[-1]; bit ready = !item;
+                bit low = 0; bit high = 1;
+            }''')
+        copied, constant, ready, low, high = [line.split()[1] for line in lines
+                                              if line.startswith('VAR QASM2QCX_LOCAL_')]
+        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+        advance = lines.index('@QASM2QCX_LOOP_0_NEXT')
+        iterator = lines[body + 1].split()[1]
+        self.assertEqual(lines[body + 2:body + 4], [f'LET {copied} := {iterator}', f'LET {constant} := 1'])
+        self.assertIn(rf'JUMPIF QASM2QCX_BOOL_FALSE_0 {iterator} \= 0', lines[body:advance])
+        self.assertTrue(any(line.startswith(f'LET {ready} := ') for line in lines[body:advance]))
+        self.assertEqual(lines[advance - 2:advance], [f'LET {low} := 0', f'LET {high} := 1'])
+
+    def test_skipped_loop_bodies_still_validate_bit_initializers(self):
+        prefix = 'OPENQASM 3.0; bit[2] flags = "10"; bit scalar = 0; int index = 2; '
+        cases = (
+            ('2', qasm2qcx.InvalidBitOperandException),
+            ('1 - 1', qasm2qcx.InvalidBitOperandException),
+            ('index', qasm2qcx.InvalidBitOperandException),
+            ('scalar[index]', qasm2qcx.InvalidBitOperandException),
+            ('flags[2]', qasm2qcx.InvalidBitOperandException),
+            ('flags[false]', qasm2qcx.UnsupportedOpenQASMError),
+            ('flags[0:0]', qasm2qcx.UnsupportedOpenQASMError),
+            ('flags[missing]', qasm2qcx.NoVariableNameException),
+        )
+        for initializer, error in cases:
+            with self.subTest(initializer=initializer), self.assertRaises(error):
+                convert(prefix + f'for int unused in [1:0] {{ bit saved = {initializer}; }}')
+        lines = convert(prefix + 'for int unused in [1:0] { bit saved = flags[index]; }')
+        self.assertFalse(any(line.startswith(('ASSERT ', 'LET QASM2QCX_LOCAL_')) for line in lines))
+
+
 class LoopLocalBoolTests(unittest.TestCase):
     def test_runtime_loop_initializes_one_boolean_slot_after_continue(self):
         lines = convert('''OPENQASM 3.0; int last = 2; int total = 0;
