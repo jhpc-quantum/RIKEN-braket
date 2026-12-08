@@ -14431,9 +14431,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 raise InvalidBitOperandException(
                     f'Bit-string width {initializer.width} does not match target size {width}')
         elif isinstance(initializer, ast.QuantumMeasurement) and isinstance(initializer.qubit, ast.IndexedIdentifier):
-            if iterators is not None:
-                raise UnsupportedOpenQASMError('block-local qubit selection initializer in a loop')
-            self.__static_measurement_qubit_source(initializer, expected_width=width)
+            self.__static_measurement_qubit_source(initializer, iterators, expected_width=width)
         elif isinstance(initializer, ast.QuantumMeasurement):
             qubit = initializer.qubit
             if not isinstance(qubit, ast.Identifier):
