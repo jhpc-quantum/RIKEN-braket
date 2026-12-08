@@ -37081,11 +37081,47 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('bit[1] saved = fixed[{0}];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = missing[0:0];', qasm2qcx.NoVariableNameException),
             ('bit[3] saved = flags[start:2];', qasm2qcx.UnsupportedOpenQASMError),
-            ('bit[2] saved = flags[{start, 2}];', qasm2qcx.UnsupportedOpenQASMError),
         )
         for declaration, error in cases:
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 convert(prefix + '{ ' + declaration + ' }')
+
+    def test_runtime_index_set_initializers_check_all_indices_before_copying(self):
+        lines = convert('''OPENQASM 3.0; bit[3] flags = "101"; int index = -1; bool reached = false;
+            if (reached) {
+                bit[3] flags = flags[{index, 3, index}];
+                bit[1] single = flags[{index}];
+            }''')
+        register, single = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {single} INT', lines)
+        start, end = lines.index('@QASM2QCX_IF_0'), lines.index('@QASM2QCX_END_IF_0')
+        body = lines[start + 1:end]
+        self.assertFalse(any(line.startswith('ASSERT ') for line in lines[:start]))
+        reads = [i for i, line in enumerate(body) if ' := FLAGS31:QASM2QCX_INT_' in line]
+        self.assertEqual(len(reads), 3)
+        indices = [body[i].rsplit(':', 1)[1] for i in reads]
+        captures = [f'LET {index} := {value}' for index, value in zip(indices, ('INDEX31', '3', 'INDEX31'))]
+        self.assertEqual([line for line in body[:reads[0]] if line in captures], captures)
+        self.assertEqual([line for line in body[:reads[0]] if line.startswith('ASSERT ')], [
+            check for index in indices for check in (f'ASSERT {index} >= -3', f'ASSERT {index} < 3')])
+        snapshots = [body[i].split()[1] for i in reads]
+        self.assertEqual(body[reads[-1] + 1:reads[-1] + 4], [
+            f'LET {register}:{i} := {value}' for i, value in enumerate(snapshots)])
+        self.assertRegex(body[-2], rf'^LET QASM2QCX_INT_\d+ := {register}:QASM2QCX_INT_\d+$')
+        self.assertEqual(body[-1], f'LET {single} := {body[-2].split()[1]}')
+
+    def test_runtime_index_set_initializers_validate_width_and_index_types(self):
+        prefix = '''OPENQASM 3.0; bit[3] flags = "101"; const bit[3] fixed = "101";
+            int index = -1; bool invalid = false; '''
+        cases = (
+            ('bit[1] saved = flags[{index, 2}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[2] saved = flags[{index, invalid}];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[2] saved = flags[{index, missing}];', qasm2qcx.NoVariableNameException),
+            ('bit[1] saved = fixed[{index}];', qasm2qcx.InvalidBitOperandException),
+        )
+        for declaration, error in cases:
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + 'if (false) { ' + declaration + ' }')
 
 
 class LoopLocalBitRegisterTests(unittest.TestCase):
