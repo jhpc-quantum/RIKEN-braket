@@ -199,7 +199,7 @@ The converter currently covers:
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
   bit-string, named mutable register, static selection, runtime index-set,
-  or direct runtime range initializers;
+  direct runtime range, or whole-register measurement initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -403,6 +403,7 @@ initializer must be a bit-string literal of exactly `N` bits or the name of
 a visible mutable `bit[N]` register of the same width. A static range or index
 set selecting exactly `N` bits from a visible mutable register also works, as
 do runtime index sets and direct runtime ranges that select exactly `N` bits.
+Measuring a named `qubit[N]` register also initializes a local `bit[N]`.
 The converter validates the width and initializer types even in a loop body
 that never executes.
 
@@ -515,8 +516,32 @@ int total = 0;
 // total is 1.
 ```
 
-Constant-register sources, computed range expressions, and measurements
-are outside the supported initializer forms for local `bit[N]` declarations.
+#### Whole-register measurement initializers
+
+The source must be a visible named qubit register of the same width as the
+local bit register. A `qubit[1]` register can initialize `bit[1]`. The converter
+checks the source and both widths even in loop bodies that never execute.
+Each time execution reaches the declaration, QCX measures the qubits in
+register order and immediately copies each `:OUTCOME` to its corresponding
+local bit. A branch or loop transfer that bypasses the declaration skips
+the measurements and their outcome copies.
+
+```qasm
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit[3] q;
+int total = 0;
+x q[1];
+x q[2];
+{
+    bit[3] saved = measure q;
+    total = int(uint[3](saved));
+}
+// total is 6 because saved holds "110".
+```
+
+Constant-register copy sources, computed range expressions, and selected
+qubit measurement sources remain outside the local `bit[N]` initializer subset.
 
 ### Switch statements
 
@@ -12240,8 +12265,9 @@ copies, including repeated indices. Runtime index-set cases verify changing
 indices and source bits, and compare reached and skipped bounds checks.
 Runtime range cases verify changing bounds, descending order, and reached
 and skipped bounds and length checks.
-Measurement tests check basis-state outcomes and compare complex amplitudes
-to verify that bypassed declarations leave the state intact.
+Measurement tests check basis-state outcomes, including qubit order and fresh
+measurements on repeated visits. They compare complex amplitudes to verify
+that bypassed declarations preserve single-qubit and entangled states.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm
@@ -12446,6 +12472,10 @@ python3 bra/test/qasm2qcx_runtime_range_unary_shift_uint_cast_numerical.py --bra
 python3 bra/test/qasm2qcx_runtime_range_bitwise_uint_cast_numerical.py --bra bra/bin/bra
 python3 bra/test/qasm2qcx_runtime_range_rotation_uint_cast_numerical.py --bra bra/bin/bra
 ```
+
+For the block-local numerical driver with an MPI build, pass `--bra` a
+launcher that invokes `bra --page-qubits 0` so the one- and two-qubit cases
+run without page qubits.
 
 For an MPI-enabled `bra` executable, run the distributed control-value driver
 separately (MPI processes must be allowed to communicate on the host):
