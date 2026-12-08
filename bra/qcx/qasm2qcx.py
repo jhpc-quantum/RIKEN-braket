@@ -1019,7 +1019,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
                         if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression)):
                             raise UnsupportedOpenQASMError(
-                                'block-local bit register requires a bit-string, named register, or static selection initializer')
+                                'block-local bit register requires a bit-string, named register, or supported selection initializer')
                         self.visit(child.type.size)
                     elif not (isinstance(initializer, ast.Expression)
                               or (isinstance(child.type, ast.BitType)
@@ -14437,10 +14437,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise InvalidBitOperandException('Bit-register copy initializer requires a mutable bit register')
                 raise NoVariableNameException(source)
             if isinstance(initializer, ast.IndexExpression):
-                selection = self.__static_bit_selection(initializer, iterators)
-                if not selection.is_register:
-                    raise InvalidBitOperandException('Bit-register initializer requires a register selection')
-                source_width = len(selection.indices)
+                runtime_set = self.__runtime_bit_set_selection(initializer, iterators)
+                if runtime_set is not None:
+                    source_width = runtime_set.width
+                else:
+                    selection = self.__static_bit_selection(initializer, iterators)
+                    if not selection.is_register:
+                        raise InvalidBitOperandException('Bit-register initializer requires a register selection')
+                    source_width = len(selection.indices)
             if source_width != width:
                 raise InvalidBitOperandException(
                     f'Bit-register source width {source_width} does not match target size {width}')
