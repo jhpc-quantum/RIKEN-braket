@@ -37046,11 +37046,46 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('const bit[2] source = "10"; { bit[2] saved = source; }', qasm2qcx.InvalidBitOperandException),
             ('{ bit[1] saved = saved; }', qasm2qcx.NoVariableNameException),
             ('{ bit[1] source = "1"; } { bit[1] saved = source; }', qasm2qcx.NoVariableNameException),
-            ('bit[2] source = "10"; { bit[1] saved = source[0:0]; }', qasm2qcx.UnsupportedOpenQASMError),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
+
+    def test_static_selection_initializers_follow_scope_and_selection_order(self):
+        lines = convert('''OPENQASM 3.0; const int FIRST = 3; bit[4] flags = "1010";
+            {
+                bit[3] flags = flags[FIRST:-1:1];
+                { bit[3] saved = flags[{-1, 0, -1}]; }
+                bit[1] single = flags[1:1];
+            }''')
+        shadow, saved, single = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {single} INT', lines)
+        self.assertEqual(lines[-7:], [
+            f'LET {shadow}:0 := FLAGS31:3', f'LET {shadow}:1 := FLAGS31:2',
+            f'LET {shadow}:2 := FLAGS31:1', f'LET {saved}:0 := {shadow}:2',
+            f'LET {saved}:1 := {shadow}:0', f'LET {saved}:2 := {shadow}:2',
+            f'LET {single} := {shadow}:1'])
+
+    def test_static_selection_initializers_validate_source_and_indices(self):
+        prefix = '''OPENQASM 3.0; bit[3] flags = "101"; const bit[3] fixed = "101";
+            bit scalar = 1; int start = 0; '''
+        cases = (
+            ('bit[1] saved = flags[0:1];', qasm2qcx.InvalidBitOperandException),
+            ('bit[2] saved = flags[{0}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = flags[0];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = flags[{-4}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[2] saved = flags[2:3];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = flags[1:0];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = flags[1:0:1];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = scalar[0:0];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = fixed[{0}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = missing[0:0];', qasm2qcx.NoVariableNameException),
+            ('bit[3] saved = flags[start:2];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[2] saved = flags[{start, 2}];', qasm2qcx.UnsupportedOpenQASMError),
+        )
+        for declaration, error in cases:
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + '{ ' + declaration + ' }')
 
 
 class LoopLocalBitRegisterTests(unittest.TestCase):
