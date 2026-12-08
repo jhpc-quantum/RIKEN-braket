@@ -341,6 +341,36 @@ def check_runtime_index_set_initializers(bra):
             raise RuntimeError(f'Reached index-set initializer did not report an invalid index: {result}')
 
 
+def check_runtime_range_initializers(bra):
+    prefix = '''OPENQASM 3.0; bit[4] flags = "1001";
+        int x = 0; int r = 0; int last = 4; int stride = -1;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bit[2] saved = flags[i - 1:stride:i - 2];
+            bit[1] single = flags[i - 1:i - 1];
+            flags <<= 1;
+            r = r * 10 + int(uint[2](saved));
+            if (single == "1") {{ x += 1; }}
+            saved = "00";
+            single[0] = false;
+        }}
+        x = x * 10 + int(uint[4](flags));''', ['311', '38'])
+
+    for stride, last, description in ((1, 3, 'out-of-bounds range'), (1, 0, 'too-short range'),
+                                      (1, 2, 'too-long range'), (0, 1, 'zero step')):
+        source = f'''OPENQASM 3.0; bit[3] flags = "101";
+            int stride = {stride}; int last = {last}; int r = 7; int x = 1;
+            if (REACHED) {{ bit[2] saved = flags[0:stride:last]; r = int(uint[2](saved)); }}'''
+        check_output(bra, source.replace('REACHED', 'false'), ['7', '1'])
+        result = run(bra, source.replace('REACHED', 'true'))
+        if result.returncode == 0 or 'assertion_error' not in result.stderr or result.stdout:
+            raise RuntimeError(f'Reached range initializer did not reject a {description}: {result}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -388,6 +418,7 @@ def main():
     check_bit_register_copy_initializers(bra)
     check_static_selection_copy_initializers(bra)
     check_runtime_index_set_initializers(bra)
+    check_runtime_range_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 
