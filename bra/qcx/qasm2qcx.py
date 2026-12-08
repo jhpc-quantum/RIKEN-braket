@@ -1017,9 +1017,12 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             'block-local declaration requires mutable unsized int, bool, or bit')
                     initializer = child.init_expression
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
-                        if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression)):
+                        if isinstance(initializer, ast.QuantumMeasurement) and loop is not None:
+                            raise UnsupportedOpenQASMError('block-local bit-register measurement initializer in a loop')
+                        if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
+                                                        ast.QuantumMeasurement)):
                             raise UnsupportedOpenQASMError(
-                                'block-local bit register requires a bit-string, named register, or supported selection initializer')
+                                'block-local bit register requires a bit-string, register copy, or measurement initializer')
                         self.visit(child.type.size)
                     elif not (isinstance(initializer, ast.Expression)
                               or (isinstance(child.type, ast.BitType)
@@ -14414,7 +14417,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __discover_local_bit_register(
             self, name: str, variable_type: ast.BitType,
-            initializer: ast.BitstringLiteral | ast.Identifier | ast.IndexExpression,
+            initializer: ast.BitstringLiteral | ast.Identifier | ast.IndexExpression | ast.QuantumMeasurement,
             iterators: dict[str, ValueType] | None = None) -> None:
         if name in self.__bit_register_source_sizes:
             return
@@ -14423,6 +14426,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if initializer.width != width:
                 raise InvalidBitOperandException(
                     f'Bit-string width {initializer.width} does not match target size {width}')
+        elif isinstance(initializer, ast.QuantumMeasurement):
+            qubit = initializer.qubit
+            if not isinstance(qubit, ast.Identifier):
+                raise UnsupportedOpenQASMError('block-local bit-register measurement requires a named qubit register')
+            source_width = self.__quantum_registers.get(qubit.name)
+            if source_width is None:
+                raise InvalidQubitOperandException(f'Qubit register {qubit.name} is not declared')
+            if qubit.name not in self.__sized_quantum_registers:
+                raise InvalidBitOperandException('Measurement operands must both be scalars or both be registers')
+            if source_width != width:
+                raise MeasurementSizeMismatchException(source_width, width)
         else:
             operand = initializer.collection if isinstance(initializer, ast.IndexExpression) else initializer
             if not isinstance(operand, ast.Identifier):
@@ -14461,7 +14475,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if self.__is_initialization_process:
             if is_local:
                 if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
-                        and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression))):
+                        and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
+                                                                   ast.QuantumMeasurement))):
                     self.__discover_local_bit_register(source_name, statement.type, statement.init_expression)
                 return
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)

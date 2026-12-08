@@ -37457,8 +37457,40 @@ class BlockLocalMeasurementTests(unittest.TestCase):
             ('qubit[2] q; { bit outcome = measure q[0:0]; }', qasm2qcx.InvalidBitOperandException),
             ('qubit[2] q; { bit outcome = measure q[2]; }', qasm2qcx.InvalidQubitOperandException),
             ('qubit q; { bool outcome = measure q; }', qasm2qcx.UnsupportedOpenQASMError),
-            ('qubit[1] q; { bit[1] outcome = measure q; }', qasm2qcx.UnsupportedOpenQASMError),
             ('qubit q; { bit outcome = measure q; } bit result = outcome;', qasm2qcx.NoVariableNameException),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_local_register_measurements_copy_outcomes_in_qubit_order(self):
+        lines = convert('''OPENQASM 3.1; qubit spare; qubit[3] wires; qubit[1] one;
+            int selector = 0;
+            switch (selector) {
+                case 0 { { bit[3] wires = measure wires; } }
+                default { bit[1] saved = measure one; }
+            }
+            measure wires;''')
+        wide, single = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        case, default = lines.index('@QASM2QCX_SWITCH_0_CASE_0'), lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertIn(f'VAR {wide} INT 3', lines[:case])
+        self.assertIn(f'VAR {single} INT', lines[:case])
+        self.assertFalse(any(line.startswith('M ') for line in lines[:case]))
+        self.assertEqual(lines[case + 1:case + 7], [
+            instruction for index in range(3)
+            for instruction in (f'M {index + 1}', f'LET {wide}:{index} := :OUTCOME')])
+        self.assertEqual(lines[default + 1:default + 3], ['M 4', f'LET {single} := :OUTCOME'])
+        self.assertEqual(lines[-3:], ['M 1', 'M 2', 'M 3'])
+
+    def test_local_register_measurements_require_visible_whole_qubit_registers_of_equal_width(self):
+        cases = (
+            ('qubit q; { bit[1] saved = measure q; }', qasm2qcx.InvalidBitOperandException),
+            ('qubit[1] q; { bit[2] saved = measure q; }', qasm2qcx.MeasurementSizeMismatchException),
+            ('qubit[2] q; { bit[1] saved = measure q; }', qasm2qcx.MeasurementSizeMismatchException),
+            ('qubit[1] q; { bit[1] saved = measure q[0]; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('qubit[2] q; { bit[2] saved = measure q[0:1]; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('{ bit[1] saved = measure q; } qubit[1] q;', qasm2qcx.InvalidQubitOperandException),
+            ('qubit[1] q; { bit q = 0; { bit[1] saved = measure q; } }', qasm2qcx.InvalidQubitOperandException),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
