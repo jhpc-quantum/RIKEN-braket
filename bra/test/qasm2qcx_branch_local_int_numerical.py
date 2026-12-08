@@ -371,6 +371,43 @@ def check_runtime_range_initializers(bra):
             raise RuntimeError(f'Reached range initializer did not reject a {description}: {result}')
 
 
+def check_register_measurement_initializers(bra):
+    check_output(bra, '''OPENQASM 3.1; include "stdgates.inc"; qubit[1] q;
+        int selector = 1; int r = 0; int x = 0;
+        x q[0];
+        switch (selector) {
+            case 1 { bit[1] q = measure q; if (q == "1") { r = 1; } }
+            default { r = 9; }
+        }
+        bit[1] restored = measure q;
+        x = int(restored[0]);''', ['1', '1'])
+
+    prefix = '''OPENQASM 3.0; include "stdgates.inc"; qubit[3] q;
+        int r = 0; int x = 1; int last = 4;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            reset q;
+            if (i == 1) {{ x q[2]; }} else if (i == 2) {{ x q[0]; x q[1]; }}
+            bit[3] saved = measure q;
+            r = r * 10 + int(uint[3](saved));
+            saved = "111";
+        }}''', ['430', '1'])
+
+    prefix = 'qubit[2] q; h q[0]; s q[0]; cx q[0], q[1]; bool reached = false; int last = 1; '
+    amplitude = 1 / math.sqrt(2)
+    for body in (
+            'if (reached) { { bit[2] saved = measure q; } }',
+            'for int i in [0:1] { continue; bit[2] saved = measure q; }',
+            'for int i in [0:last] { break; bit[2] saved = measure q; }',
+            'while (true) { break; bit[2] saved = measure q; }',
+            'for int i in [1:0] { bit[2] saved = measure q; }'):
+        check_amplitudes(bra, prefix + body, [amplitude, 0j, 0j, 1j * amplitude])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -419,6 +456,7 @@ def main():
     check_static_selection_copy_initializers(bra)
     check_runtime_index_set_initializers(bra)
     check_runtime_range_initializers(bra)
+    check_register_measurement_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 
