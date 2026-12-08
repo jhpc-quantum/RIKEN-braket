@@ -198,8 +198,8 @@ The converter currently covers:
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
-  bit-string, named mutable register, static selection, or runtime index-set
-  initializers;
+  bit-string, named mutable register, static selection, runtime index-set,
+  or direct runtime range initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -402,8 +402,9 @@ positive compile-time integer in the scope visible before the declaration.
 initializer must be a bit-string literal of exactly `N` bits or the name of
 a visible mutable `bit[N]` register of the same width. A static range or index
 set selecting exactly `N` bits from a visible mutable register also works, as
-does a runtime index set with exactly `N` entries. The converter validates the
-width and initializer even in a loop body that never executes.
+do runtime index sets and direct runtime ranges that select exactly `N` bits.
+The converter validates the width and initializer types even in a loop body
+that never executes.
 
 ```qasm
 OPENQASM 3.0;
@@ -489,8 +490,33 @@ for int i in [0:last] {
 // total is 75 because saved captures "111", then "101".
 ```
 
-Constant-register sources, runtime ranges, and measurements are outside
-the supported initializer forms for local `bit[N]` declarations.
+Direct runtime range initializers from mutable bit registers use the existing
+[whole-register range assignment rules](#whole-register-assignments-from-runtime-range-expressions).
+Both bounds are required. Bounds and steps can use supported `INT` and `UINT`
+expressions, including enclosing loop iterators. When execution reaches the
+declaration, the converter's QCX code captures the range, checks the step
+and selected positions, and snapshots the selected bits in order. A runtime
+check requires exactly `N` selected bits before the first write to the local.
+A skipped declaration bypasses these checks and writes. A single-element
+range such as `flags[first:first]` can initialize `bit[1]`.
+
+```qasm
+OPENQASM 3.0;
+bit[4] flags = "1000";
+int first = -1;
+int stride = -2;
+int last = -3;
+int total = 0;
+{
+    bit[2] saved = flags[first:stride:last]; // "01" from positions 3 and 1
+    flags = "0000";
+    total = int(uint[2](saved));
+}
+// total is 1.
+```
+
+Constant-register sources, computed range expressions, and measurements
+are outside the supported initializer forms for local `bit[N]` declarations.
 
 ### Switch statements
 
@@ -12212,6 +12238,8 @@ changing source is read on each visit and that the two registers can be
 modified independently. Static selection cases verify descending and reordered
 copies, including repeated indices. Runtime index-set cases verify changing
 indices and source bits, and compare reached and skipped bounds checks.
+Runtime range cases verify changing bounds, descending order, and reached
+and skipped bounds and length checks.
 Measurement tests check basis-state outcomes and compare complex amplitudes
 to verify that bypassed declarations leave the state intact.
 
