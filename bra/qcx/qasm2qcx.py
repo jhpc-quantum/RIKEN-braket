@@ -14452,11 +14452,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             source = operand.name
             if iterators is not None and source in iterators:
                 raise InvalidBitOperandException('A for-loop iterator is not a bit-register copy source')
-            source_width = self.__bit_register_source_sizes.get(source)
+            if (iterators is None and isinstance(initializer, ast.Identifier)
+                    and source in self.__const_bit_register_values):
+                source_width = self.__constant_bit_register(source).width
+            else:
+                source_width = self.__bit_register_source_sizes.get(source)
             if source_width is None:
                 if (source in self.__classical_source_types or source in self.__constant_source_types
                         or source in self.__quantum_registers or source in ('pi', 'tau', 'euler')):
-                    raise InvalidBitOperandException('Bit-register copy initializer requires a mutable bit register')
+                    raise InvalidBitOperandException(
+                        'Bit-register copy initializer requires a mutable register or a whole constant register')
                 raise NoVariableNameException(source)
             if isinstance(initializer, ast.IndexExpression):
                 runtime_set = self.__runtime_bit_set_selection(initializer, iterators)

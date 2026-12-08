@@ -37043,9 +37043,43 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('bit[2] source = "10"; { bit[1] saved = source; }', qasm2qcx.InvalidBitOperandException),
             ('bit[1] source = "1"; { bit[2] saved = source; }', qasm2qcx.InvalidBitOperandException),
             ('bit source = 1; { bit[1] saved = source; }', qasm2qcx.InvalidBitOperandException),
-            ('const bit[2] source = "10"; { bit[2] saved = source; }', qasm2qcx.InvalidBitOperandException),
             ('{ bit[1] saved = saved; }', qasm2qcx.NoVariableNameException),
             ('{ bit[1] source = "1"; } { bit[1] saved = source; }', qasm2qcx.NoVariableNameException),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_named_constant_register_initializers_emit_literal_writes_in_scope(self):
+        lines = convert('''OPENQASM 3.1; const bit[3] MASK = "110"; const bit[1] ONE = "1";
+            int selector = 0; int total = 0;
+            switch (selector) {
+                case 0 { { bit[3] MASK = MASK; MASK[0] = true; } }
+                default { bit[1] saved = ONE; if (saved == "1") { total += 1; } }
+            }
+            total += popcount(MASK);''')
+        shadow, singleton = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        case = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertIn(f'VAR {shadow} INT 3', lines[:case])
+        self.assertIn(f'VAR {singleton} INT', lines[:case])
+        self.assertFalse(any(line.startswith(('VAR MASK', 'VAR ONE')) for line in lines))
+        self.assertEqual(lines[case + 1:case + 5], [
+            f'LET {shadow}:0 := 0', f'LET {shadow}:1 := 1', f'LET {shadow}:2 := 1',
+            f'LET {shadow}:0 := 1'])
+        self.assertEqual(lines[default + 1], f'LET {singleton} := 1')
+        self.assertIn(rf'JUMPIF QASM2QCX_END_IF_0 {singleton} \= 1', lines[default + 2:])
+        self.assertTrue(any(re.fullmatch(r'LET QASM2QCX_UINT_\d+ := 2', line)
+                            for line in lines[lines.index('@QASM2QCX_SWITCH_0_END') + 1:]))
+
+    def test_named_constant_register_initializers_require_visible_equal_width_registers(self):
+        cases = (
+            ('const bit[2] MASK = "10"; { bit[1] saved = MASK; }', qasm2qcx.InvalidBitOperandException),
+            ('const bit[1] MASK = "1"; { bit[2] saved = MASK; }', qasm2qcx.InvalidBitOperandException),
+            ('const bit MASK = 1; { bit[1] saved = MASK; }', qasm2qcx.InvalidBitOperandException),
+            ('{ bit[1] saved = MASK; } const bit[1] MASK = "1";', qasm2qcx.NoVariableNameException),
+            ('const bit[1] MASK = "1"; { bit MASK = 0; { bit[1] saved = MASK; } }',
+             qasm2qcx.InvalidBitOperandException),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
