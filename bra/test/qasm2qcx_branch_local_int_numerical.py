@@ -432,6 +432,26 @@ def check_static_qubit_selection_measurement_initializers(bra):
         check_amplitudes(bra, prefix + body, [amplitude, 0j, 0j, 1j * amplitude])
 
 
+def check_constant_bit_register_copy_initializers(bra):
+    prefix = '''OPENQASM 3.0; const bit[3] MASK = "110"; const bit[1] ONE = "1";
+        int r = 0; int x = 0; int last = 4;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bit[3] MASK = MASK;
+            bit[1] ONE = ONE;
+            if (ONE == "1") {{ x += 1; }}
+            r = r * 100 + int(uint[3](MASK)) * 10;
+            MASK = "001";
+            ONE[0] = false;
+            r += int(uint[3](MASK));
+        }}
+        x = x * 100 + int(uint[3](MASK)) * 10 + int(uint[1](ONE));''', ['616161', '361'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -482,6 +502,7 @@ def main():
     check_runtime_range_initializers(bra)
     check_register_measurement_initializers(bra)
     check_static_qubit_selection_measurement_initializers(bra)
+    check_constant_bit_register_copy_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 

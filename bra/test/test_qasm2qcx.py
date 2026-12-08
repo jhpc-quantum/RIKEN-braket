@@ -37043,9 +37043,43 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('bit[2] source = "10"; { bit[1] saved = source; }', qasm2qcx.InvalidBitOperandException),
             ('bit[1] source = "1"; { bit[2] saved = source; }', qasm2qcx.InvalidBitOperandException),
             ('bit source = 1; { bit[1] saved = source; }', qasm2qcx.InvalidBitOperandException),
-            ('const bit[2] source = "10"; { bit[2] saved = source; }', qasm2qcx.InvalidBitOperandException),
             ('{ bit[1] saved = saved; }', qasm2qcx.NoVariableNameException),
             ('{ bit[1] source = "1"; } { bit[1] saved = source; }', qasm2qcx.NoVariableNameException),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_named_constant_register_initializers_emit_literal_writes_in_scope(self):
+        lines = convert('''OPENQASM 3.1; const bit[3] MASK = "110"; const bit[1] ONE = "1";
+            int selector = 0; int total = 0;
+            switch (selector) {
+                case 0 { { bit[3] MASK = MASK; MASK[0] = true; } }
+                default { bit[1] saved = ONE; if (saved == "1") { total += 1; } }
+            }
+            total += popcount(MASK);''')
+        shadow, singleton = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        case = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertIn(f'VAR {shadow} INT 3', lines[:case])
+        self.assertIn(f'VAR {singleton} INT', lines[:case])
+        self.assertFalse(any(line.startswith(('VAR MASK', 'VAR ONE')) for line in lines))
+        self.assertEqual(lines[case + 1:case + 5], [
+            f'LET {shadow}:0 := 0', f'LET {shadow}:1 := 1', f'LET {shadow}:2 := 1',
+            f'LET {shadow}:0 := 1'])
+        self.assertEqual(lines[default + 1], f'LET {singleton} := 1')
+        self.assertIn(rf'JUMPIF QASM2QCX_END_IF_0 {singleton} \= 1', lines[default + 2:])
+        self.assertTrue(any(re.fullmatch(r'LET QASM2QCX_UINT_\d+ := 2', line)
+                            for line in lines[lines.index('@QASM2QCX_SWITCH_0_END') + 1:]))
+
+    def test_named_constant_register_initializers_require_visible_equal_width_registers(self):
+        cases = (
+            ('const bit[2] MASK = "10"; { bit[1] saved = MASK; }', qasm2qcx.InvalidBitOperandException),
+            ('const bit[1] MASK = "1"; { bit[2] saved = MASK; }', qasm2qcx.InvalidBitOperandException),
+            ('const bit MASK = 1; { bit[1] saved = MASK; }', qasm2qcx.InvalidBitOperandException),
+            ('{ bit[1] saved = MASK; } const bit[1] MASK = "1";', qasm2qcx.NoVariableNameException),
+            ('const bit[1] MASK = "1"; { bit MASK = 0; { bit[1] saved = MASK; } }',
+             qasm2qcx.InvalidBitOperandException),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
@@ -37416,6 +37450,58 @@ class LoopLocalBitRegisterTests(unittest.TestCase):
         for body, error in cases:
             with self.subTest(body=body), self.assertRaises(error):
                 convert(prefix + body + '}')
+
+
+    def test_constant_register_initializers_follow_loop_transfers(self):
+        cases = (
+            ('2', [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('last', ['QASM2QCX_LOOP_0_NEXT']),
+        )
+        for stop, continue_labels in cases:
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; const bit[3] MASK = "110"; int last = 2;
+                    for int item in [0:{stop}] {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        {{ bit[3] MASK = MASK; }}
+                    }}''')
+                slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                _, local, _, width = slot.split()
+                self.assertEqual(width, '3')
+                writes = [f'LET {local}:0 := 0', f'LET {local}:1 := 1', f'LET {local}:2 := 1']
+                self.assertEqual(sum(line.startswith(f'LET {local}:') for line in lines), 3 * len(continue_labels))
+                before = lines.index(slot) + 1
+                for label in continue_labels:
+                    advance = lines.index(f'@{label}')
+                    body = lines[before:advance]
+                    self.assertIn(f'JUMP {label}', body[:-3])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', body[:-3])
+                    self.assertEqual(body[-3:], writes)
+                    before = advance + 1
+
+    def test_empty_loop_validates_constant_register_initializers(self):
+        prefix = '''OPENQASM 3.0; const bit[3] MASK = "110"; const bit[1] ONE = "1";
+            const bit SCALAR = 1; for int unused in [1:0] { '''
+        lines = convert(prefix + '''while (false) {
+            bit[3] MASK = MASK; bit[1] saved = ONE;
+        } }''')
+        slots = [line.split()[2:] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(slots, [['INT', '3'], ['INT']])
+        self.assertFalse(any(line.startswith('LET QASM2QCX_LOCAL_') for line in lines))
+
+        cases = (
+            ('bit[2] saved = MASK;', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = SCALAR;', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = ONE[{0}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = missing;', qasm2qcx.NoVariableNameException),
+            ('for int ONE in [0:1] { bit[1] saved = ONE; }', qasm2qcx.InvalidBitOperandException),
+        )
+        for body, error in cases:
+            with self.subTest(body=body), self.assertRaises(error):
+                convert(prefix + body + '}')
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            convert('''OPENQASM 3.0; for int unused in [1:0] { bit[1] saved = LATER; }
+                const bit[1] LATER = "1";''')
 
 
 class BlockLocalMeasurementTests(unittest.TestCase):
