@@ -199,7 +199,7 @@ The converter currently covers:
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
   bit-string, named mutable register, static selection, runtime index-set,
-  direct runtime range, or whole-register measurement initializers;
+  direct runtime range, or register measurement initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -403,7 +403,8 @@ initializer must be a bit-string literal of exactly `N` bits or the name of
 a visible mutable `bit[N]` register of the same width. A static range or index
 set selecting exactly `N` bits from a visible mutable register also works, as
 do runtime index sets and direct runtime ranges that select exactly `N` bits.
-Measuring a named `qubit[N]` register also initializes a local `bit[N]`.
+Measuring a named `qubit[N]` register or a static selection of `N` qubits also
+initializes a local `bit[N]`.
 The converter validates the width and initializer types even in a loop body
 that never executes.
 
@@ -516,15 +517,15 @@ int total = 0;
 // total is 1.
 ```
 
-#### Whole-register measurement initializers
+#### Register measurement initializers
 
-The source must be a visible named qubit register of the same width as the
-local bit register. A `qubit[1]` register can initialize `bit[1]`. The converter
-checks the source and both widths even in loop bodies that never execute.
-Each time execution reaches the declaration, QCX measures the qubits in
-register order and immediately copies each `:OUTCOME` to its corresponding
-local bit. A branch or loop transfer that bypasses the declaration skips
-the measurements and their outcome copies.
+The source can be a visible named qubit register or a static range or index
+set on it. It must provide exactly as many qubits as the local has bits.
+The converter checks the source, selector bounds, and width even in loop
+bodies that never execute. Each time execution reaches the declaration, QCX
+measures qubits in register or selector order and immediately copies each
+`:OUTCOME` to its corresponding local bit. A branch or loop transfer that
+bypasses the declaration skips the measurements and their outcome copies.
 
 ```qasm
 OPENQASM 3.0;
@@ -540,8 +541,31 @@ x q[2];
 // total is 6 because saved holds "110".
 ```
 
-Constant-register copy sources, computed range expressions, and selected
-qubit measurement sources remain outside the local `bit[N]` initializer subset.
+Static selectors can use compile-time integer expressions. Negative indices
+count from the end of the qubit register. Selector bounds, steps, and set
+entries must be independent of loop iterators, including iterators in
+unrolled loops. A whole `qubit[1]`, a singleton range such as `q[0:0]`, or a
+singleton set such as `q[{0}]` can initialize `bit[1]`. A scalar selector
+such as `q[0]` can initialize a scalar `bit`.
+
+```qasm
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit[4] q;
+const int TOP = 3;
+int total = 0;
+x q[3];
+x q[0];
+{
+    bit[2] descending = measure q[TOP:-2:1]; // "01" from qubits 3 and 1
+    bit[3] reordered = measure q[{1, -1, 0}]; // "110" from qubits 1, 3, and 0
+    total = int(uint[2](descending)) * 10 + int(uint[3](reordered));
+}
+// total is 16.
+```
+
+Constant-register copy sources, computed range expressions, and runtime
+qubit selectors remain outside the local `bit[N]` initializer subset.
 
 ### Switch statements
 
@@ -12265,9 +12289,10 @@ copies, including repeated indices. Runtime index-set cases verify changing
 indices and source bits, and compare reached and skipped bounds checks.
 Runtime range cases verify changing bounds, descending order, and reached
 and skipped bounds and length checks.
-Measurement tests check basis-state outcomes, including qubit order and fresh
-measurements on repeated visits. They compare complex amplitudes to verify
-that bypassed declarations preserve single-qubit and entangled states.
+Measurement tests check basis-state outcomes, including descending ranges,
+reordered index sets, and fresh measurements on repeated visits. They compare
+complex amplitudes to verify that bypassed declarations preserve single-qubit
+and entangled states.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm
