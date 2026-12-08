@@ -14440,7 +14440,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 runtime_set = self.__runtime_bit_set_selection(initializer, iterators)
                 if runtime_set is not None:
                     source_width = runtime_set.width
-                elif iterators is None and self.__runtime_bit_range_source(initializer) is not None:
+                elif self.__runtime_bit_range_source(initializer, iterators) is not None:
                     if width > self.QCX_INT_MAX:
                         raise InvalidBitOperandException(
                             'Runtime register assignment destination width must fit QCX INT indexing')
