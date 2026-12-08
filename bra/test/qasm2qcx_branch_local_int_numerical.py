@@ -243,6 +243,41 @@ def check_bit_register_locals(bra):
         x = int(uint[3](flags));''', ['525252', '6'])
 
 
+def check_bit_register_copy_initializers(bra):
+    check_output(bra, '''OPENQASM 3.1; bit[1] flags = "1";
+        int x = 0; int r = 0; int selector = 0;
+        switch (selector) {
+            case 0 {
+                bit[1] flags = flags;
+                if (flags == "1") { r = 2; }
+                flags[0] = false;
+                {
+                    bit[1] saved = flags;
+                    flags[0] = true;
+                    if (saved == "0") { r += 1; }
+                }
+                flags[0] = false;
+            }
+            default { r = 9; }
+        }
+        x = int(flags[0]);''', ['3', '1'])
+
+    prefix = '''OPENQASM 3.0; bit[3] flags = "001";
+        int x = 0; int r = 0; int last = 4;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bit[3] saved = flags;
+            flags <<= 1;
+            r = r * 10 + int(uint[3](saved));
+            saved = "111";
+            x = x * 10 + int(uint[3](flags));
+        }}''', ['124', '240'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -287,6 +322,7 @@ def main():
     check_bit_locals(bra)
     check_measurement_locals(bra)
     check_bit_register_locals(bra)
+    check_bit_register_copy_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 
