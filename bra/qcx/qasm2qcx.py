@@ -14453,7 +14453,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if iterators is not None and source in iterators:
                 raise InvalidBitOperandException('A for-loop iterator is not a bit-register copy source')
             constant_source = source in self.__const_bit_register_values
-            if constant_source and (iterators is None or isinstance(initializer, ast.Identifier)):
+            if constant_source:
                 source_width = self.__constant_bit_register(source).width
             else:
                 source_width = self.__bit_register_source_sizes.get(source)
