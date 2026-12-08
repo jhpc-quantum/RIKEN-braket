@@ -14437,7 +14437,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise InvalidBitOperandException('Bit-register copy initializer requires a mutable bit register')
                 raise NoVariableNameException(source)
             if isinstance(initializer, ast.IndexExpression):
-                runtime_set = self.__runtime_bit_set_selection(initializer) if iterators is None else None
+                runtime_set = self.__runtime_bit_set_selection(initializer, iterators)
                 if runtime_set is not None:
                     source_width = runtime_set.width
                 else:
