@@ -1017,8 +1017,6 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             'block-local declaration requires mutable unsized int, bool, or bit')
                     initializer = child.init_expression
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
-                        if isinstance(initializer, ast.Identifier) and loop is not None:
-                            raise UnsupportedOpenQASMError('block-local bit-register copy initializer in a loop')
                         if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier)):
                             raise UnsupportedOpenQASMError(
                                 'block-local bit register requires a bit-string or named register initializer')
@@ -7230,9 +7228,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if not isinstance(initializer, ast.Expression):
                     raise UnsupportedOpenQASMError('block-local declaration')
                 if isinstance(child.type, ast.BitType):
-                    if child.type.size is not None and isinstance(initializer, ast.BitstringLiteral):
+                    if (child.type.size is not None
+                            and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier))):
                         if not self.__loop_bound_names(child.type.size).isdisjoint(iterators):
                             raise InvalidDeclarationException('Bit register width cannot depend on a for-loop iterator')
+                        if isinstance(initializer, ast.Identifier) and initializer.name in iterators:
+                            raise InvalidBitOperandException('A for-loop iterator is not a bit-register copy source')
                         self.__discover_local_bit_register(child.identifier.name, child.type, initializer)
                         continue
                     self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
