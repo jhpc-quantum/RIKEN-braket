@@ -37487,14 +37487,48 @@ class BlockLocalMeasurementTests(unittest.TestCase):
             ('qubit q; { bit[1] saved = measure q; }', qasm2qcx.InvalidBitOperandException),
             ('qubit[1] q; { bit[2] saved = measure q; }', qasm2qcx.MeasurementSizeMismatchException),
             ('qubit[2] q; { bit[1] saved = measure q; }', qasm2qcx.MeasurementSizeMismatchException),
-            ('qubit[1] q; { bit[1] saved = measure q[0]; }', qasm2qcx.UnsupportedOpenQASMError),
-            ('qubit[2] q; { bit[2] saved = measure q[0:1]; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('qubit[1] q; { bit[1] saved = measure q[0]; }', qasm2qcx.InvalidBitOperandException),
             ('{ bit[1] saved = measure q; } qubit[1] q;', qasm2qcx.InvalidQubitOperandException),
             ('qubit[1] q; { bit q = 0; { bit[1] saved = measure q; } }', qasm2qcx.InvalidQubitOperandException),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
+
+    def test_local_static_measurement_selections_preserve_range_and_set_order(self):
+        lines = convert('''OPENQASM 3.1; qubit spare; qubit[4] wires;
+            const int FIRST = 3; int selector = 0;
+            switch (selector) {
+                case 0 { { bit[2] wires = measure wires[FIRST:-2:1]; } }
+                default {
+                    bit[2] reordered = measure wires[{0, -1}];
+                    bit[1] single = measure wires[1:1];
+                }
+            }''')
+        descending, reordered, single = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        case = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        default = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertIn(f'VAR {single} INT', lines[:case])
+        self.assertEqual(lines[case + 1:case + 5], [
+            'M 4', f'LET {descending}:0 := :OUTCOME', 'M 2', f'LET {descending}:1 := :OUTCOME'])
+        self.assertEqual(lines[default + 1:default + 7], [
+            'M 1', f'LET {reordered}:0 := :OUTCOME', 'M 4', f'LET {reordered}:1 := :OUTCOME',
+            'M 2', f'LET {single} := :OUTCOME'])
+
+    def test_local_static_measurement_selections_validate_index_and_width(self):
+        prefix = 'OPENQASM 3.0; qubit[3] q; int index = 0; '
+        cases = (
+            ('bit[2] saved = measure q[{0}];', qasm2qcx.MeasurementSizeMismatchException),
+            ('bit[1] saved = measure q[0:1];', qasm2qcx.MeasurementSizeMismatchException),
+            ('bit[2] saved = measure q[2:3];', qasm2qcx.InvalidQubitOperandException),
+            ('bit[1] saved = measure q[{-4}];', qasm2qcx.InvalidQubitOperandException),
+            ('bit[1] saved = measure q[1:0:2];', qasm2qcx.InvalidQubitOperandException),
+            ('bit[1] saved = measure q[{index}];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = measure missing[0:0];', qasm2qcx.InvalidQubitOperandException),
+        )
+        for declaration, error in cases:
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + 'if (false) { ' + declaration + ' }')
 
 
 class LoopLocalMeasurementTests(unittest.TestCase):
