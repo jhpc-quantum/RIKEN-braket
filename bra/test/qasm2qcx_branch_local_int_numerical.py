@@ -313,6 +313,34 @@ def check_static_selection_copy_initializers(bra):
         x = x * 10 + int(uint[4](flags));''', ['421', '6018'])
 
 
+def check_runtime_index_set_initializers(bra):
+    prefix = '''OPENQASM 3.0; bit[4] flags = "1001";
+        int x = 0; int r = 0; int last = 4;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bit[3] saved = flags[{{i - 1, i - 1, -1}}];
+            bit[1] single = flags[{{i - 1}}];
+            flags <<= 1;
+            r = r * 10 + int(uint[3](saved));
+            if (single == "1") {{ x += 1; }}
+            saved = "000";
+            single[0] = false;
+        }}
+        x = x * 10 + int(uint[4](flags));''', ['733', '38'])
+
+    for index, selector in ((3, '{0, index}'), (0, '{index, 3}')):
+        source = f'''OPENQASM 3.0; bit[3] flags = "101"; int index = {index}; int r = 7; int x = 1;
+            if (REACHED) {{ bit[2] saved = flags[{selector}]; r = int(uint[2](saved)); }}'''
+        check_output(bra, source.replace('REACHED', 'false'), ['7', '1'])
+        result = run(bra, source.replace('REACHED', 'true'))
+        if result.returncode == 0 or 'assertion_error' not in result.stderr or result.stdout:
+            raise RuntimeError(f'Reached index-set initializer did not report an invalid index: {result}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -359,6 +387,7 @@ def main():
     check_bit_register_locals(bra)
     check_bit_register_copy_initializers(bra)
     check_static_selection_copy_initializers(bra)
+    check_runtime_index_set_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 
