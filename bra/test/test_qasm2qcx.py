@@ -37006,9 +37006,47 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('{ bit[2] flags = "1"; }', qasm2qcx.InvalidBitOperandException),
             ('{ bit[1] flags = "10"; }', qasm2qcx.InvalidBitOperandException),
             ('{ bit[1] flags; }', qasm2qcx.UnsupportedOpenQASMError),
-            ('bit[1] source = "1"; { bit[1] flags = source; }', qasm2qcx.UnsupportedOpenQASMError),
             ('const int N = 2; { int N = 2; { bit[N] flags = "10"; } }', qasm2qcx.NoVariableNameException),
             ('{ bit[1] flags = "1"; } bit result = flags[0];', qasm2qcx.NoVariableNameException),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_named_register_initializers_follow_lexical_scope(self):
+        lines = convert('''OPENQASM 3.1; bit[2] flags = "10"; bit[1] one = "1";
+            int selector = 0; int total = 0;
+            if (selector == 0) {
+                bit[2] flags = flags;
+                { bit[2] saved = flags; total = popcount(saved); }
+            }
+            switch (selector) {
+                case 0 { bit[2] saved = flags; total = popcount(saved); }
+                default { bit[1] saved = one; if (saved == "1") { total += 1; } }
+            }''')
+        shadow, nested, case, singleton = [line.split()[1] for line in lines
+                                           if line.startswith('VAR QASM2QCX_LOCAL_')]
+        branch_index = lines.index('@QASM2QCX_IF_0')
+        self.assertEqual(lines[branch_index + 1:branch_index + 5], [
+            f'LET {shadow}:0 := FLAGS31:0', f'LET {shadow}:1 := FLAGS31:1',
+            f'LET {nested}:0 := {shadow}:0', f'LET {nested}:1 := {shadow}:1'])
+        case_index = lines.index('@QASM2QCX_SWITCH_0_CASE_0')
+        self.assertEqual(lines[case_index + 1:case_index + 3], [
+            f'LET {case}:0 := FLAGS31:0', f'LET {case}:1 := FLAGS31:1'])
+        default_index = lines.index('@QASM2QCX_SWITCH_0_DEFAULT')
+        self.assertIn(f'VAR {singleton} INT', lines[:default_index])
+        self.assertEqual(lines[default_index + 1], f'LET {singleton} := ONE7')
+        self.assertIn(rf'JUMPIF QASM2QCX_END_IF_1 {singleton} \= 1', lines[default_index + 2:])
+
+    def test_named_initializers_require_a_visible_mutable_register_of_equal_width(self):
+        cases = (
+            ('bit[2] source = "10"; { bit[1] saved = source; }', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] source = "1"; { bit[2] saved = source; }', qasm2qcx.InvalidBitOperandException),
+            ('bit source = 1; { bit[1] saved = source; }', qasm2qcx.InvalidBitOperandException),
+            ('const bit[2] source = "10"; { bit[2] saved = source; }', qasm2qcx.InvalidBitOperandException),
+            ('{ bit[1] saved = saved; }', qasm2qcx.NoVariableNameException),
+            ('{ bit[1] source = "1"; } { bit[1] saved = source; }', qasm2qcx.NoVariableNameException),
+            ('bit[2] source = "10"; { bit[1] saved = source[0:0]; }', qasm2qcx.UnsupportedOpenQASMError),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
