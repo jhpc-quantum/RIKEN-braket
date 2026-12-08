@@ -1017,9 +1017,9 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             'block-local declaration requires mutable unsized int, bool, or bit')
                     initializer = child.init_expression
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
-                        if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier)):
+                        if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression)):
                             raise UnsupportedOpenQASMError(
-                                'block-local bit register requires a bit-string or named register initializer')
+                                'block-local bit register requires a bit-string, named register, or static selection initializer')
                         self.visit(child.type.size)
                     elif not (isinstance(initializer, ast.Expression)
                               or (isinstance(child.type, ast.BitType)
@@ -7229,12 +7229,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise UnsupportedOpenQASMError('block-local declaration')
                 if isinstance(child.type, ast.BitType):
                     if (child.type.size is not None
-                            and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier))):
+                            and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression))):
                         if not self.__loop_bound_names(child.type.size).isdisjoint(iterators):
                             raise InvalidDeclarationException('Bit register width cannot depend on a for-loop iterator')
-                        if isinstance(initializer, ast.Identifier) and initializer.name in iterators:
-                            raise InvalidBitOperandException('A for-loop iterator is not a bit-register copy source')
-                        self.__discover_local_bit_register(child.identifier.name, child.type, initializer)
+                        self.__discover_local_bit_register(child.identifier.name, child.type, initializer, iterators)
                         continue
                     self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
                     continue
@@ -14416,7 +14414,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __discover_local_bit_register(
             self, name: str, variable_type: ast.BitType,
-            initializer: ast.BitstringLiteral | ast.Identifier) -> None:
+            initializer: ast.BitstringLiteral | ast.Identifier | ast.IndexExpression,
+            iterators: dict[str, ValueType] | None = None) -> None:
         if name in self.__bit_register_source_sizes:
             return
         width = self.__bit_type_size(variable_type, name)
@@ -14425,13 +14424,23 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 raise InvalidBitOperandException(
                     f'Bit-string width {initializer.width} does not match target size {width}')
         else:
-            source = initializer.name
+            operand = initializer.collection if isinstance(initializer, ast.IndexExpression) else initializer
+            if not isinstance(operand, ast.Identifier):
+                raise UnsupportedOpenQASMError('indexing a computed bit-register initializer source')
+            source = operand.name
+            if iterators is not None and source in iterators:
+                raise InvalidBitOperandException('A for-loop iterator is not a bit-register copy source')
             source_width = self.__bit_register_source_sizes.get(source)
             if source_width is None:
                 if (source in self.__classical_source_types or source in self.__constant_source_types
                         or source in self.__quantum_registers or source in ('pi', 'tau', 'euler')):
                     raise InvalidBitOperandException('Bit-register copy initializer requires a mutable bit register')
                 raise NoVariableNameException(source)
+            if isinstance(initializer, ast.IndexExpression):
+                selection = self.__static_bit_selection(initializer, iterators)
+                if not selection.is_register:
+                    raise InvalidBitOperandException('Bit-register initializer requires a register selection')
+                source_width = len(selection.indices)
             if source_width != width:
                 raise InvalidBitOperandException(
                     f'Bit-register source width {source_width} does not match target size {width}')
@@ -14443,7 +14452,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if self.__is_initialization_process:
             if is_local:
                 if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
-                        and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier))):
+                        and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression))):
                     self.__discover_local_bit_register(source_name, statement.type, statement.init_expression)
                 return
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)
