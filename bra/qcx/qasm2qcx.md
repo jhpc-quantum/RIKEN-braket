@@ -198,8 +198,8 @@ The converter currently covers:
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
-  bit-string, named mutable register, static selection, runtime index-set,
-  direct runtime range, or register measurement initializers;
+  bit-string, named mutable or constant register, static selection,
+  runtime index-set, direct runtime range, or register measurement initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -399,9 +399,9 @@ Mutable `bit[N]` locals are supported in branches, `switch` arms, anonymous
 blocks, and supported `for` and `while` loops. The converter resolves `N` as a
 positive compile-time integer in the scope visible before the declaration.
 `N` cannot depend on a loop iterator, including one in an unrolled loop. The
-initializer must be a bit-string literal of exactly `N` bits or the name of
-a visible mutable `bit[N]` register of the same width. A static range or index
-set selecting exactly `N` bits from a visible mutable register also works, as
+initializer can be a bit-string literal of exactly `N` bits or the name of
+a visible `bit[N]` or `const bit[N]` register. A static range or index set
+selecting exactly `N` bits from a visible mutable register also works, as
 do runtime index sets and direct runtime ranges that select exactly `N` bits.
 Measuring a named `qubit[N]` register or a static selection of `N` qubits also
 initializes a local `bit[N]`.
@@ -446,6 +446,25 @@ int total = 0;
     total = popcount(flags);
 }
 // total is 1 and the outer flags still holds "101".
+```
+
+An initializer can also copy a whole `const bit[N]` register. The converter
+resolves the constant and checks its width during conversion. Whenever
+execution reaches the declaration, QCX writes the original bits into mutable
+local storage. The enclosing constant keeps its value.
+
+```qasm
+OPENQASM 3.0;
+const bit[3] MASK = "110";
+int last = 1;
+int total = 0;
+for int i in [0:last] {
+    bit[3] MASK = MASK;
+    total += int(uint[3](MASK));
+    MASK = "001";
+}
+total += int(uint[3](MASK));
+// total is 18. Each copy starts at 6 and the enclosing constant is still 6.
 ```
 
 Static selection initializers follow the existing
@@ -564,7 +583,7 @@ x q[0];
 // total is 16.
 ```
 
-Constant-register copy sources, computed range expressions, and runtime
+Selections from constant registers, computed range expressions, and runtime
 qubit selectors remain outside the local `bit[N]` initializer subset.
 
 ### Switch statements
@@ -12284,8 +12303,10 @@ index checks, repeated visits, switch arms, and transfers in nested loops.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
 changing source is read on each visit and that the two registers can be
-modified independently. Static selection cases verify descending and reordered
-copies, including repeated indices. Runtime index-set cases verify changing
+modified independently. Constant-register cases verify that each visit restores
+all bits after a local mutation, including for singleton registers. Static
+selection cases verify descending and reordered copies, including repeated
+indices. Runtime index-set cases verify changing
 indices and source bits, and compare reached and skipped bounds checks.
 Runtime range cases verify changing bounds, descending order, and reached
 and skipped bounds and length checks.
