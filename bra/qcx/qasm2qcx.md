@@ -198,7 +198,8 @@ The converter currently covers:
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
-  bit-string, named mutable register, or static selection initializers;
+  bit-string, named mutable register, static selection, or runtime index-set
+  initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -400,9 +401,9 @@ positive compile-time integer in the scope visible before the declaration.
 `N` cannot depend on a loop iterator, including one in an unrolled loop. The
 initializer must be a bit-string literal of exactly `N` bits or the name of
 a visible mutable `bit[N]` register of the same width. A static range or index
-set selecting exactly `N` bits from a visible mutable register also works. The
-converter validates the width and initializer even in a loop body that never
-executes.
+set selecting exactly `N` bits from a visible mutable register also works, as
+does a runtime index set with exactly `N` entries. The converter validates the
+width and initializer even in a loop body that never executes.
 
 ```qasm
 OPENQASM 3.0;
@@ -427,8 +428,8 @@ again outside the local scope. A `bit[1]` local retains register semantics
 with one QCX `INT` slot. For example, `flags[0]` is a scalar bit and
 `flags == "1"` compares the whole register.
 
-Named register and static selection initializers copy the source's current
-bits into independent local storage each time execution reaches the
+Register and selection initializers copy the source's current bits into
+independent local storage each time execution reaches the
 declaration. The initializer resolves names before the new binding takes
 effect, so `bit[3] flags = flags;` copies the enclosing `flags`.
 
@@ -466,7 +467,29 @@ int total = 0;
 // total is 15.
 ```
 
-Constant-register sources, runtime selections, and measurements are outside
+Local initializers with [runtime index sets](#runtime-bit-register-index-set-expressions)
+accept supported `INT` and `UINT` index expressions, including enclosing loop
+iterators. The converter checks the source, entry count, and types during
+conversion. Whenever execution reaches the declaration, it evaluates each
+entry once in order and normalizes and bounds-checks all indices before
+reading any selected bits. This applies to constant entries in a mixed set
+as well. A skipped declaration bypasses these runtime checks. A singleton
+set such as `flags[{i}]` initializes `bit[1]`.
+
+```qasm
+OPENQASM 3.0;
+bit[3] flags = "101";
+int last = 1;
+int total = 0;
+for int i in [0:last] {
+    bit[3] saved = flags[{i, -1, i}];
+    flags <<= 1;
+    total = total * 10 + int(uint[3](saved));
+}
+// total is 75 because saved captures "111", then "101".
+```
+
+Constant-register sources, runtime ranges, and measurements are outside
 the supported initializer forms for local `bit[N]` declarations.
 
 ### Switch statements
@@ -12187,9 +12210,10 @@ Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
 changing source is read on each visit and that the two registers can be
 modified independently. Static selection cases verify descending and reordered
-copies, including repeated indices. Measurement tests check basis-state
-outcomes and compare complex amplitudes to verify that bypassed declarations
-leave the state intact.
+copies, including repeated indices. Runtime index-set cases verify changing
+indices and source bits, and compare reached and skipped bounds checks.
+Measurement tests check basis-state outcomes and compare complex amplitudes
+to verify that bypassed declarations leave the state intact.
 
 `bra/test/qasm2qcx_switch_numerical.py` verifies switch dispatch, loop
 transfers, nested arm scopes, and runtime errors in reached and skipped arm
