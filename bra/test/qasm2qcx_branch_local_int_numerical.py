@@ -408,6 +408,30 @@ def check_register_measurement_initializers(bra):
         check_amplitudes(bra, prefix + body, [amplitude, 0j, 0j, 1j * amplitude])
 
 
+def check_static_qubit_selection_measurement_initializers(bra):
+    check_output(bra, '''OPENQASM 3.0; include "stdgates.inc"; qubit[4] q;
+        const int TOP = 3; int last = 1; int r = 0; int x = 0;
+        for int i in [0:last] {
+            reset q;
+            if (i == 0) { x q[3]; x q[0]; } else { x q[1]; }
+            bit[2] descending = measure q[TOP:-2:1];
+            bit[3] reordered = measure q[{1, -1, 0}];
+            bit[1] single = measure q[TOP:TOP];
+            r = r * 100 + int(uint[2](descending)) * 10 + int(uint[3](reordered));
+            if (single == "1") { x += 1; }
+        }''', ['1621', '1'])
+
+    prefix = 'qubit[2] q; h q[0]; s q[0]; cx q[0], q[1]; bool reached = false; int last = 1; '
+    amplitude = 1 / math.sqrt(2)
+    for body in (
+            'if (reached) { bit[2] saved = measure q[{1, 0}]; }',
+            'for int i in [0:1] { continue; bit[2] saved = measure q[1:-1:0]; }',
+            'for int i in [0:last] { break; bit[1] saved = measure q[{0}]; }',
+            'while (true) { break; bit[1] saved = measure q[1:1]; }',
+            'for int i in [1:0] { bit[2] saved = measure q[{1, 0}]; }'):
+        check_amplitudes(bra, prefix + body, [amplitude, 0j, 0j, 1j * amplitude])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -457,6 +481,7 @@ def main():
     check_runtime_index_set_initializers(bra)
     check_runtime_range_initializers(bra)
     check_register_measurement_initializers(bra)
+    check_static_qubit_selection_measurement_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 

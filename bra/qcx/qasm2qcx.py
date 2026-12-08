@@ -3291,7 +3291,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __emit_measurement(
             self, measurement: ast.QuantumMeasurement,
-            target: ast.Identifier | ast.IndexedIdentifier | None) -> None:
+            target: ast.Identifier | ast.IndexedIdentifier | None, *,
+            static_register_source: bool = False) -> None:
         runtime_range = self.__runtime_bit_range_measurement_info(measurement, target)
         if runtime_range is not None:
             self.__emit_runtime_bit_range_measurement(runtime_range)
@@ -3300,8 +3301,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if runtime_target is not None:
             self.__emit_runtime_bit_set_measurement(runtime_target)
             return
-        qubit_indices, qubit_is_register = self.__flattened_qubit_operand(
-            measurement.qubit)
+        if static_register_source:
+            name, indices = self.__static_measurement_qubit_source(measurement)
+            qubit_indices = [self.__to_qubit_index(name, index) for index in indices]
+            qubit_is_register = True
+        else:
+            qubit_indices, qubit_is_register = self.__flattened_qubit_operand(measurement.qubit)
 
         target_context = (self.__bit_target(target, role='Measurement target')
                           if target is not None else contextlib.nullcontext((None, False)))
@@ -14425,6 +14430,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if initializer.width != width:
                 raise InvalidBitOperandException(
                     f'Bit-string width {initializer.width} does not match target size {width}')
+        elif isinstance(initializer, ast.QuantumMeasurement) and isinstance(initializer.qubit, ast.IndexedIdentifier):
+            self.__static_measurement_qubit_source(initializer, iterators, expected_width=width)
         elif isinstance(initializer, ast.QuantumMeasurement):
             qubit = initializer.qubit
             if not isinstance(qubit, ast.Identifier):
@@ -14576,7 +14583,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         f'Measurement target {statement.identifier.name} is not '
                         'a bit variable')
                 self.__emit_measurement(
-                    statement.init_expression, statement.identifier)
+                    statement.init_expression, statement.identifier,
+                    static_register_source=(is_local and variable_type.size is not None
+                                            and isinstance(statement.init_expression.qubit, ast.IndexedIdentifier)))
 
             case _:
                 raise UnsupportedOpenQASMError(
