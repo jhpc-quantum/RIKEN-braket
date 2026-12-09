@@ -1011,11 +1011,16 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not (isinstance(child.type, (ast.BoolType, ast.BitType))
+                    if not (isinstance(child.type, (ast.BoolType, ast.BitType, ast.UintType))
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
                         raise UnsupportedOpenQASMError(
                             'block-local declaration requires mutable unsized int, bool, or bit')
                     initializer = child.init_expression
+                    if isinstance(child.type, ast.UintType):
+                        if loop is not None:
+                            raise UnsupportedOpenQASMError('block-local UINT declaration in a loop')
+                        if child.type.size is not None:
+                            self.visit(child.type.size)
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
                         if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                         ast.QuantumMeasurement, ast.UnaryExpression,
@@ -14522,6 +14527,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         is_local = source_name in self.__local_types
         if self.__is_initialization_process:
             if is_local:
+                if isinstance(statement.type, ast.UintType):
+                    self.__uint_variable_types[self.__capitalize_variable_name(source_name)] = (
+                        self.__unsigned_integer_type(statement.type))
                 if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
                         and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                                    ast.QuantumMeasurement, ast.UnaryExpression,

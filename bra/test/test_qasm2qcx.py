@@ -36872,6 +36872,29 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalUintTests(unittest.TestCase):
+    def test_narrow_local_width_and_initializer_use_enclosing_bindings(self):
+        lines = convert('''OPENQASM 3.0; const int N = 4; uint[4] value = 15;
+            { uint[N] N = value + 1; value = N; }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} UINT', lines)
+        initialize, = [i for i, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+        self.assertEqual(lines[initialize + 1], f'LET {local} &= 15')
+        self.assertEqual(lines[-2:], [f'LET VALUE31 := {local}', 'LET VALUE31 &= 15'])
+
+    def test_local_uint_width_and_initializer_validation(self):
+        cases = (
+            ('{ uint value; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('int width = 4; { uint[width] value = 1; }', qasm2qcx.InvalidDeclarationException),
+            ('{ uint[1000] value = 1; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('{ uint value = 1.5; }', qasm2qcx.NoImplicitCastException),
+            ('for int i in [0:1] { uint value = 1; }', qasm2qcx.UnsupportedOpenQASMError),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+
 class BlockLocalBoolTests(unittest.TestCase):
     def test_branch_initializer_uses_outer_binding_and_local_is_a_condition(self):
         lines = convert('''OPENQASM 3.0; int count = 2; int result = 0; bool ready = false;
