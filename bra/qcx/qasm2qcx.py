@@ -1018,10 +1018,11 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     initializer = child.init_expression
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
                         if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
-                                                        ast.QuantumMeasurement, ast.UnaryExpression)):
+                                                        ast.QuantumMeasurement, ast.UnaryExpression,
+                                                        ast.BinaryExpression)):
                             raise UnsupportedOpenQASMError(
                                 'block-local bit register requires a bit-string, register copy, '
-                                'runtime range complement, or measurement initializer')
+                                'supported runtime range expression, or measurement initializer')
                         self.visit(child.type.size)
                     elif not (isinstance(initializer, ast.Expression)
                               or (isinstance(child.type, ast.BitType)
@@ -7231,7 +7232,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 initializer = child.init_expression
                 if (isinstance(child.type, ast.BitType) and child.type.size is not None
                         and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
-                                                     ast.QuantumMeasurement, ast.UnaryExpression))):
+                                                     ast.QuantumMeasurement, ast.UnaryExpression,
+                                                     ast.BinaryExpression))):
                     if not self.__loop_bound_names(child.type.size).isdisjoint(iterators):
                         raise InvalidDeclarationException('Bit register width cannot depend on a for-loop iterator')
                     self.__discover_local_bit_register(child.identifier.name, child.type, initializer, iterators)
@@ -7562,8 +7564,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return  # The loop body validator checks the controller and each arm.
         if (isinstance(node, ast.ClassicalDeclaration) and node.identifier.name in self.__local_types
                 and isinstance(node.type, ast.BitType) and node.type.size is not None
-                and isinstance(node.init_expression, ast.UnaryExpression)):
-            # Local register discovery validates the runtime range in declaration scope.
+                and isinstance(node.init_expression, (ast.UnaryExpression, ast.BinaryExpression))):
+            # Local register discovery validates the runtime range expression in declaration scope.
             return
         if isinstance(node, ast.ForInLoop):
             if (self.__runtime_array_slice_loop_info(node.set_declaration, node.type, iterators) is None
@@ -14425,10 +14427,27 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__release_temporary_variable(str(value))
                 raise
 
+    def __validate_local_runtime_range_bitwise_initializer(
+            self, initializer: ast.BinaryExpression, width: int,
+            iterators: dict[str, ValueType] | None) -> None:
+        range_operand, fixed_operand = initializer.lhs, initializer.rhs
+        if not isinstance(range_operand, ast.IndexExpression):
+            range_operand, fixed_operand = fixed_operand, range_operand
+        if (initializer.op.name not in ('&', '|', '^')
+                or not isinstance(range_operand, ast.IndexExpression)
+                or not isinstance(fixed_operand, (ast.Identifier, ast.BitstringLiteral))
+                or self.__runtime_bit_range_source(range_operand, iterators) is None):
+            raise UnsupportedOpenQASMError(
+                'block-local bitwise initializer requires one direct runtime range and one whole register or bit-string')
+        fixed_width = self.__bounded_bit_register_expression_width(fixed_operand, iterators)
+        if fixed_width != width:
+            raise InvalidBitOperandException(
+                f'Bitwise initializer operand width {fixed_width} does not match target size {width}')
+
     def __discover_local_bit_register(
             self, name: str, variable_type: ast.BitType,
             initializer: (ast.BitstringLiteral | ast.Identifier | ast.IndexExpression
-                          | ast.QuantumMeasurement | ast.UnaryExpression),
+                          | ast.QuantumMeasurement | ast.UnaryExpression | ast.BinaryExpression),
             iterators: dict[str, ValueType] | None = None) -> None:
         if name in self.__bit_register_source_sizes:
             return
@@ -14437,6 +14456,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if initializer.width != width:
                 raise InvalidBitOperandException(
                     f'Bit-string width {initializer.width} does not match target size {width}')
+        elif isinstance(initializer, ast.BinaryExpression):
+            self.__validate_local_runtime_range_bitwise_initializer(initializer, width, iterators)
         elif isinstance(initializer, ast.QuantumMeasurement) and isinstance(initializer.qubit, ast.IndexedIdentifier):
             self.__static_measurement_qubit_source(initializer, iterators, expected_width=width)
         elif isinstance(initializer, ast.QuantumMeasurement):
@@ -14503,7 +14524,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if is_local:
                 if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
                         and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
-                                                                   ast.QuantumMeasurement, ast.UnaryExpression))):
+                                                                   ast.QuantumMeasurement, ast.UnaryExpression,
+                                                                   ast.BinaryExpression))):
                     self.__discover_local_bit_register(source_name, statement.type, statement.init_expression)
                 return
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)

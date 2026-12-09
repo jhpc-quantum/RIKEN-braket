@@ -566,6 +566,40 @@ def check_runtime_range_complement_initializers(bra):
             raise RuntimeError(f'Reached range complement initializer did not reject a {description}: {result}')
 
 
+def check_runtime_range_bitwise_initializers(bra):
+    prefix = '''OPENQASM 3.0; bit[4] flags = "1001"; const bit[4] MASK = "1001";
+        bit[2] fixed = "01"; const bit[2] KEY = "10";
+        int r = 0; int x = 0; int last = 4; int stride = -1;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bit[2] anded = flags[i - 1:stride:i - 2] & "10";
+            bit[2] ored = fixed | flags[i - 1:stride:i - 2];
+            bit[2] xored = KEY ^ MASK[i - 1:stride:i - 2];
+            bit[1] single = flags[i - 1:i - 1] ^ "1";
+            flags <<= 1;
+            r = r * 1000 + int(uint[2](anded)) * 100 + int(uint[2](ored)) * 10 + int(uint[2](xored));
+            if (single == "0") {{ x += 1; }}
+            anded = "11";
+            ored = "00";
+            xored = "11";
+            single[0] = true;
+        }}
+        x = x * 100 + int(uint[4](flags)) * 10 + int(uint[4](MASK));''', ['231010012', '389'])
+
+    for last, description in ((0, 'too-short range'), (2, 'too-long range'), (3, 'out-of-bounds range')):
+        source = f'''OPENQASM 3.0; const bit[3] MASK = "101";
+            int last = {last}; int r = 7; int x = 1;
+            if (REACHED) {{ bit[2] saved = MASK[0:last] ^ "10"; r = int(uint[2](saved)); }}'''
+        check_output(bra, source.replace('REACHED', 'false'), ['7', '1'])
+        result = run(bra, source.replace('REACHED', 'true'))
+        if result.returncode == 0 or 'assertion_error' not in result.stderr or result.stdout:
+            raise RuntimeError(f'Reached bitwise initializer did not reject a {description}: {result}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -621,6 +655,7 @@ def main():
     check_runtime_constant_bit_set_initializers(bra)
     check_runtime_constant_bit_range_initializers(bra)
     check_runtime_range_complement_initializers(bra)
+    check_runtime_range_bitwise_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 
