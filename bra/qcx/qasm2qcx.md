@@ -401,8 +401,9 @@ positive compile-time integer in the scope visible before the declaration.
 `N` cannot depend on a loop iterator, including one in an unrolled loop. The
 initializer can be a bit-string literal of exactly `N` bits or the name of
 a visible `bit[N]` or `const bit[N]` register. A static range or index set
-selecting exactly `N` bits from a visible mutable register also works, as
-do runtime index sets and direct runtime ranges that select exactly `N` bits.
+can select exactly `N` bits from a visible mutable or constant register.
+Runtime index sets and direct runtime ranges can select exactly `N` bits
+from a visible mutable register.
 Measuring a named `qubit[N]` register or a static selection of `N` qubits also
 initializes a local `bit[N]`.
 The converter validates the width and initializer types even in a loop body
@@ -487,6 +488,24 @@ int total = 0;
     total = int(uint[3](descending)) * 10 + int(uint[3](repeated));
 }
 // total is 15.
+```
+
+For a constant source, the converter resolves the selected bits during
+conversion, including in loop bodies that never execute. QCX writes those
+bits into independent mutable storage each time execution reaches the
+declaration.
+
+```qasm
+OPENQASM 3.0;
+const bit[4] MASK = "1000";
+int total = 0;
+{
+    bit[2] saved = MASK[{3, 0}]; // "01"
+    total = int(uint[2](saved));
+    saved = "00";
+}
+total += int(uint[4](MASK));
+// total is 9.
 ```
 
 Local initializers with [runtime index sets](#runtime-bit-register-index-set-expressions)
@@ -583,8 +602,8 @@ x q[0];
 // total is 16.
 ```
 
-Selections from constant registers, computed range expressions, and runtime
-qubit selectors remain outside the local `bit[N]` initializer subset.
+Runtime selections from constant registers, computed range expressions, and
+runtime qubit selectors remain outside the local `bit[N]` initializer subset.
 
 ### Switch statements
 
@@ -12304,9 +12323,9 @@ Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
 changing source is read on each visit and that the two registers can be
 modified independently. Constant-register cases verify that each visit restores
-all bits after a local mutation, including for singleton registers. Static
-selection cases verify descending and reordered copies, including repeated
-indices. Runtime index-set cases verify changing
+the original or selected bits after a local mutation, including for singleton
+registers. Static selection cases verify descending and reordered copies,
+including repeated indices. Runtime index-set cases verify changing
 indices and source bits, and compare reached and skipped bounds checks.
 Runtime range cases verify changing bounds, descending order, and reached
 and skipped bounds and length checks.
