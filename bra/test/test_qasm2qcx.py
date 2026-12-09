@@ -36926,6 +36926,34 @@ class BlockLocalFloatTests(unittest.TestCase):
         self.assertTrue(any(line.startswith('LET QASM2QCX_LOCAL_1_') and line.endswith(' := 1.0')
                             for line in lines))
 
+    def test_loop_initialization_and_transfers(self):
+        for stop, expected in (('2', 3), ('last', 1)):
+            with self.subTest(stop=stop):
+                lines = convert('OPENQASM 3.0; int last=2; float result=0.0; '
+                    f'for int i in [0:{stop}] {{ if (i==0) {{ continue; }} '
+                    'if (i==2) { break; } float x=1.0+float(i); result+=x; }')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+                self.assertEqual(len(writes), expected)
+                for write in writes:
+                    self.assertTrue(any(line.startswith('JUMP QASM2QCX_LOOP_0_NEXT')
+                                        for line in lines[:write]))
+
+    def test_while_and_nested_empty_loop_validate_float_initializers(self):
+        convert('OPENQASM 3.0; int i=0; while (i<2) '
+                '{ float x=float(i); i+=1; }')
+        convert('OPENQASM 3.0; complex z=1.0im; '
+                'for int i in [0:1] { float x=float(z); }')
+        prefix = 'OPENQASM 3.0; bit b=1; for int i in [1:0] { '
+        convert(prefix + 'while (false) { float x=1.0; } }')
+        for declaration, error in (
+                ('float x=missing;', qasm2qcx.NoVariableNameException),
+                ('float x=b;', qasm2qcx.NoImplicitCastException),
+                ('float[32] x=1.0;', qasm2qcx.UnsupportedOpenQASMError),
+                ('float x;', qasm2qcx.UnsupportedOpenQASMError)):
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + declaration + ' }')
+
 
 class BlockLocalUintTests(unittest.TestCase):
     def test_narrow_local_width_and_initializer_use_enclosing_bindings(self):

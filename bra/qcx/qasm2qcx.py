@@ -7255,10 +7255,20 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(child.type, ast.BitType):
                     self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
                     continue
-                value_type, runtime = self.__loop_expression_info(initializer, iterators)
+                if (isinstance(child.type, ast.FloatType) and isinstance(initializer, ast.Cast)
+                        and isinstance(initializer.type, ast.FloatType)
+                        and self.__loop_expression_info(initializer.argument, iterators)[0] == ValueType.COMPLEX):
+                    # Runtime complex-to-float casts are supported in arithmetic
+                    # assignments, although condition typing is more restrictive.
+                    value_type, runtime = ValueType.FLOAT, True
+                else:
+                    value_type, runtime = self.__loop_expression_info(initializer, iterators)
                 if isinstance(child.type, ast.UintType) and value_type == ValueType.BIT:
                     continue
-                if isinstance(child.type, ast.BoolType):
+                if isinstance(child.type, ast.FloatType):
+                    if value_type not in (ValueType.FLOAT, ValueType.INT, ValueType.UINT, ValueType.BOOL):
+                        raise NoImplicitCastException
+                elif isinstance(child.type, ast.BoolType):
                     self.__validate_loop_bool_initializer(initializer, value_type, runtime,
                                                            iterators, runtime_ints)
                 elif value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
