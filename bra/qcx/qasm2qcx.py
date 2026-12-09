@@ -1017,8 +1017,6 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             'block-local declaration requires mutable unsized int, bool, or bit')
                     initializer = child.init_expression
                     if isinstance(child.type, ast.UintType):
-                        if loop is not None:
-                            raise UnsupportedOpenQASMError('block-local UINT declaration in a loop')
                         if child.type.size is not None:
                             self.visit(child.type.size)
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
@@ -7235,6 +7233,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 continue
             if isinstance(child, ast.ClassicalDeclaration) and child.identifier.name in self.__local_types:
                 initializer = child.init_expression
+                if isinstance(child.type, ast.UintType):
+                    name = self.__capitalize_variable_name(child.identifier.name)
+                    if name not in self.__uint_variable_types:
+                        self.__uint_variable_types[name] = self.__unsigned_integer_type(child.type, iterators)
                 if (isinstance(child.type, ast.BitType) and child.type.size is not None
                         and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                      ast.QuantumMeasurement, ast.UnaryExpression,
@@ -7252,6 +7254,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
                     continue
                 value_type, runtime = self.__loop_expression_info(initializer, iterators)
+                if isinstance(child.type, ast.UintType) and value_type == ValueType.BIT:
+                    continue
                 if isinstance(child.type, ast.BoolType):
                     self.__validate_loop_bool_initializer(initializer, value_type, runtime,
                                                            iterators, runtime_ints)
@@ -14528,8 +14532,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if self.__is_initialization_process:
             if is_local:
                 if isinstance(statement.type, ast.UintType):
-                    self.__uint_variable_types[self.__capitalize_variable_name(source_name)] = (
-                        self.__unsigned_integer_type(statement.type))
+                    name = self.__capitalize_variable_name(source_name)
+                    if name not in self.__uint_variable_types:
+                        self.__uint_variable_types[name] = self.__unsigned_integer_type(statement.type)
                 if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
                         and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                                    ast.QuantumMeasurement, ast.UnaryExpression,

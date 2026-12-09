@@ -36888,11 +36888,42 @@ class BlockLocalUintTests(unittest.TestCase):
             ('int width = 4; { uint[width] value = 1; }', qasm2qcx.InvalidDeclarationException),
             ('{ uint[1000] value = 1; }', qasm2qcx.UnsupportedOpenQASMError),
             ('{ uint value = 1.5; }', qasm2qcx.NoImplicitCastException),
-            ('for int i in [0:1] { uint value = 1; }', qasm2qcx.UnsupportedOpenQASMError),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
+
+    def test_loop_initializers_run_after_transfers_and_are_masked(self):
+        for stop in ('2', 'last'):
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; const int N = 4; int last = 2;
+                    for int i in [0:{stop}] {{
+                        if (i == 0) {{ continue; }}
+                        if (i == 2) {{ break; }}
+                        uint[N] N = i;
+                        N += 1;
+                    }}''')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                writes = [i for i, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+                self.assertEqual(len(writes), 6 if stop == '2' else 2)
+                for write in writes:
+                    self.assertEqual(lines[write + 1], f'LET {local} &= 15')
+                    self.assertTrue(any(line.startswith('JUMP QASM2QCX_LOOP_0_NEXT')
+                                        for line in lines[:write]))
+
+    def test_empty_loop_validates_uint_width_and_initializer(self):
+        prefix = 'OPENQASM 3.0; const int N = 4; for int outer in [1:0] { '
+        lines = convert(prefix + 'while (false) { uint[N] value = 3; } }')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} UINT', lines)
+        self.assertFalse(any(line.startswith(f'LET {local}') for line in lines))
+        for declaration, error in (
+                ('uint[outer] value = 1;', qasm2qcx.InvalidDeclarationException),
+                ('uint[1000] value = 1;', qasm2qcx.UnsupportedOpenQASMError),
+                ('uint[4] value = missing;', qasm2qcx.NoVariableNameException),
+                ('uint[4] value = 1.5;', qasm2qcx.NoImplicitCastException)):
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + declaration + ' }')
 
 
 class BlockLocalBoolTests(unittest.TestCase):
