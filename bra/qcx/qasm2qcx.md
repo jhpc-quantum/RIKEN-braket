@@ -199,7 +199,8 @@ The converter currently covers:
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
   bit-string, named mutable or constant register, static selection,
-  runtime index-set, direct runtime range, or register measurement initializers;
+  runtime index-set, runtime range with optional complement, or register
+  measurement initializers;
 - projective measurement of individual qubits and register selections;
 - reset of individual qubits and register selections;
 - OpenQASM barriers as ordering-only operations;
@@ -402,8 +403,9 @@ positive compile-time integer in the scope visible before the declaration.
 initializer can be a bit-string literal of exactly `N` bits or the name of
 a visible `bit[N]` or `const bit[N]` register. A static range or index set
 can select exactly `N` bits from a visible mutable or constant register.
-Runtime index sets and direct runtime ranges can also select exactly `N`
-bits from visible mutable and constant registers.
+Runtime index sets and runtime ranges can also select exactly `N` bits from
+visible mutable and constant registers. A runtime range can be complemented
+with `~`.
 Measuring a named `qubit[N]` register or a static selection of `N` qubits also
 initializes a local `bit[N]`.
 The converter validates the width and initializer types even in a loop body
@@ -580,6 +582,24 @@ for int i in [1:3] {
 // total is 102 and MASK still holds "1001".
 ```
 
+A local initializer can apply one `~` directly to a runtime range from a
+named mutable or constant bit register. QCX complements each selected bit
+in order and checks that the result has exactly `N` bits before writing the
+local. Bounds, step, and length checks run whenever execution reaches the
+declaration. The same rules apply to singleton `bit[1]` results.
+
+```qasm
+OPENQASM 3.0;
+const bit[4] MASK = "1001";
+int first = -1;
+int total = 0;
+{
+    bit[2] inverted = ~MASK[first:-1:first - 1]; // "10" from bits 3 and 2
+    total = int(uint[2](inverted));
+}
+// total is 2.
+```
+
 #### Register measurement initializers
 
 The source can be a visible named qubit register or a static range or index
@@ -627,8 +647,8 @@ x q[0];
 // total is 16.
 ```
 
-Computed expressions over runtime ranges and runtime qubit selectors remain
-outside the local `bit[N]` initializer subset.
+Other computed expressions over runtime ranges and runtime qubit selectors
+remain outside the local `bit[N]` initializer subset.
 
 ### Switch statements
 
@@ -12354,7 +12374,8 @@ including repeated indices. Runtime index-set cases verify changing indices,
 mutable source updates, and constant lookups across word boundaries. They also
 compare reached and skipped bounds checks.
 Runtime range cases verify changing bounds, descending order across a constant
-register's word boundary, and reached and skipped bounds and length checks.
+register's word boundary, single complements, and reached and skipped bounds
+and length checks.
 Measurement tests check basis-state outcomes, including descending ranges,
 reordered index sets, and fresh measurements on repeated visits. They compare
 complex amplitudes to verify that bypassed declarations preserve single-qubit
