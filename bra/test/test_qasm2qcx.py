@@ -12707,10 +12707,15 @@ class RuntimeRangePopcountPairIntegrationTests(unittest.TestCase):
                 self.assert_clean(self.converter(self.prefix + wrapper.format(body)))
         for value in ('later[outer:stop] & C[bound:stop]', 'flags[outer:stop] ^ LATER[bound:stop]',
                       'flags[outer:condition:stop] | C[bound:stop]', 'flags[outer:stop] & C[bound:real:stop]',
-                      'a[outer:stop] & C[bound:stop]', 'rotl(~(((flags[outer:stop] << 1) ^ C[bound:stop]) << bound), 1)'):
+                      ):
             with self.subTest(value=value), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }} '
                     'bit[8] later; const bit[8] LATER="10101010";')
+        for value in ('a[outer:stop] & C[bound:stop]',
+                      'rotl(~(((flags[outer:stop] << 1) ^ C[bound:stop]) << bound), 1)'):
+            with self.subTest(value=value):
+                self.assert_clean(self.converter(
+                    self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }}'))
 
     def test_measurement_feedback_and_broadcast_capture_both_ranges_once(self):
         c = self.converter('include "stdgates.inc"; qubit[2] q; bit[2] measured; const bit[2] MASK="01"; '
@@ -12764,11 +12769,14 @@ class RuntimeRangePopcountBitwiseIntegrationTests(unittest.TestCase):
             with self.subTest(wrapper=wrapper):
                 self.assert_clean(self.converter(self.prefix + wrapper.format(body)))
         for value in ('flags[outer:stop] & later', 'LATER ^ flags[outer:stop]',
-                      'flags[outer:stop] & (C << condition)', 'rotl(C) | flags[outer:stop]',
-                      '(flags[outer:stop] & C[outer:stop]) ^ C', '(~(flags[outer:stop] << step)) & C'):
+                      'flags[outer:stop] & (C << condition)', 'rotl(C) | flags[outer:stop]'):
             with self.subTest(value=value), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }} '
                     'bit[8] later; const bit[8] LATER="10101010";')
+        for value in ('(flags[outer:stop] & C[outer:stop]) ^ C', '(~(flags[outer:stop] << step)) & C'):
+            with self.subTest(value=value):
+                self.assert_clean(self.converter(
+                    self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }}'))
 
     def test_measurement_feedback_and_broadcast_capture_operands_once(self):
         c = self.converter('include "stdgates.inc"; qubit[2] q; bit[2] measured; bit[2] mask="01"; '
@@ -12833,11 +12841,12 @@ class RuntimeRangePopcountMixedOperationIntegrationTests(unittest.TestCase):
             'while (false) { result=popcount(rotl(flags[start:stop] << step, bound/0)); } '
             'for int outer in [1:0] { result=popcount(rotr(wide[outer:0:999], uint(-1)) >> (step/0)); }'))
         for value in ('rotl(flags[outer:stop] << step, real)', 'rotl(flags[outer:stop] << condition, bound)',
-                      'rotl(later[outer:stop] << step, bound)', 'rotl(C[outer:stop] << step, LATER)',
-                      'rotl(((flags[outer:stop] << 1) ^ "1111") << step, bound)'):
+                      'rotl(later[outer:stop] << step, bound)', 'rotl(C[outer:stop] << step, LATER)'):
             with self.subTest(value=value), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + f'for int outer in [1:0] {{ uint result=popcount({value}); }} '
                     'bit[8] later; const int LATER=3;')
+        self.assert_clean(self.converter(self.prefix + 'for int outer in [1:0] '
+            '{ uint result=popcount(rotl(((flags[outer:stop] << 1) ^ "1111") << step, bound)); }'))
 
     def test_measurement_feedback_and_broadcast_capture_distances_once(self):
         c = self.converter('include "stdgates.inc"; qubit[2] q; bit[2] measured; int start=0; int stop=1; '
