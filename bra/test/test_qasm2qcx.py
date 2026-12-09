@@ -37143,7 +37143,6 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('bit[3] saved = MASK[{2, 0}];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = MASK[{-5}];', qasm2qcx.InvalidBitOperandException),
             ('bit[2] saved = MASK[3:4];', qasm2qcx.InvalidBitOperandException),
-            ('bit[1] saved = MASK[{index}];', qasm2qcx.UnsupportedOpenQASMError),
             ('bit[2] saved = MASK[index:1];', qasm2qcx.UnsupportedOpenQASMError),
         )
         for declaration, error in cases:
@@ -37181,11 +37180,44 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('bit[1] saved = flags[{index, 2}];', qasm2qcx.InvalidBitOperandException),
             ('bit[2] saved = flags[{index, invalid}];', qasm2qcx.UnsupportedOpenQASMError),
             ('bit[2] saved = flags[{index, missing}];', qasm2qcx.NoVariableNameException),
-            ('bit[1] saved = fixed[{index}];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = fixed[{index, 2}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[2] saved = fixed[{index, invalid}];', qasm2qcx.UnsupportedOpenQASMError),
         )
         for declaration, error in cases:
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 convert(prefix + 'if (false) { ' + declaration + ' }')
+
+    def test_runtime_constant_index_set_checks_precede_table_lookup_and_local_writes(self):
+        word_width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        source_width = word_width + 1
+        bits = '1' + '0' * (word_width - 1) + '1'
+        lines = convert(f'''OPENQASM 3.0; const bit[{source_width}] MASK = "{bits}";
+            int index = -1; uint other = 0;
+            if (false) {{ bit[3] MASK = MASK[{{index, other, index}}]; }}''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        table, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_CONST_BITS_')]
+        start, end = lines.index('@QASM2QCX_IF_0'), lines.index('@QASM2QCX_END_IF_0')
+        self.assertFalse(any(line.startswith(('ASSERT ', f'LET {table}:')) for line in lines[:start]))
+        body = lines[start + 1:end]
+        lookup = body.index(f'LET {table}:0 := 1')
+        captures = [line for line in body[:lookup] if line.endswith((' := INDEX31', ' := :INT:OTHER31'))]
+        self.assertEqual([line.split()[-1] for line in captures], ['INDEX31', ':INT:OTHER31', 'INDEX31'])
+        self.assertEqual([line for line in body[:lookup] if line.startswith('ASSERT ')], [
+            f'ASSERT {capture.split()[1]} {comparison} {bound}' for capture in captures
+            for comparison, bound in (('>=', -source_width), ('<', source_width))])
+        snapshots = [line.split()[1] for line in body[lookup:] if re.fullmatch(
+            r'LET QASM2QCX_INT_\d+ := :INT:QASM2QCX_UINT_\d+', line)]
+        self.assertEqual(len(snapshots), 3)
+        self.assertEqual(body[-3:], [f'LET {local}:{i} := {value}' for i, value in enumerate(snapshots)])
+
+    def test_runtime_constant_index_set_initializes_singleton_register(self):
+        lines = convert('''OPENQASM 3.0; const bit[1] ONE = "1"; int index = -1; int total = 0;
+            { bit[1] saved = ONE[{index}]; if (saved == "1") { total += 1; } }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} INT', lines)
+        self.assertIn(rf'JUMPIF QASM2QCX_END_IF_0 {local} \= 1', lines)
+        write, = [i for i, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+        self.assertLess(max(i for i, line in enumerate(lines) if line.startswith('ASSERT ')), write)
 
     def test_runtime_range_initializers_check_exact_length_before_local_writes(self):
         lines = convert('''OPENQASM 3.0; bit[4] flags = "1010";
@@ -37565,14 +37597,69 @@ class LoopLocalBitRegisterTests(unittest.TestCase):
         cases = (
             ('bit[1] saved = MASK[0:1];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = MASK[{3}];', qasm2qcx.InvalidBitOperandException),
-            ('bit[1] saved = MASK[{index}];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = MASK[index:index];', qasm2qcx.UnsupportedOpenQASMError),
             ('bit[1] saved = MASK[outer:outer];', qasm2qcx.UnsupportedOpenQASMError),
-            ('for int TOP in [0:1] { bit[1] saved = MASK[{TOP}]; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('for int TOP in [0:1] { bit[1] saved = MASK[TOP:TOP]; }', qasm2qcx.UnsupportedOpenQASMError),
             ('for int MASK in [0:1] { bit[1] saved = MASK[{TOP}]; }', qasm2qcx.InvalidBitOperandException),
         )
         for body, error in cases:
             with self.subTest(body=body), self.assertRaises(error):
                 convert(prefix + 'while (false) { ' + body + ' } }')
+
+
+    def test_runtime_constant_index_sets_keep_checks_and_lookups_after_loop_transfers(self):
+        cases = (
+            ('2', [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('last', ['QASM2QCX_LOOP_0_NEXT']),
+        )
+        for stop, continue_labels in cases:
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; const bit[3] MASK = "100"; int last = 2;
+                    for int item in [0:{stop}] {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        bit[2] saved = MASK[{{item - 1, 3}}];
+                    }}''')
+                slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                _, local, _, width = slot.split()
+                self.assertEqual(width, '2')
+                self.assertEqual(sum(line.startswith(f'LET {local}:') for line in lines), 2 * len(continue_labels))
+                before = lines.index(slot) + 1
+                for label in continue_labels:
+                    advance = lines.index(f'@{label}')
+                    body = lines[before:advance]
+                    checks = [i for i, line in enumerate(body) if line.startswith('ASSERT ')]
+                    lookups = [i for i, line in enumerate(body) if ' >>= ' in line]
+                    self.assertEqual(len(checks), 4)
+                    self.assertEqual(len(lookups), 2)
+                    self.assertIn(f'JUMP {label}', body[:checks[0]])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', body[:checks[0]])
+                    self.assertLess(checks[-1], lookups[0])
+                    self.assertLess(lookups[-1], len(body) - 2)
+                    self.assertTrue(all(line.startswith(f'LET {local}:{i} := ')
+                                        for i, line in enumerate(body[-2:])))
+                    before = advance + 1
+
+    def test_empty_loops_validate_runtime_constant_index_sets_without_checking_values(self):
+        prefix = '''OPENQASM 3.0; const bit[3] MASK = "100"; const int TOP = 2; int index = 0;
+            for int outer in [1:0] { '''
+        lines = convert(prefix + '''while (false) {
+            bit[2] saved = MASK[{outer, 3}]; bit[1] single = MASK[{index}];
+            for int TOP in [0:1] { bit[1] selected = MASK[{TOP}]; }
+        } }''')
+        slots = [line.split()[2:] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(slots, [['INT', '2'], ['INT'], ['INT']])
+        self.assertFalse(any(line.startswith(('ASSERT ', 'LET QASM2QCX_LOCAL_')) for line in lines))
+
+        cases = (
+            ('bit[1] saved = MASK[{outer, index}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[2] saved = MASK[{outer, false}];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[2] saved = MASK[{outer, missing}];', qasm2qcx.NoVariableNameException),
+            ('bit[1] saved = missing[{outer}];', qasm2qcx.NoVariableNameException),
+        )
+        for body, error in cases:
+            with self.subTest(body=body), self.assertRaises(error):
+                convert(prefix + body + '}')
 
 
 class BlockLocalMeasurementTests(unittest.TestCase):

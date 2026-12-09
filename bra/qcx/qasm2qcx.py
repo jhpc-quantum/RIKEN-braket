@@ -14464,7 +14464,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         'Bit-register copy initializer requires a supported bit-register source')
                 raise NoVariableNameException(source)
             if isinstance(initializer, ast.IndexExpression):
-                runtime_set = None if constant_source else self.__runtime_bit_set_selection(initializer, iterators)
+                runtime_set = self.__runtime_bit_set_selection(initializer, iterators)
                 if runtime_set is not None:
                     source_width = runtime_set.width
                 elif not constant_source and self.__runtime_bit_range_source(initializer, iterators) is not None:
