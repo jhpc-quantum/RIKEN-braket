@@ -197,6 +197,7 @@ The converter currently covers:
   assignments, and [initialized block-local `bool` declarations](#block-local-booleans);
 - [initialized block-local `uint` declarations](#block-local-unsigned-integers),
   including explicitly sized `uint[N]` values;
+- [initialized block-local `float` declarations](#block-local-floating-point-variables);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -341,6 +342,38 @@ The existing [unsigned integer rules](#unsigned-integers) govern widths,
 conversions, and normalization. Explicit widths must be supported compile-time
 values, even in a loop body that does not execute. Local unsigned declarations
 without initializers and block-local unsigned arrays remain unsupported.
+
+### Block-local floating-point variables
+
+Initialized, mutable scalar `float` locals are supported in `if` and `else`
+bodies, `switch` arms, anonymous blocks, and supported loops. The initializer
+resolves names before the new binding is introduced; an enclosing variable
+of the same name becomes visible again after the block ends.
+
+```qasm
+OPENQASM 3.0;
+float value = 1.5;
+float result = 0.0;
+{
+    float value = value + 2.0;
+    result = value;
+}
+// result is 3.5 and the outer value is still 1.5.
+```
+
+Each local uses one QCX `REAL` slot. Initialization occurs whenever execution
+reaches the declaration, including on repeated loop visits; control flow that
+skips the declaration also skips initializer evaluation and runtime checks.
+Supported initializers include real, integer, unsigned integer, and Boolean
+expressions, as well as a direct explicit `float(...)` cast of a supported
+complex expression. Implicit bit-to-float and complex-to-float initializers
+are rejected. Other expression and conversion restrictions still apply.
+
+Only unsized local `float` declarations are supported. Explicitly sized local
+floats are rejected because the converter does not enforce OpenQASM float
+widths; uninitialized locals and local float arrays are also unsupported.
+Runtime precision depends on the bra `REAL` configuration, and constant
+evaluation uses Python floating-point precision.
 
 ### Block-local Booleans
 
@@ -12414,8 +12447,8 @@ cases cover capture-before-initialization order, shadowing, and initializer
 errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
-restoration, and initializer timing for local signed and unsigned integers, Booleans, scalar
-bits, and bit registers. It covers copied bit values, reached and bypassed
+restoration, and initializer timing for local signed and unsigned integers,
+floats, Booleans, scalar bits, and bit registers. It covers copied bit values, reached and bypassed
 index checks, repeated visits, switch arms, and transfers in nested loops.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a

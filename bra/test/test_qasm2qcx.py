@@ -26015,10 +26015,12 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
     def test_duplicate_names_and_other_declaration_types_are_rejected(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             self.resolve('if (true) { int local; int local; }')
-        for declaration in ('int[32] local;', 'float local;', 'const int local = 1;'):
+        for declaration in ('int[32] local;', 'const int local = 1;'):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'requires mutable unsized int'):
+                    qasm2qcx.UnsupportedOpenQASMError, 'unsupported block-local declaration type'):
                 self.resolve('if (false) {} else { ' + declaration + ' }')
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'requires an initializer'):
+            self.resolve('if (false) {} else { float local; }')
 
     def test_switch_dispatch_names_resolve_before_entering_any_arm(self):
         # Type and constant-expression checks are separate from binding resolution.
@@ -26362,7 +26364,7 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
     def test_anonymous_blocks_enforce_local_declaration_rules(self):
         for source, error, diagnostic in (
                 ('{ int local; int local; }', qasm2qcx.DuplicateIdentifierException, 'Identifier local '),
-                ('{ float local = 1.0; }', qasm2qcx.UnsupportedOpenQASMError, 'mutable unsized int'),
+                ('{ float[32] local = 1.0; }', qasm2qcx.UnsupportedOpenQASMError, 'sized block-local float'),
                 ('for int i in [0:1] { { int local; } }', qasm2qcx.UnsupportedOpenQASMError,
                  'within for requires an initializer expression'),
                 ('while (false) { { int local; } }', qasm2qcx.UnsupportedOpenQASMError,
@@ -36879,6 +36881,78 @@ class BooleanStorageTests(unittest.TestCase):
             with self.subTest(source=source):
                 with self.assertRaises(qasm2qcx.DuplicateIdentifierException):
                     convert('OPENQASM 3.0; ' + source)
+
+
+class BlockLocalFloatTests(unittest.TestCase):
+    def test_shadowing_reads_outer_value_and_restores_scope(self):
+        lines = convert('OPENQASM 3.0; float x=1.0; float result=0.0; '
+                        '{ float x=x+2.0; result=x; } result+=x;')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} REAL', lines)
+        self.assertIn('LET QASM2QCX_REAL_0 := X1', lines)
+        result, = [line.split()[1] for line in lines if line.startswith('VAR RESULT')]
+        self.assertIn(f'LET {result} := {local}', lines)
+        self.assertIn(f'LET {result} += X1', lines)
+
+    def test_branch_switch_and_gate_parameter(self):
+        lines = convert('OPENQASM 3.1; include "stdgates.inc"; qubit q; int n=1; '
+                        'if (n==0) { float theta=0.5; rx(theta) q; } '
+                        'else { float theta=1; rx(theta) q; } '
+                        'switch (n) { case 1 { float v=2.0; } default { float v=3.0; } }')
+        locals_ = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(locals_), 4)
+        for local in locals_:
+            self.assertIn(f'VAR {local} REAL', lines)
+            self.assertTrue(any(line.startswith(f'LET {local} := ') for line in lines))
+        for local in locals_[:2]:
+            self.assertTrue(any(line.startswith('LET QASM2QCX_REAL_') and line.endswith(f' := {local}')
+                                for line in lines))
+        self.assertEqual(sum(line.startswith('EX 0 ') for line in lines), 2)
+
+    def test_rejects_sized_uninitialized_and_invalid_initializers(self):
+        for source, error in (
+                ('{ float[32] x=1.0; }', qasm2qcx.UnsupportedOpenQASMError),
+                ('{ float x; }', qasm2qcx.UnsupportedOpenQASMError),
+                ('bit b=1; { float x=b; }', qasm2qcx.NoImplicitCastException),
+                ('complex z=1.0im; { float x=z; }', qasm2qcx.NoImplicitCastException),
+                ('{ float x=missing; }', qasm2qcx.NoVariableNameException)):
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_explicit_complex_cast_and_boolean_initializer(self):
+        lines = convert('OPENQASM 3.0; complex z=1.0im; '
+                        '{ float a=float(z); float b=true; }')
+        self.assertTrue(any(':REAL:Z1' in line for line in lines))
+        self.assertTrue(any(line.startswith('LET QASM2QCX_LOCAL_1_') and line.endswith(' := 1.0')
+                            for line in lines))
+
+    def test_loop_initialization_and_transfers(self):
+        for stop, expected in (('2', 3), ('last', 1)):
+            with self.subTest(stop=stop):
+                lines = convert('OPENQASM 3.0; int last=2; float result=0.0; '
+                    f'for int i in [0:{stop}] {{ if (i==0) {{ continue; }} '
+                    'if (i==2) { break; } float x=1.0+float(i); result+=x; }')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+                self.assertEqual(len(writes), expected)
+                for write in writes:
+                    self.assertTrue(any(line.startswith('JUMP QASM2QCX_LOOP_0_NEXT')
+                                        for line in lines[:write]))
+
+    def test_while_and_nested_empty_loop_validate_float_initializers(self):
+        convert('OPENQASM 3.0; int i=0; while (i<2) '
+                '{ float x=float(i); i+=1; }')
+        convert('OPENQASM 3.0; complex z=1.0im; '
+                'for int i in [0:1] { float x=float(z); }')
+        prefix = 'OPENQASM 3.0; bit b=1; for int i in [1:0] { '
+        convert(prefix + 'while (false) { float x=1.0; } }')
+        for declaration, error in (
+                ('float x=missing;', qasm2qcx.NoVariableNameException),
+                ('float x=b;', qasm2qcx.NoImplicitCastException),
+                ('float[32] x=1.0;', qasm2qcx.UnsupportedOpenQASMError),
+                ('float x;', qasm2qcx.UnsupportedOpenQASMError)):
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + declaration + ' }')
 
 
 class BlockLocalUintTests(unittest.TestCase):

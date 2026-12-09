@@ -1011,10 +1011,12 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not (isinstance(child.type, (ast.BoolType, ast.BitType, ast.UintType))
+                    if isinstance(child.type, ast.FloatType) and child.type.size is not None:
+                        raise UnsupportedOpenQASMError('sized block-local float')
+                    if not (isinstance(child.type, (ast.BoolType, ast.BitType, ast.UintType, ast.FloatType))
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
                         raise UnsupportedOpenQASMError(
-                            'block-local declaration requires mutable unsized int, bool, or bit')
+                            'unsupported block-local declaration type')
                     initializer = child.init_expression
                     if isinstance(child.type, ast.UintType):
                         if child.type.size is not None:
@@ -1043,7 +1045,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                 elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
                     raise UnsupportedOpenQASMError(
-                        'block-local declaration requires mutable unsized int, bool, or bit')
+                        'unsupported block-local declaration type')
                 elif isinstance(child, self._SCOPED_STATEMENTS):
                     self.__visit_scoped_statement(child, loop=loop)
                 else:
@@ -1325,7 +1327,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
-        self.__local_types: dict[str, ast.IntType | ast.BoolType | ast.BitType] = {}
+        self.__local_types: dict[str, ast.IntType | ast.UintType | ast.FloatType | ast.BoolType | ast.BitType] = {}
         self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
@@ -7253,10 +7255,20 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(child.type, ast.BitType):
                     self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
                     continue
-                value_type, runtime = self.__loop_expression_info(initializer, iterators)
+                if (isinstance(child.type, ast.FloatType) and isinstance(initializer, ast.Cast)
+                        and isinstance(initializer.type, ast.FloatType)
+                        and self.__loop_expression_info(initializer.argument, iterators)[0] == ValueType.COMPLEX):
+                    # Runtime complex-to-float casts are supported in arithmetic
+                    # assignments, although condition typing is more restrictive.
+                    value_type, runtime = ValueType.FLOAT, True
+                else:
+                    value_type, runtime = self.__loop_expression_info(initializer, iterators)
                 if isinstance(child.type, ast.UintType) and value_type == ValueType.BIT:
                     continue
-                if isinstance(child.type, ast.BoolType):
+                if isinstance(child.type, ast.FloatType):
+                    if value_type not in (ValueType.FLOAT, ValueType.INT, ValueType.UINT, ValueType.BOOL):
+                        raise NoImplicitCastException
+                elif isinstance(child.type, ast.BoolType):
                     self.__validate_loop_bool_initializer(initializer, value_type, runtime,
                                                            iterators, runtime_ints)
                 elif value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
