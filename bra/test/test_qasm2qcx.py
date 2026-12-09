@@ -37328,6 +37328,59 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
                 convert(prefix + f'if (false) {{ bit[2] saved = {initializer}; }}')
 
 
+    def test_runtime_range_bitwise_initializers_preserve_operand_order_and_check_lengths(self):
+        prefix = '''OPENQASM 3.0; bit[3] flags = "101"; bit[2] fixed = "10";
+            const bit[2] MASK = "01"; int first = 0; int last = 1; '''
+        for operator, fixed in (('&', '"10"'), ('|', 'fixed'), ('^', 'MASK')):
+            for range_first in (True, False):
+                with self.subTest(operator=operator, range_first=range_first):
+                    operands = ('flags[first:last]', fixed)
+                    if not range_first:
+                        operands = operands[::-1]
+                    expression = f' {operator} '.join(operands)
+                    lines = convert(prefix + f'if (false) {{ bit[2] saved = {expression}; }}')
+                    local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                    start, end = lines.index('@QASM2QCX_IF_0'), lines.index('@QASM2QCX_END_IF_0')
+                    self.assertFalse(any(line.startswith('ASSERT ') for line in lines[:start]))
+                    body = lines[start + 1:end]
+                    range_check = next(i for i, line in enumerate(body) if line.startswith('ASSERT '))
+                    fixed_copy = next(i for i, line in enumerate(body) if re.match(
+                        r'LET QASM2QCX_POPCOUNT_TREE_BITS_\d+_\d+:0 := ', line))
+                    operand_check, = [i for i, line in enumerate(body)
+                                      if re.fullmatch(r'ASSERT QASM2QCX_INT_\d+ == QASM2QCX_INT_\d+', line)]
+                    combine, = [i for i, line in enumerate(body) if f' {operator}= ' in line]
+                    result_check, = [i for i, line in enumerate(body)
+                                     if re.fullmatch(r'ASSERT QASM2QCX_INT_\d+ == 2', line)]
+                    write, = [i for i, line in enumerate(body) if line.startswith(f'LET {local}:')]
+                    self.assertEqual(range_check < fixed_copy, range_first)
+                    self.assertTrue(max(range_check, fixed_copy) < operand_check < combine < result_check < write)
+
+    def test_runtime_range_bitwise_initializer_preserves_singleton_register(self):
+        lines = convert('''OPENQASM 3.0; const bit[2] MASK = "10"; int index = -1; int total = 0;
+            { bit[1] saved = MASK[index:index] ^ "1"; if (saved == "0") { total += 1; } }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} INT', lines)
+        self.assertIn(rf'JUMPIF QASM2QCX_END_IF_0 {local} \= 0', lines)
+
+    def test_runtime_range_bitwise_initializers_validate_operand_shapes_and_widths(self):
+        prefix = 'OPENQASM 3.0; bit[3] flags = "101"; bit scalar = 0; int first = 0; '
+        cases = (
+            ('flags[first:2] ^ "1"', qasm2qcx.InvalidBitOperandException),
+            ('"111" & flags[first:2]', qasm2qcx.InvalidBitOperandException),
+            ('flags[first:2] | scalar', qasm2qcx.InvalidBitOperandException),
+            ('flags[first:2] ^ missing', qasm2qcx.NoVariableNameException),
+            ('flags[first:false] ^ "11"', qasm2qcx.UnsupportedOpenQASMError),
+            ('flags[0:1] ^ "10"', qasm2qcx.UnsupportedOpenQASMError),
+            ('flags[first:2] ^ flags[first:1]', qasm2qcx.UnsupportedOpenQASMError),
+            ('flags[first:2] ^ flags[0:1]', qasm2qcx.UnsupportedOpenQASMError),
+            ('flags[first:2] ^ ("10" | "01")', qasm2qcx.UnsupportedOpenQASMError),
+            ('flags[first:2] << 1', qasm2qcx.UnsupportedOpenQASMError),
+        )
+        for initializer, error in cases:
+            with self.subTest(initializer=initializer), self.assertRaises(error):
+                convert(prefix + f'if (false) {{ bit[2] saved = {initializer}; }}')
+
+
 class LoopLocalBitRegisterTests(unittest.TestCase):
     def test_loop_transfers_bypass_all_register_writes(self):
         cases = (
