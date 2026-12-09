@@ -402,8 +402,8 @@ positive compile-time integer in the scope visible before the declaration.
 initializer can be a bit-string literal of exactly `N` bits or the name of
 a visible `bit[N]` or `const bit[N]` register. A static range or index set
 can select exactly `N` bits from a visible mutable or constant register.
-Runtime index sets and direct runtime ranges can select exactly `N` bits
-from a visible mutable register.
+Runtime index sets also support mutable and constant registers. Direct
+runtime ranges can select exactly `N` bits from a visible mutable register.
 Measuring a named `qubit[N]` register or a static selection of `N` qubits also
 initializes a local `bit[N]`.
 The converter validates the width and initializer types even in a loop body
@@ -509,10 +509,11 @@ total += int(uint[4](MASK));
 ```
 
 Local initializers with [runtime index sets](#runtime-bit-register-index-set-expressions)
-accept supported `INT` and `UINT` index expressions, including enclosing loop
-iterators. The converter checks the source, entry count, and types during
-conversion. Whenever execution reaches the declaration, it evaluates each
-entry once in order and normalizes and bounds-checks all indices before
+accept visible mutable or constant bit registers and supported `INT` and
+`UINT` index expressions, including enclosing loop iterators. The set must
+contain exactly `N` entries. The converter checks the source, entry count,
+and types during conversion. Whenever execution reaches the declaration, QCX
+evaluates each entry once in order and normalizes and checks all indices before
 reading any selected bits. This applies to constant entries in a mixed set
 as well. A skipped declaration bypasses these runtime checks. A singleton
 set such as `flags[{i}]` initializes `bit[1]`.
@@ -528,6 +529,18 @@ for int i in [0:last] {
     total = total * 10 + int(uint[3](saved));
 }
 // total is 75 because saved captures "111", then "101".
+```
+
+```qasm
+OPENQASM 3.0;
+const bit[4] MASK = "1001";
+int total = 0;
+for int i in [0:2] {
+    bit[2] saved = MASK[{i, -1}];
+    total = total * 10 + int(uint[2](saved));
+    saved = "00";
+}
+// total is 322 and MASK still holds "1001".
 ```
 
 Direct runtime range initializers from mutable bit registers use the existing
@@ -602,7 +615,7 @@ x q[0];
 // total is 16.
 ```
 
-Runtime selections from constant registers, computed range expressions, and
+Runtime ranges from constant registers, computed range expressions, and
 runtime qubit selectors remain outside the local `bit[N]` initializer subset.
 
 ### Switch statements
@@ -12325,8 +12338,9 @@ changing source is read on each visit and that the two registers can be
 modified independently. Constant-register cases verify that each visit restores
 the original or selected bits after a local mutation, including for singleton
 registers. Static selection cases verify descending and reordered copies,
-including repeated indices. Runtime index-set cases verify changing
-indices and source bits, and compare reached and skipped bounds checks.
+including repeated indices. Runtime index-set cases verify changing indices,
+mutable source updates, and constant lookups across word boundaries. They also
+compare reached and skipped bounds checks.
 Runtime range cases verify changing bounds, descending order, and reached
 and skipped bounds and length checks.
 Measurement tests check basis-state outcomes, including descending ranges,
