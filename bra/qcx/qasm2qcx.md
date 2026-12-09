@@ -402,8 +402,8 @@ positive compile-time integer in the scope visible before the declaration.
 initializer can be a bit-string literal of exactly `N` bits or the name of
 a visible `bit[N]` or `const bit[N]` register. A static range or index set
 can select exactly `N` bits from a visible mutable or constant register.
-Runtime index sets also support mutable and constant registers. Direct
-runtime ranges can select exactly `N` bits from a visible mutable register.
+Runtime index sets and direct runtime ranges can also select exactly `N`
+bits from visible mutable and constant registers.
 Measuring a named `qubit[N]` register or a static selection of `N` qubits also
 initializes a local `bit[N]`.
 The converter validates the width and initializer types even in a loop body
@@ -543,7 +543,7 @@ for int i in [0:2] {
 // total is 322 and MASK still holds "1001".
 ```
 
-Direct runtime range initializers from mutable bit registers use the existing
+Direct runtime range initializers from mutable or constant bit registers use the existing
 [whole-register range assignment rules](#whole-register-assignments-from-runtime-range-expressions).
 Both bounds are required. Bounds and steps can use supported `INT` and `UINT`
 expressions, including enclosing loop iterators. When execution reaches the
@@ -566,6 +566,18 @@ int total = 0;
     total = int(uint[2](saved));
 }
 // total is 1.
+```
+
+```qasm
+OPENQASM 3.0;
+const bit[4] MASK = "1001";
+int total = 0;
+for int i in [1:3] {
+    bit[2] saved = MASK[-i:-1:-i - 1];
+    total = total * 10 + int(uint[2](saved));
+    saved = "00";
+}
+// total is 102 and MASK still holds "1001".
 ```
 
 #### Register measurement initializers
@@ -615,8 +627,8 @@ x q[0];
 // total is 16.
 ```
 
-Runtime ranges from constant registers, computed range expressions, and
-runtime qubit selectors remain outside the local `bit[N]` initializer subset.
+Computed expressions over runtime ranges and runtime qubit selectors remain
+outside the local `bit[N]` initializer subset.
 
 ### Switch statements
 
@@ -12341,8 +12353,8 @@ registers. Static selection cases verify descending and reordered copies,
 including repeated indices. Runtime index-set cases verify changing indices,
 mutable source updates, and constant lookups across word boundaries. They also
 compare reached and skipped bounds checks.
-Runtime range cases verify changing bounds, descending order, and reached
-and skipped bounds and length checks.
+Runtime range cases verify changing bounds, descending order across a constant
+register's word boundary, and reached and skipped bounds and length checks.
 Measurement tests check basis-state outcomes, including descending ranges,
 reordered index sets, and fresh measurements on repeated visits. They compare
 complex amplitudes to verify that bypassed declarations preserve single-qubit
