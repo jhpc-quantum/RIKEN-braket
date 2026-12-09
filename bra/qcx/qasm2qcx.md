@@ -195,6 +195,8 @@ The converter currently covers:
   actual runtime selection lengths;
 - scalar `bool` variables and constants, Boolean literals, expression
   assignments, and [initialized block-local `bool` declarations](#block-local-booleans);
+- [initialized block-local `uint` declarations](#block-local-unsigned-integers),
+  including explicitly sized `uint[N]` values;
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -311,6 +313,34 @@ explicit initializers for its local declarations. Each initializer runs when
 execution reaches the declaration, including on repeated visits. A `break`
 or `continue` inside an anonymous block targets the nearest enclosing loop
 and skips any initializer it bypasses.
+
+### Block-local unsigned integers
+
+Mutable scalar `uint` and `uint[N]` locals are supported in `if` and `else`
+bodies, `switch` arms, anonymous blocks, and supported loops. They require
+explicit initializers. The initializer and width expression resolve names
+before the new binding is introduced, so they can refer to an enclosing
+variable with the same name. The enclosing binding becomes visible again
+after the block ends.
+
+```qasm
+OPENQASM 3.0;
+uint[4] value = 15;
+uint[4] result = 0;
+{
+    uint[4] value = value + 2;
+    result = value;
+}
+// result is 1 and the outer value is still 15.
+```
+
+Each local has one QCX `UINT` slot. The initializer runs whenever execution
+reaches the declaration, including on repeated loop visits; control flow that
+bypasses the declaration also skips its initializer and any runtime checks.
+The existing [unsigned integer rules](#unsigned-integers) govern widths,
+conversions, and normalization. Explicit widths must be supported compile-time
+values, even in a loop body that does not execute. Local unsigned declarations
+without initializers and block-local unsigned arrays remain unsupported.
 
 ### Block-local Booleans
 
@@ -12384,7 +12414,7 @@ cases cover capture-before-initialization order, shadowing, and initializer
 errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
-restoration, and initializer timing for local integers, Booleans, scalar
+restoration, and initializer timing for local signed and unsigned integers, Booleans, scalar
 bits, and bit registers. It covers copied bit values, reached and bypassed
 index checks, repeated visits, switch arms, and transfers in nested loops.
 Bit-register tests exercise singleton registers and verify that every bit is

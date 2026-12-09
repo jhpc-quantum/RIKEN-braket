@@ -12707,10 +12707,15 @@ class RuntimeRangePopcountPairIntegrationTests(unittest.TestCase):
                 self.assert_clean(self.converter(self.prefix + wrapper.format(body)))
         for value in ('later[outer:stop] & C[bound:stop]', 'flags[outer:stop] ^ LATER[bound:stop]',
                       'flags[outer:condition:stop] | C[bound:stop]', 'flags[outer:stop] & C[bound:real:stop]',
-                      'a[outer:stop] & C[bound:stop]', 'rotl(~(((flags[outer:stop] << 1) ^ C[bound:stop]) << bound), 1)'):
+                      ):
             with self.subTest(value=value), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }} '
                     'bit[8] later; const bit[8] LATER="10101010";')
+        for value in ('a[outer:stop] & C[bound:stop]',
+                      'rotl(~(((flags[outer:stop] << 1) ^ C[bound:stop]) << bound), 1)'):
+            with self.subTest(value=value):
+                self.assert_clean(self.converter(
+                    self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }}'))
 
     def test_measurement_feedback_and_broadcast_capture_both_ranges_once(self):
         c = self.converter('include "stdgates.inc"; qubit[2] q; bit[2] measured; const bit[2] MASK="01"; '
@@ -12764,11 +12769,14 @@ class RuntimeRangePopcountBitwiseIntegrationTests(unittest.TestCase):
             with self.subTest(wrapper=wrapper):
                 self.assert_clean(self.converter(self.prefix + wrapper.format(body)))
         for value in ('flags[outer:stop] & later', 'LATER ^ flags[outer:stop]',
-                      'flags[outer:stop] & (C << condition)', 'rotl(C) | flags[outer:stop]',
-                      '(flags[outer:stop] & C[outer:stop]) ^ C', '(~(flags[outer:stop] << step)) & C'):
+                      'flags[outer:stop] & (C << condition)', 'rotl(C) | flags[outer:stop]'):
             with self.subTest(value=value), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }} '
                     'bit[8] later; const bit[8] LATER="10101010";')
+        for value in ('(flags[outer:stop] & C[outer:stop]) ^ C', '(~(flags[outer:stop] << step)) & C'):
+            with self.subTest(value=value):
+                self.assert_clean(self.converter(
+                    self.prefix + f'for int outer in [1:0] {{ uint out=popcount({value}); }}'))
 
     def test_measurement_feedback_and_broadcast_capture_operands_once(self):
         c = self.converter('include "stdgates.inc"; qubit[2] q; bit[2] measured; bit[2] mask="01"; '
@@ -12833,11 +12841,12 @@ class RuntimeRangePopcountMixedOperationIntegrationTests(unittest.TestCase):
             'while (false) { result=popcount(rotl(flags[start:stop] << step, bound/0)); } '
             'for int outer in [1:0] { result=popcount(rotr(wide[outer:0:999], uint(-1)) >> (step/0)); }'))
         for value in ('rotl(flags[outer:stop] << step, real)', 'rotl(flags[outer:stop] << condition, bound)',
-                      'rotl(later[outer:stop] << step, bound)', 'rotl(C[outer:stop] << step, LATER)',
-                      'rotl(((flags[outer:stop] << 1) ^ "1111") << step, bound)'):
+                      'rotl(later[outer:stop] << step, bound)', 'rotl(C[outer:stop] << step, LATER)'):
             with self.subTest(value=value), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + f'for int outer in [1:0] {{ uint result=popcount({value}); }} '
                     'bit[8] later; const int LATER=3;')
+        self.assert_clean(self.converter(self.prefix + 'for int outer in [1:0] '
+            '{ uint result=popcount(rotl(((flags[outer:stop] << 1) ^ "1111") << step, bound)); }'))
 
     def test_measurement_feedback_and_broadcast_capture_distances_once(self):
         c = self.converter('include "stdgates.inc"; qubit[2] q; bit[2] measured; int start=0; int stop=1; '
@@ -36870,6 +36879,60 @@ class BooleanStorageTests(unittest.TestCase):
             with self.subTest(source=source):
                 with self.assertRaises(qasm2qcx.DuplicateIdentifierException):
                     convert('OPENQASM 3.0; ' + source)
+
+
+class BlockLocalUintTests(unittest.TestCase):
+    def test_narrow_local_width_and_initializer_use_enclosing_bindings(self):
+        lines = convert('''OPENQASM 3.0; const int N = 4; uint[4] value = 15;
+            { uint[N] N = value + 1; value = N; }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} UINT', lines)
+        initialize, = [i for i, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+        self.assertEqual(lines[initialize + 1], f'LET {local} &= 15')
+        self.assertEqual(lines[-2:], [f'LET VALUE31 := {local}', 'LET VALUE31 &= 15'])
+
+    def test_local_uint_width_and_initializer_validation(self):
+        cases = (
+            ('{ uint value; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('int width = 4; { uint[width] value = 1; }', qasm2qcx.InvalidDeclarationException),
+            ('{ uint[1000] value = 1; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('{ uint value = 1.5; }', qasm2qcx.NoImplicitCastException),
+        )
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_loop_initializers_run_after_transfers_and_are_masked(self):
+        for stop in ('2', 'last'):
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; const int N = 4; int last = 2;
+                    for int i in [0:{stop}] {{
+                        if (i == 0) {{ continue; }}
+                        if (i == 2) {{ break; }}
+                        uint[N] N = i;
+                        N += 1;
+                    }}''')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                writes = [i for i, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+                self.assertEqual(len(writes), 6 if stop == '2' else 2)
+                for write in writes:
+                    self.assertEqual(lines[write + 1], f'LET {local} &= 15')
+                    self.assertTrue(any(line.startswith('JUMP QASM2QCX_LOOP_0_NEXT')
+                                        for line in lines[:write]))
+
+    def test_empty_loop_validates_uint_width_and_initializer(self):
+        prefix = 'OPENQASM 3.0; const int N = 4; for int outer in [1:0] { '
+        lines = convert(prefix + 'while (false) { uint[N] value = 3; } }')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} UINT', lines)
+        self.assertFalse(any(line.startswith(f'LET {local}') for line in lines))
+        for declaration, error in (
+                ('uint[outer] value = 1;', qasm2qcx.InvalidDeclarationException),
+                ('uint[1000] value = 1;', qasm2qcx.UnsupportedOpenQASMError),
+                ('uint[4] value = missing;', qasm2qcx.NoVariableNameException),
+                ('uint[4] value = 1.5;', qasm2qcx.NoImplicitCastException)):
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + declaration + ' }')
 
 
 class BlockLocalBoolTests(unittest.TestCase):

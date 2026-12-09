@@ -600,6 +600,29 @@ def check_runtime_range_bitwise_initializers(bra):
             raise RuntimeError(f'Reached bitwise initializer did not reject a {description}: {result}')
 
 
+def check_unsigned_locals(bra):
+    prefix = '''OPENQASM 3.0; const int WIDTH = 4; uint[4] outer = 15;
+        int r = 0; int x = 0; int last = 4;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            uint[WIDTH] outer = outer + i;
+            r = r * 10 + int(outer);
+            outer = 14;
+        }}
+        x = int(outer);''', ['12', '15'])
+
+    source = '''OPENQASM 3.0; float source_value = -1.0; int r = 7; int x = 1;
+        if (REACHED) { uint[4] value = uint[4](source_value); r = int(value); }'''
+    check_output(bra, source.replace('REACHED', 'false'), ['7', '1'])
+    result = run(bra, source.replace('REACHED', 'true'))
+    if result.returncode == 0 or 'REAL to UINT conversion out of range' not in result.stderr or result.stdout:
+        raise RuntimeError(f'Reached local UINT conversion did not report its range error: {result}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -641,6 +664,7 @@ def main():
 
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
+    check_unsigned_locals(bra)
     check_bit_locals(bra)
     check_measurement_locals(bra)
     check_bit_register_locals(bra)
