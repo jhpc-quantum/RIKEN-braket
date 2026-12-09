@@ -1023,8 +1023,6 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             raise UnsupportedOpenQASMError(
                                 'block-local bit register requires a bit-string, register copy, '
                                 'supported runtime range expression, or measurement initializer')
-                        if isinstance(initializer, ast.BinaryExpression) and loop is not None:
-                            raise UnsupportedOpenQASMError('block-local binary bit-register initializer in a loop')
                         self.visit(child.type.size)
                     elif not (isinstance(initializer, ast.Expression)
                               or (isinstance(child.type, ast.BitType)
@@ -7234,7 +7232,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 initializer = child.init_expression
                 if (isinstance(child.type, ast.BitType) and child.type.size is not None
                         and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
-                                                     ast.QuantumMeasurement, ast.UnaryExpression))):
+                                                     ast.QuantumMeasurement, ast.UnaryExpression,
+                                                     ast.BinaryExpression))):
                     if not self.__loop_bound_names(child.type.size).isdisjoint(iterators):
                         raise InvalidDeclarationException('Bit register width cannot depend on a for-loop iterator')
                     self.__discover_local_bit_register(child.identifier.name, child.type, initializer, iterators)
@@ -7565,8 +7564,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return  # The loop body validator checks the controller and each arm.
         if (isinstance(node, ast.ClassicalDeclaration) and node.identifier.name in self.__local_types
                 and isinstance(node.type, ast.BitType) and node.type.size is not None
-                and isinstance(node.init_expression, ast.UnaryExpression)):
-            # Local register discovery validates the runtime range in declaration scope.
+                and isinstance(node.init_expression, (ast.UnaryExpression, ast.BinaryExpression))):
+            # Local register discovery validates the runtime range expression in declaration scope.
             return
         if isinstance(node, ast.ForInLoop):
             if (self.__runtime_array_slice_loop_info(node.set_declaration, node.type, iterators) is None
