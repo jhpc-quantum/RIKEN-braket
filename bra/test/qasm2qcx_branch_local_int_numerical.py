@@ -452,6 +452,27 @@ def check_constant_bit_register_copy_initializers(bra):
         x = x * 100 + int(uint[3](MASK)) * 10 + int(uint[1](ONE));''', ['616161', '361'])
 
 
+def check_static_constant_bit_selection_initializers(bra):
+    prefix = '''OPENQASM 3.0; const bit[4] MASK = "1000"; const int TOP = 3;
+        int r = 0; int x = 0; int last = 4;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            bit[3] reordered = MASK[{{-1, 0, TOP}}];
+            bit[1] single = MASK[TOP:TOP];
+            bit[3] MASK = MASK[TOP:-1:1];
+            r = r * 100 + int(uint[3](MASK)) * 10 + int(uint[3](reordered));
+            if (single == "1") {{ x += 1; }}
+            MASK = "111";
+            reordered = "000";
+            single[0] = false;
+        }}
+        x = x * 10 + int(uint[4](MASK));''', ['151515', '38'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -503,6 +524,7 @@ def main():
     check_register_measurement_initializers(bra)
     check_static_qubit_selection_measurement_initializers(bra)
     check_constant_bit_register_copy_initializers(bra)
+    check_static_constant_bit_selection_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 
