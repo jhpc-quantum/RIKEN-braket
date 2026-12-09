@@ -37597,14 +37597,69 @@ class LoopLocalBitRegisterTests(unittest.TestCase):
         cases = (
             ('bit[1] saved = MASK[0:1];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = MASK[{3}];', qasm2qcx.InvalidBitOperandException),
-            ('bit[1] saved = MASK[{index}];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = MASK[index:index];', qasm2qcx.UnsupportedOpenQASMError),
             ('bit[1] saved = MASK[outer:outer];', qasm2qcx.UnsupportedOpenQASMError),
-            ('for int TOP in [0:1] { bit[1] saved = MASK[{TOP}]; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('for int TOP in [0:1] { bit[1] saved = MASK[TOP:TOP]; }', qasm2qcx.UnsupportedOpenQASMError),
             ('for int MASK in [0:1] { bit[1] saved = MASK[{TOP}]; }', qasm2qcx.InvalidBitOperandException),
         )
         for body, error in cases:
             with self.subTest(body=body), self.assertRaises(error):
                 convert(prefix + 'while (false) { ' + body + ' } }')
+
+
+    def test_runtime_constant_index_sets_keep_checks_and_lookups_after_loop_transfers(self):
+        cases = (
+            ('2', [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('last', ['QASM2QCX_LOOP_0_NEXT']),
+        )
+        for stop, continue_labels in cases:
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; const bit[3] MASK = "100"; int last = 2;
+                    for int item in [0:{stop}] {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        bit[2] saved = MASK[{{item - 1, 3}}];
+                    }}''')
+                slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                _, local, _, width = slot.split()
+                self.assertEqual(width, '2')
+                self.assertEqual(sum(line.startswith(f'LET {local}:') for line in lines), 2 * len(continue_labels))
+                before = lines.index(slot) + 1
+                for label in continue_labels:
+                    advance = lines.index(f'@{label}')
+                    body = lines[before:advance]
+                    checks = [i for i, line in enumerate(body) if line.startswith('ASSERT ')]
+                    lookups = [i for i, line in enumerate(body) if ' >>= ' in line]
+                    self.assertEqual(len(checks), 4)
+                    self.assertEqual(len(lookups), 2)
+                    self.assertIn(f'JUMP {label}', body[:checks[0]])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', body[:checks[0]])
+                    self.assertLess(checks[-1], lookups[0])
+                    self.assertLess(lookups[-1], len(body) - 2)
+                    self.assertTrue(all(line.startswith(f'LET {local}:{i} := ')
+                                        for i, line in enumerate(body[-2:])))
+                    before = advance + 1
+
+    def test_empty_loops_validate_runtime_constant_index_sets_without_checking_values(self):
+        prefix = '''OPENQASM 3.0; const bit[3] MASK = "100"; const int TOP = 2; int index = 0;
+            for int outer in [1:0] { '''
+        lines = convert(prefix + '''while (false) {
+            bit[2] saved = MASK[{outer, 3}]; bit[1] single = MASK[{index}];
+            for int TOP in [0:1] { bit[1] selected = MASK[{TOP}]; }
+        } }''')
+        slots = [line.split()[2:] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(slots, [['INT', '2'], ['INT'], ['INT']])
+        self.assertFalse(any(line.startswith(('ASSERT ', 'LET QASM2QCX_LOCAL_')) for line in lines))
+
+        cases = (
+            ('bit[1] saved = MASK[{outer, index}];', qasm2qcx.InvalidBitOperandException),
+            ('bit[2] saved = MASK[{outer, false}];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[2] saved = MASK[{outer, missing}];', qasm2qcx.NoVariableNameException),
+            ('bit[1] saved = missing[{outer}];', qasm2qcx.NoVariableNameException),
+        )
+        for body, error in cases:
+            with self.subTest(body=body), self.assertRaises(error):
+                convert(prefix + body + '}')
 
 
 class BlockLocalMeasurementTests(unittest.TestCase):
