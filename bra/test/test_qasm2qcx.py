@@ -37136,14 +37136,13 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             f'LET {single} := 1'])
 
     def test_static_constant_register_initializers_validate_indices_and_width(self):
-        prefix = 'OPENQASM 3.0; const bit[4] MASK = "1000"; int index = 0; '
+        prefix = 'OPENQASM 3.0; const bit[4] MASK = "1000"; '
         cases = (
             ('bit[1] saved = MASK[0];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = MASK[0:1];', qasm2qcx.InvalidBitOperandException),
             ('bit[3] saved = MASK[{2, 0}];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = MASK[{-5}];', qasm2qcx.InvalidBitOperandException),
             ('bit[2] saved = MASK[3:4];', qasm2qcx.InvalidBitOperandException),
-            ('bit[2] saved = MASK[index:1];', qasm2qcx.UnsupportedOpenQASMError),
         )
         for declaration, error in cases:
             with self.subTest(declaration=declaration), self.assertRaises(error):
@@ -37249,13 +37248,45 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('bit[1] saved = flags[first:invalid:2];', qasm2qcx.UnsupportedOpenQASMError),
             ('bit[1] saved = flags[first:missing];', qasm2qcx.NoVariableNameException),
             ('bit[1] saved = flags[first:];', qasm2qcx.InvalidBitOperandException),
-            ('bit[1] saved = fixed[first:2];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = fixed[first:invalid];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = fixed[first:missing:2];', qasm2qcx.NoVariableNameException),
+            ('bit[1] saved = fixed[first:];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = ~flags[first:2];', qasm2qcx.UnsupportedOpenQASMError),
             (f'bit[{oversized}] saved = flags[first:2];', qasm2qcx.InvalidBitOperandException),
         )
         for declaration, error in cases:
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 convert(prefix + 'if (false) { ' + declaration + ' }')
+
+    def test_runtime_constant_range_initializers_check_length_before_writing_local_storage(self):
+        source_width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH + 1
+        bits = '1' + '0' * (source_width - 1)
+        lines = convert(f'''OPENQASM 3.0; const bit[{source_width}] MASK = "{bits}";
+            int first = -1; int stride = -1; int last = -2;
+            if (false) {{ bit[2] MASK = MASK[first:stride:last]; }}''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        table, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_CONST_BITS_')]
+        start, end = lines.index('@QASM2QCX_IF_0'), lines.index('@QASM2QCX_END_IF_0')
+        self.assertIn(f'VAR {local} INT 2', lines[:start])
+        self.assertFalse(any(line.startswith(('ASSERT ', f'LET {table}:', f'LET {local}:')) for line in lines[:start]))
+        body = lines[start + 1:end]
+        lookup, = [i for i, line in enumerate(body) if f' := {table}:QASM2QCX_INT_' in line]
+        check, = [i for i, line in enumerate(body) if re.fullmatch(r'ASSERT QASM2QCX_INT_\d+ == 2', line)]
+        write, = [i for i, line in enumerate(body) if line.startswith(f'LET {local}:')]
+        bounds = [i for i, line in enumerate(body) if line.startswith('ASSERT ') and i != check]
+        self.assertLess(max(bounds), lookup)
+        self.assertLess(lookup, check)
+        self.assertLess(check, write)
+
+    def test_runtime_constant_range_initializes_singleton_register(self):
+        lines = convert('''OPENQASM 3.0; const bit[2] MASK = "10"; int index = -1; int total = 0;
+            { bit[1] saved = MASK[index:index]; if (saved == "1") { total += 1; } }''')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} INT', lines)
+        self.assertIn(rf'JUMPIF QASM2QCX_END_IF_0 {local} \= 1', lines)
+        check, = [i for i, line in enumerate(lines) if re.fullmatch(r'ASSERT QASM2QCX_INT_\d+ == 1', line)]
+        write, = [i for i, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+        self.assertLess(check, write)
 
 
 class LoopLocalBitRegisterTests(unittest.TestCase):
@@ -37585,7 +37616,7 @@ class LoopLocalBitRegisterTests(unittest.TestCase):
         self.assertEqual(lines[start:advance], writes)
 
     def test_empty_loops_validate_static_constant_register_selections(self):
-        prefix = '''OPENQASM 3.0; const bit[3] MASK = "100"; const int TOP = 2; int index = 0;
+        prefix = '''OPENQASM 3.0; const bit[3] MASK = "100"; const int TOP = 2;
             for int outer in [1:0] { '''
         lines = convert(prefix + '''while (false) {
             bit[2] saved = MASK[TOP:-1:1]; bit[1] single = MASK[{-1}];
@@ -37597,9 +37628,6 @@ class LoopLocalBitRegisterTests(unittest.TestCase):
         cases = (
             ('bit[1] saved = MASK[0:1];', qasm2qcx.InvalidBitOperandException),
             ('bit[1] saved = MASK[{3}];', qasm2qcx.InvalidBitOperandException),
-            ('bit[1] saved = MASK[index:index];', qasm2qcx.UnsupportedOpenQASMError),
-            ('bit[1] saved = MASK[outer:outer];', qasm2qcx.UnsupportedOpenQASMError),
-            ('for int TOP in [0:1] { bit[1] saved = MASK[TOP:TOP]; }', qasm2qcx.UnsupportedOpenQASMError),
             ('for int MASK in [0:1] { bit[1] saved = MASK[{TOP}]; }', qasm2qcx.InvalidBitOperandException),
         )
         for body, error in cases:
@@ -37656,6 +37684,61 @@ class LoopLocalBitRegisterTests(unittest.TestCase):
             ('bit[2] saved = MASK[{outer, false}];', qasm2qcx.UnsupportedOpenQASMError),
             ('bit[2] saved = MASK[{outer, missing}];', qasm2qcx.NoVariableNameException),
             ('bit[1] saved = missing[{outer}];', qasm2qcx.NoVariableNameException),
+        )
+        for body, error in cases:
+            with self.subTest(body=body), self.assertRaises(error):
+                convert(prefix + body + '}')
+
+
+    def test_runtime_constant_ranges_keep_checks_and_writes_after_loop_transfers(self):
+        cases = (
+            ('2', [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('last', ['QASM2QCX_LOOP_0_NEXT']),
+        )
+        for stop, continue_labels in cases:
+            with self.subTest(stop=stop):
+                lines = convert(f'''OPENQASM 3.0; const bit[3] MASK = "100"; int last = 2;
+                    for int item in [0:{stop}] {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        bit[2] saved = MASK[-1:-item:-2];
+                    }}''')
+                slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                _, local, _, width = slot.split()
+                self.assertEqual(width, '2')
+                self.assertEqual(sum(line.startswith(f'LET {local}:') for line in lines), len(continue_labels))
+                before = lines.index(slot) + 1
+                for label in continue_labels:
+                    advance = lines.index(f'@{label}')
+                    body = lines[before:advance]
+                    first_check = next(i for i, line in enumerate(body) if line.startswith('ASSERT '))
+                    length_check, = [i for i, line in enumerate(body)
+                                     if re.fullmatch(r'ASSERT QASM2QCX_INT_\d+ == 2', line)]
+                    lookup, = [i for i, line in enumerate(body) if ' >>= ' in line]
+                    write, = [i for i, line in enumerate(body) if line.startswith(f'LET {local}:')]
+                    self.assertIn(f'JUMP {label}', body[:first_check])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', body[:first_check])
+                    self.assertTrue(first_check < lookup < length_check < write)
+                    before = advance + 1
+
+    def test_empty_loops_validate_runtime_constant_ranges_without_evaluating_selectors(self):
+        prefix = '''OPENQASM 3.0; const bit[3] MASK = "100"; const int TOP = 2; int index = 0;
+            for int outer in [1:0] { '''
+        lines = convert(prefix + '''while (false) {
+            bit[2] saved = MASK[outer:0:9]; bit[1] single = MASK[index:index];
+            for int TOP in [0:1] { bit[1] selected = MASK[TOP:TOP]; }
+        } }''')
+        slots = [line.split()[2:] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(slots, [['INT', '2'], ['INT'], ['INT']])
+        self.assertFalse(any(line.startswith(('ASSERT ', 'LET QASM2QCX_LOCAL_', 'VAR QASM2QCX_CONST_BITS_'))
+                             for line in lines))
+
+        cases = (
+            ('bit[2] saved = MASK[outer:false:2];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = MASK[outer:missing];', qasm2qcx.NoVariableNameException),
+            ('bit[1] saved = MASK[outer:];', qasm2qcx.InvalidBitOperandException),
+            ('bit[1] saved = missing[outer:2];', qasm2qcx.NoVariableNameException),
+            ('for int MASK in [0:1] { bit[1] saved = MASK[outer:2]; }', qasm2qcx.InvalidBitOperandException),
         )
         for body, error in cases:
             with self.subTest(body=body), self.assertRaises(error):

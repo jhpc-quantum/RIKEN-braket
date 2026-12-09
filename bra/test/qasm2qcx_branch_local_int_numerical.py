@@ -503,6 +503,38 @@ def check_runtime_constant_bit_set_initializers(bra):
             raise RuntimeError(f'Reached constant index-set initializer did not report an invalid index: {result}')
 
 
+def check_runtime_constant_bit_range_initializers(bra):
+    word_width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+    bits = '101' + '0' * (word_width - 3) + '1'
+    prefix = f'''OPENQASM 3.0; const bit[{word_width + 1}] MASK = "{bits}";
+        int r = 0; int x = 0; int last = 4; int stride = -1;'''
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i = -1; while (i < last)', 'i += 1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i == 0) {{ continue; }}
+            if (i == 4) {{ break; }}
+            int first = -i;
+            bit[1] single = MASK[first:first];
+            bit[2] MASK = MASK[first:stride:first - 1];
+            r = r * 10 + int(uint[2](MASK));
+            if (single == "1") {{ x += 1; }}
+            MASK = "00";
+            single[0] = false;
+        }}
+        x = x * 100 + int(MASK[0]) * 10 + int(MASK[-1]);''', ['121', '211'])
+
+    for stride, last, description in ((1, 3, 'out-of-bounds range'), (1, 0, 'too-short range'),
+                                      (1, 2, 'too-long range'), (0, 1, 'zero step')):
+        source = f'''OPENQASM 3.0; const bit[3] MASK = "101";
+            int stride = {stride}; int last = {last}; int r = 7; int x = 1;
+            if (REACHED) {{ bit[2] saved = MASK[0:stride:last]; r = int(uint[2](saved)); }}'''
+        check_output(bra, source.replace('REACHED', 'false'), ['7', '1'])
+        result = run(bra, source.replace('REACHED', 'true'))
+        if result.returncode == 0 or 'assertion_error' not in result.stderr or result.stdout:
+            raise RuntimeError(f'Reached constant range initializer did not reject a {description}: {result}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bra', type=pathlib.Path, required=True)
@@ -556,6 +588,7 @@ def main():
     check_constant_bit_register_copy_initializers(bra)
     check_static_constant_bit_selection_initializers(bra)
     check_runtime_constant_bit_set_initializers(bra)
+    check_runtime_constant_bit_range_initializers(bra)
     print('Block-local declaration and measurement checks passed')
 
 
