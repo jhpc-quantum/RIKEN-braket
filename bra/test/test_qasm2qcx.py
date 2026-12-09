@@ -37784,6 +37784,61 @@ class LoopLocalBitRegisterTests(unittest.TestCase):
                 convert(prefix + body + '}')
 
 
+    def test_runtime_range_complements_follow_loop_transfers(self):
+        cases = (
+            ('2', 'flags', [f'QASM2QCX_LOOP_0_NEXT_{i}' for i in range(3)]),
+            ('last', 'MASK', ['QASM2QCX_LOOP_0_NEXT']),
+        )
+        for stop, source, continue_labels in cases:
+            with self.subTest(stop=stop, source=source):
+                lines = convert(f'''OPENQASM 3.0; bit[3] flags = "100"; const bit[3] MASK = "100";
+                    int last = 2;
+                    for int item in [0:{stop}] {{
+                        if (item == 0) {{ continue; }}
+                        if (item == 2) {{ break; }}
+                        bit[2] saved = ~{source}[-1:-item:-2];
+                    }}''')
+                slot, = [line for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                _, local, _, width = slot.split()
+                self.assertEqual(width, '2')
+                self.assertEqual(sum(line.startswith(f'LET {local}:') for line in lines), len(continue_labels))
+                before = lines.index(slot) + 1
+                for label in continue_labels:
+                    advance = lines.index(f'@{label}')
+                    body = lines[before:advance]
+                    first_check = next(i for i, line in enumerate(body) if line.startswith('ASSERT '))
+                    length_check, = [i for i, line in enumerate(body)
+                                     if re.fullmatch(r'ASSERT QASM2QCX_INT_\d+ == 2', line)]
+                    complement, = [i for i, line in enumerate(body) if line.endswith(' ^= 1')]
+                    write, = [i for i, line in enumerate(body) if line.startswith(f'LET {local}:')]
+                    self.assertIn(f'JUMP {label}', body[:first_check])
+                    self.assertIn('JUMP QASM2QCX_LOOP_0_END', body[:first_check])
+                    self.assertTrue(first_check < complement < length_check < write)
+                    before = advance + 1
+
+    def test_empty_loops_validate_runtime_range_complements_without_evaluating_selectors(self):
+        prefix = '''OPENQASM 3.0; const bit[3] MASK = "100"; bit[3] flags = "100";
+            for int outer in [1:0] { '''
+        lines = convert(prefix + '''while (false) {
+            bit[2] saved = ~MASK[outer:0:9]; bit[1] single = ~flags[outer:outer];
+        } }''')
+        slots = [line.split()[2:] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(slots, [['INT', '2'], ['INT']])
+        self.assertFalse(any(line.startswith(('ASSERT ', 'LET QASM2QCX_LOCAL_')) or line.endswith(' ^= 1')
+                             for line in lines))
+
+        cases = (
+            ('bit[2] saved = ~MASK[outer:false:2];', qasm2qcx.UnsupportedOpenQASMError),
+            ('bit[1] saved = ~flags[outer:missing];', qasm2qcx.NoVariableNameException),
+            ('bit[1] saved = ~missing[outer:2];', qasm2qcx.NoVariableNameException),
+            ('bit[2] saved = ~MASK[0:1];', qasm2qcx.UnsupportedOpenQASMError),
+            ('for int MASK in [0:1] { bit[1] saved = ~MASK[outer:2]; }', qasm2qcx.InvalidBitOperandException),
+        )
+        for body, error in cases:
+            with self.subTest(body=body), self.assertRaises(error):
+                convert(prefix + body + '}')
+
+
 class BlockLocalMeasurementTests(unittest.TestCase):
     def test_branch_measurement_copies_the_outcome_to_the_shadowing_bit(self):
         lines = convert('''OPENQASM 3.0; qubit q; bit outcome = 0; int result = 0;
