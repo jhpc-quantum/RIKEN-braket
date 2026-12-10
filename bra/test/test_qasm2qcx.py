@@ -26145,7 +26145,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         self.assertNotIn(id(loop.while_condition.lhs), resolution.references)
         self.assertNotIn(id(after_loop.rvalue), resolution.references)
 
-    def test_while_locals_require_an_initializer_and_disallow_duplicates(self):
+    def test_while_locals_allow_no_initializer_and_disallow_duplicates(self):
         for statement in ('int local;', 'if (false) { int local; }',
                           'switch (0) { case 0 {} default { int local; } }'):
             with self.subTest(statement=statement):
@@ -26202,7 +26202,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         for reference in (value.init_expression, shadow.init_expression.lhs, after_if.rvalue, after_loop.rvalue):
             self.assertNotIn(id(reference), resolution.references)
 
-    def test_range_body_rejects_iterator_redeclaration_and_missing_local_initializer(self):
+    def test_range_body_rejects_iterator_redeclaration_and_allows_uninitialized_locals(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
             self.resolve('int stop = 1; for int i in [0:stop] { int i = 0; }')
         for body in ('int local;', 'if (true) { int local; }'):
@@ -26253,7 +26253,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
                 self.assertIs(resolution.references[id(shadow.init_expression.rhs)], local)
                 self.assertIs(resolution.references[id(assignment.rvalue)], shadow)
 
-    def test_whole_bit_register_body_rejects_iterator_redeclaration_and_missing_initializer(self):
+    def test_whole_bit_register_body_rejects_iterator_redeclaration_and_allows_uninitialized_locals(self):
         prefix = 'bit[2] flags = "01"; for bit item in flags '
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier item '):
             self.resolve(prefix + '{ int item = 0; }')
@@ -26288,7 +26288,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
                     qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
                 self.resolve(f'int first = 0; array[int, 2] values; for int i in {source} {{ int i = 0; }}')
 
-    def test_set_body_local_cannot_redeclare_iterator_and_requires_an_initializer(self):
+    def test_set_body_local_cannot_redeclare_iterator_and_allows_no_initializer(self):
         for elements in ('{1, 1}', '{last, last}'):
             with self.subTest(elements=elements):
                 with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
@@ -26382,7 +26382,7 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
                 convert(f'OPENQASM 3.0; {prefix} if (true) {{ int {name}; }}')
         convert('OPENQASM 3.0; if (true) { int x; }')
 
-    def test_local_declarations_in_loop_bodies_are_rejected(self):
+    def test_unsupported_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
                 'for int i in [0:1] { int[32] local; }',
                 'array[float, 2] values = {0.0, 1.0}; '
@@ -34779,7 +34779,7 @@ class SharedLoopInfrastructureTests(unittest.TestCase):
         self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
 
     def test_shared_validation_rejects_unsupported_false_loop_bodies(self) -> None:
-        for body in ('int[32] local;', 'const int local = 1;', 'qubit[2] local;',
+        for body in ('int[32] local;', 'const int local = 1;', 'qubit local;',
                      'sum += 2 ** true;', 'sum = unsupported_math(1.0);',
                      'negctrl(0) @ x q;', 'while (false) { int[32] local; }',
                      'if (false) { int[32] local; }', 'for int j in [1:0] { int[32] local; }'):
@@ -36990,7 +36990,6 @@ class BlockLocalAngleTests(unittest.TestCase):
                 ('angle[runtime_width] a=pi;', qasm2qcx.InvalidDeclarationException),
                 ('angle[1000] a=pi;', qasm2qcx.InvalidDeclarationException),
                 ('angle[4] a=missing;', qasm2qcx.NoVariableNameException),
-                ('angle[4] a=1;', qasm2qcx.UnsupportedOpenQASMError),
                 ('angle[4] a=1;', qasm2qcx.UnsupportedOpenQASMError)):
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 convert(prefix + declaration + ' }')
@@ -37101,7 +37100,7 @@ class BlockLocalFloatTests(unittest.TestCase):
                                 for line in lines))
         self.assertEqual(sum(line.startswith('EX 0 ') for line in lines), 2)
 
-    def test_rejects_sized_uninitialized_and_invalid_initializers(self):
+    def test_rejects_sized_locals_and_invalid_initializers(self):
         for source, error in (
                 ('{ float[32] x=1.0; }', qasm2qcx.UnsupportedOpenQASMError),
                 ('bit b=1; { float x=b; }', qasm2qcx.NoImplicitCastException),
@@ -37240,7 +37239,7 @@ class BlockLocalBoolTests(unittest.TestCase):
         self.assertIn(f'LET RESULT63 := {default}', lines)
         self.assertEqual(lines[-2:], [f'LET {block} := 0', 'LET RESULT63 += READY31'])
 
-    def test_boolean_locals_require_initializers_and_do_not_escape_their_scope(self):
+    def test_boolean_locals_allow_no_initializer_and_do_not_escape_their_scope(self):
         for source in ('if (true) { bool ready; }', '{ bool ready; }'):
             with self.subTest(source=source):
                 convert('OPENQASM 3.0; ' + source)
@@ -37283,7 +37282,7 @@ class BlockLocalBitTests(unittest.TestCase):
         self.assertIn(rf'JUMPIF QASM2QCX_IF_0 {case} \= 0', lines[case_body:default_body])
         self.assertIn(f'LET {default} := 0', lines[default_body:])
 
-    def test_scalar_bit_locals_follow_block_scope_and_initializer_requirements(self):
+    def test_scalar_bit_locals_follow_block_scope(self):
         cases = (
             ('{ bit saved = 0; } bit result = saved;', qasm2qcx.NoVariableNameException),
             ('{ bit saved = saved; }', qasm2qcx.NoVariableNameException),
