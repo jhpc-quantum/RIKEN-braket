@@ -4369,7 +4369,10 @@ or `a %= (a % b) + 1` therefore read the original target throughout evaluation.
 Evaluated constant `/` and `%` expressions with zero divisors produce
 converter-specific errors, reported by the command-line tool without a Python
 traceback. Skipped operands of constant Boolean expressions are still validated
-without performing the arithmetic. Runtime division and remainder remain deferred
+without performing the arithmetic. A constant declaration cannot reference
+itself in its initializer or type width, including in a skipped operand; a
+local initializer can refer to an already visible enclosing constant of the
+same name. Runtime division and remainder remain deferred
 to QCX; `bra` checks integer zero divisors when the respective instruction executes
 and throws `bra::integer_zero_divisor_error`. Remainder diagnostics identify
 `LET ... %= ...`, rather than a division instruction. The native minimum signed
