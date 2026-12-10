@@ -36883,6 +36883,50 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalAngleTests(unittest.TestCase):
+    def test_width_and_initializer_use_enclosing_binding(self):
+        lines = convert('OPENQASM 3.0; const int width=4; angle[4] a=pi; '
+                        '{ angle[width] width=a; a=width; }')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertIn(f'VAR {local} UINT', lines)
+        self.assertIn(f'LET {local} := A1', lines)
+        self.assertIn(f'LET A1 := {local}', lines)
+
+    def test_shadowing_and_width_conversion(self):
+        lines = convert('OPENQASM 3.0; angle[4] a=pi; angle[4] result=0.0; '
+                        '{ angle[8] a=a; result=a; } result=a;')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertTrue(any(line.endswith(' <<= 4') for line in lines))
+        self.assertTrue(any(line.endswith(' >>= 4') for line in lines))
+        self.assertTrue(any(line.startswith(f'LET {local} := ') for line in lines))
+        result, = [line.split()[1] for line in lines if line.startswith('VAR RESULT')]
+        self.assertIn(f'LET {result} := A1', lines)
+
+    def test_branches_switch_and_gate_parameter(self):
+        lines = convert('OPENQASM 3.1; include "stdgates.inc"; qubit q; int n=1; '
+                        'if (n==0) { angle[4] a=pi; p(a) q; } '
+                        'else { angle a=pi; p(a) q; } '
+                        'switch (n) { case 1 { angle[4] a=pi; } '
+                        'default { angle[4] a=0.0; } }')
+        locals_ = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(locals_), 4)
+        for local in locals_:
+            self.assertIn(f'VAR {local} UINT', lines)
+            self.assertTrue(any(line.startswith(f'LET {local} := ') for line in lines))
+        self.assertTrue(any(line.startswith('R ') or line.startswith('U ') for line in lines))
+
+    def test_rejects_invalid_widths_and_initializers(self):
+        for source, error in (
+                ('int width=4; { angle[width] a=pi; }', qasm2qcx.InvalidDeclarationException),
+                ('{ angle[1000] a=pi; }', qasm2qcx.InvalidDeclarationException),
+                ('{ angle[4] a; }', qasm2qcx.UnsupportedOpenQASMError),
+                ('{ angle[4] a=1; }', qasm2qcx.UnsupportedOpenQASMError),
+                ('{ angle[4] a=missing; }', qasm2qcx.NoVariableNameException),
+                ('{ angle[4] a=pi; } angle[4] result=a;', qasm2qcx.NoVariableNameException)):
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+
 class BlockLocalComplexTests(unittest.TestCase):
     def test_shadowing_reads_outer_value_and_restores_scope(self):
         lines = convert('OPENQASM 3.0; complex z=1.0im; complex result=0; '

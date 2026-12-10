@@ -1017,12 +1017,12 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             and (not isinstance(child.type.base_type, ast.FloatType)
                                  or child.type.base_type.size is not None)):
                         raise UnsupportedOpenQASMError('block-local complex with unsupported component type or size')
-                    if not (isinstance(child.type, (ast.BoolType, ast.BitType, ast.UintType, ast.FloatType, ast.ComplexType))
+                    if not (isinstance(child.type, (ast.BoolType, ast.BitType, ast.UintType, ast.FloatType, ast.ComplexType, ast.AngleType))
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
                         raise UnsupportedOpenQASMError(
                             'unsupported block-local declaration type')
                     initializer = child.init_expression
-                    if isinstance(child.type, ast.UintType):
+                    if isinstance(child.type, (ast.UintType, ast.AngleType)):
                         if child.type.size is not None:
                             self.visit(child.type.size)
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
@@ -1331,7 +1331,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
-        self.__local_types: dict[str, ast.IntType | ast.UintType | ast.FloatType | ast.ComplexType | ast.BoolType | ast.BitType] = {}
+        self.__local_types: dict[str, ast.IntType | ast.UintType | ast.FloatType | ast.ComplexType | ast.AngleType | ast.BoolType | ast.BitType] = {}
         self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
@@ -14559,6 +14559,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     name = self.__capitalize_variable_name(source_name)
                     if name not in self.__uint_variable_types:
                         self.__uint_variable_types[name] = self.__unsigned_integer_type(statement.type)
+                if isinstance(statement.type, ast.AngleType):
+                    name = self.__capitalize_variable_name(source_name)
+                    if name not in self.__angle_variable_types:
+                        self.__angle_variable_types[name] = self.__angle_type(statement.type)
                 if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
                         and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                                    ast.QuantumMeasurement, ast.UnaryExpression,
