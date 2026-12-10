@@ -601,6 +601,10 @@ def check_runtime_range_bitwise_initializers(bra):
 
 
 def check_local_integer_constants(bra):
+    check_output(bra, '''OPENQASM 3.0; const int A=2; const uint B=3;
+        const float C=2.5; const complex D=1.0+2.0im;
+        int r=A+int(B)+int(C)+int(real(D))+int(imag(D)); int x=A;
+        { const int A=A+1; r+=A; }''', ['13', '2'])
     prefix = 'OPENQASM 3.0; const int N=4; int r=0; int x=N; int last=4; '
     for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
                            ('int i=-1; while (i<last)', 'i+=1;')):

@@ -12086,6 +12086,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         variable_type = statement.type
         variable_name = statement.identifier.name
+        # Inspect the full syntax, including operands skipped at evaluation and
+        # widths that a backend does not otherwise enforce. Local shadowing has
+        # already been resolved to distinct identifiers by the scope resolver.
+        if (variable_name in self.__loop_bound_names(variable_type)
+                or (statement.init_expression is not None
+                    and variable_name in self.__loop_bound_names(statement.init_expression))):
+            raise NoVariableNameException(variable_name)
         if variable_name in self.__local_constants:
             if variable_name in self.__const_int_variable_name_values_map:
                 return  # Loop validation and expansion can revisit a declaration.
@@ -12118,8 +12125,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 f'constant type {type(variable_type).__name__}')
         if isinstance(variable_type, ast.UintType):
             self.__const_uint_types[variable_name] = self.__unsigned_integer_type(variable_type)
-        self.__make_constant_variable(variable_name, variable_type)
-
         if statement.init_expression is None:
             raise NoConstantExpressionException
 
@@ -12134,6 +12139,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         and self.__value_type == ValueType.INT
                         and not self.QCX_INT_MIN <= int(self.__value) <= self.QCX_INT_MAX):
                     raise InvalidIntegerArithmeticException('Constant result outside QCX INT range')
+                self.__make_constant_variable(variable_name, variable_type)
                 self.__set_constant_variable(variable_name, variable_type)
 
             case _:

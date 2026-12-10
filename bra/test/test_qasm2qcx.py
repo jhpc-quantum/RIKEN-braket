@@ -36880,6 +36880,68 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class ConstantSelfReferenceTests(unittest.TestCase):
+    def test_direct_and_nested_self_references_are_rejected(self):
+        declarations = (
+            'const int N=N;', 'const int[8] N=N+1;',
+            'const uint N=N;', 'const uint[4] N=N+1;',
+            'const float N=N;', 'const float N=sin(N);',
+            'const complex N=N;', 'const complex N=complex(N);',
+            'const bool N=N;', 'const bit N=N;', 'const bit[2] N=N;',
+            'const angle[4] N=N;', 'const int N=int(N);',
+            'const int N=int(false && bool(N));', 'const int N=int(true || bool(N));')
+        for declaration in declarations:
+            with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; ' + declaration)
+
+    def test_self_references_in_type_widths_are_rejected(self):
+        for declaration in ('const int[N] N=1;', 'const uint[N] N=1;',
+                            'const float[N] N=1.0;', 'const complex[float[N]] N=1.0im;',
+                            'const bit[N] N="1";', 'const angle[N] N=0.0;'):
+            with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; ' + declaration)
+
+    def test_existing_constants_shadowing_and_callee_names(self):
+        lines = convert('OPENQASM 3.0; const int N=2; int result=0; '
+                        '{ const int N=N+1; result=N; } result+=N;')
+        result, = [line.split()[1] for line in lines if line.startswith('VAR RESULT')]
+        self.assertIn(f'LET {result} := 3', lines)
+        self.assertIn(f'LET {result} += 2', lines)
+        convert('OPENQASM 3.0; const float cos=cos(0.0);')
+        for source in ('const int A=B; const int B=1;',
+                       'const int A=int(false && bool(B)); const int B=1;',
+                       'int value=1; const int A=value;',
+                       'if (false) { const int N=N; }'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_nested_shadowing_and_skipped_paths(self):
+        lines = convert('OPENQASM 3.0; const int N=2; int result=0; '
+                        'if (true) { const int N=N+1; '
+                        'while (false) { const int N=N+1; result=N; } '
+                        'result=N; } result+=N;')
+        result, = [line.split()[1] for line in lines if line.startswith('VAR RESULT')]
+        self.assertIn(f'LET {result} := 4', lines)
+        self.assertIn(f'LET {result} := 3', lines)
+        self.assertIn(f'LET {result} += 2', lines)
+        for source in ('if (false) { const int N=N+1; }',
+                       'for int i in [1:0] { const int N=int(true || bool(N)); }',
+                       'while (false) { const int N=int(false && bool(M)); const int M=2; }'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_invalid_constant_does_not_produce_partial_cli_output(self):
+        for declaration in ('const int N=N+1;', 'const float[N] N=1.0;',
+                            'const int N=int(false && bool(N));'):
+            with self.subTest(declaration=declaration):
+                source = 'OPENQASM 3.0; int result=1; ' + declaration
+                with patch('builtins.open', mock_open(read_data=source)), \
+                        patch('builtins.print') as output:
+                    with self.assertRaises(SystemExit):
+                        qasm2qcx.main(['self-reference.qasm'])
+                output.assert_not_called()
+
+
 class BlockLocalConstIntTests(unittest.TestCase):
     def test_nested_shadowing_and_widths_use_constant_values(self):
         lines = convert('OPENQASM 3.0; const int N=2; int result=0; '
