@@ -1033,15 +1033,10 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                                 'block-local bit register requires a bit-string, register copy, '
                                 'supported runtime range expression, or measurement initializer')
                         self.visit(child.type.size)
-                    elif not (isinstance(initializer, ast.Expression)
+                    elif initializer is not None and not (isinstance(initializer, ast.Expression)
                               or (isinstance(child.type, ast.BitType)
                                   and isinstance(initializer, ast.QuantumMeasurement))):
-                        if loop is not None:
-                            raise UnsupportedOpenQASMError(
-                                f'block-local declaration within {loop} requires an initializer expression')
-                        if not isinstance(child.type, ast.IntType):
-                            raise UnsupportedOpenQASMError(
-                                'block-local declaration requires an initializer expression')
+                        raise UnsupportedOpenQASMError('unsupported block-local initializer')
                     # Look up initializer operands before adding the new binding.
                     self.__visit_value(initializer)
                     scope[name] = child
@@ -7247,6 +7242,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     name = self.__capitalize_variable_name(child.identifier.name)
                     if name not in self.__angle_variable_types:
                         self.__angle_variable_types[name] = self.__angle_type(child.type, iterators)
+                if initializer is None and not (isinstance(child.type, ast.BitType)
+                                                 and child.type.size is not None):
+                    continue
                 if (isinstance(child.type, ast.BitType) and child.type.size is not None
                         and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                      ast.QuantumMeasurement, ast.UnaryExpression,

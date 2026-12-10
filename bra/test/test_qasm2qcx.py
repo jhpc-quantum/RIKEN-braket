@@ -26019,8 +26019,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'unsupported block-local declaration type'):
                 self.resolve('if (false) {} else { ' + declaration + ' }')
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'requires an initializer'):
-            self.resolve('if (false) {} else { float local; }')
+        self.resolve('if (false) {} else { float local; }')
 
     def test_switch_dispatch_names_resolve_before_entering_any_arm(self):
         # Type and constant-expression checks are separate from binding resolution.
@@ -26149,8 +26148,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
     def test_while_locals_require_an_initializer_and_disallow_duplicates(self):
         for statement in ('int local;', 'if (false) { int local; }',
                           'switch (0) { case 0 {} default { int local; } }'):
-            with self.subTest(statement=statement), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'within while requires an initializer expression'):
+            with self.subTest(statement=statement):
                 self.resolve('while (false) { ' + statement + ' }')
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             self.resolve('while (false) { int local = 1; int local = 2; }')
@@ -26208,8 +26206,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
             self.resolve('int stop = 1; for int i in [0:stop] { int i = 0; }')
         for body in ('int local;', 'if (true) { int local; }'):
-            with self.subTest(body=body), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'within for requires an initializer expression'):
+            with self.subTest(body=body):
                 self.resolve('int stop = 1; for int i in [0:stop] { ' + body + ' }')
 
     def test_integer_array_body_can_bind_locals_and_shadow_its_iterator(self):
@@ -26260,8 +26257,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
         prefix = 'bit[2] flags = "01"; for bit item in flags '
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier item '):
             self.resolve(prefix + '{ int item = 0; }')
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'within for requires an initializer expression'):
-            self.resolve(prefix + '{ int local; }')
+        self.resolve(prefix + '{ int local; }')
 
     def test_integer_slice_bounds_use_enclosing_binding_before_iterator_shadowing(self):
         program, resolution = self.resolve('''array[int, 4] values = {1, 2, 3, 4}; int result;
@@ -26297,8 +26293,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
             with self.subTest(elements=elements):
                 with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'Identifier i '):
                     self.resolve(f'int last = 1; for int i in {elements} {{ int i = 0; }}')
-                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'requires an initializer expression'):
-                    self.resolve(f'int last = 1; for int i in {elements} {{ int local; }}')
+                self.resolve(f'int last = 1; for int i in {elements} {{ int local; }}')
 
 
 class BranchLocalIntLoweringTests(unittest.TestCase):
@@ -26365,10 +26360,10 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
         for source, error, diagnostic in (
                 ('{ int local; int local; }', qasm2qcx.DuplicateIdentifierException, 'Identifier local '),
                 ('{ float[32] local = 1.0; }', qasm2qcx.UnsupportedOpenQASMError, 'sized block-local float'),
-                ('for int i in [0:1] { { int local; } }', qasm2qcx.UnsupportedOpenQASMError,
-                 'within for requires an initializer expression'),
-                ('while (false) { { int local; } }', qasm2qcx.UnsupportedOpenQASMError,
-                 'within while requires an initializer expression')):
+                ('for int i in [0:1] { { int[32] local; } }', qasm2qcx.UnsupportedOpenQASMError,
+                 'unsupported block-local declaration type'),
+                ('while (false) { { int[32] local; } }', qasm2qcx.UnsupportedOpenQASMError,
+                 'unsupported block-local declaration type')):
             with self.subTest(source=source), self.assertRaisesRegex(error, diagnostic):
                 convert('OPENQASM 3.0; ' + source)
         convert('OPENQASM 3.0; { int local; local = 1; }')
@@ -26389,11 +26384,11 @@ class BranchLocalIntLoweringTests(unittest.TestCase):
 
     def test_local_declarations_in_loop_bodies_are_rejected(self):
         for statement in (
-                'for int i in [0:1] { int local; }',
+                'for int i in [0:1] { int[32] local; }',
                 'array[float, 2] values = {0.0, 1.0}; '
-                'for float i in values[0:1] { while (true) { int local; } }',
-                'while (true) { int local; }',
-                'while (true) { switch (0) { case 0 { int local; } } }'):
+                'for float i in values[0:1] { while (true) { int[32] local; } }',
+                'while (true) { int[32] local; }',
+                'while (true) { switch (0) { case 0 { int[32] local; } } }'):
             with self.subTest(statement=statement), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.1; ' + statement)
@@ -26492,7 +26487,7 @@ class WhileLocalIntLoweringTests(unittest.TestCase):
     def test_invalid_local_declarations_are_rejected_even_after_a_transfer(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             convert('OPENQASM 3.0; while (false) { break; int local = 0; int local = 1; }')
-        for declaration in ('int local;', 'int[8] local = 0;', 'const int local = 0;'):
+        for declaration in ('int[32] local;', 'int[8] local = 0;', 'const int local = 0;'):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.0; while (false) { continue; ' + declaration + ' }')
@@ -27055,7 +27050,7 @@ class AngleBitSelectionForLocalIntTests(unittest.TestCase):
             self.assertFalse(any(line.startswith('LET QASM2QCX_LOCAL_') for line in lines))
             for body, error in (
                     ('int item = 0;', qasm2qcx.DuplicateIdentifierException),
-                    ('int local;', qasm2qcx.UnsupportedOpenQASMError),
+                    ('int[32] local;', qasm2qcx.UnsupportedOpenQASMError),
                     ('int[8] local = 0;', qasm2qcx.UnsupportedOpenQASMError),
                     ('int local = item;', qasm2qcx.NoImplicitCastException)):
                 with self.subTest(selector=selector, body=body), self.assertRaises(error):
@@ -27180,10 +27175,12 @@ class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_invalid_arm_declarations_are_rejected_even_when_unreached(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             convert('OPENQASM 3.1; switch (0) { case 0 {} default { int local; int local; } }')
-        for declaration in ('int[8] local;', 'float local;', 'const int local = 1;'):
+        for declaration in ('int[8] local;', 'const int local = 1;'):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.1; switch (0) { case 0 {} default { ' + declaration + ' } }')
+        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'sized block-local float'):
+            convert('OPENQASM 3.1; switch (0) { case 0 {} default { float[32] local; } }')
 
 
 class SwitchValidationFoundationTests(unittest.TestCase):
@@ -27197,7 +27194,7 @@ class SwitchValidationFoundationTests(unittest.TestCase):
                 ('switch(i) { case i {} }', 'cannot depend on a loop iterator'),
                 ('switch(a[1.5]) { case 0 {} }', 'index must be an integer'),
                 ('switch(i) { case 0 { switch(x) { case 1, 1 {} } } }', 'duplicate switch case label'),
-                ('switch(i) { case 0 {} default { int local; } }', 'block-local declaration')):
+                ('switch(i) { case 0 {} default { int[32] local; } }', 'block-local declaration')):
             with self.subTest(body=body), self.assertRaisesRegex(qasm2qcx.QASM2QCXError, diagnostic):
                 convert(prefix + 'for int i in [1:0] { ' + body + ' }')
 
@@ -30866,7 +30863,7 @@ class IntegerArrayLoopLoweringTests(unittest.TestCase):
         for source in ('for int i in missing {}', 'for int i in a {} array[int, 2] a;',
                        'array[int, 2] a; for uint i in a {}', 'bit[2] a; for int i in a {}',
                        'array[int, 2] a; for int i in a { i += 1; }',
-                       'array[int, 2] a; for int i in a { int local; }'):
+                       'array[int, 2] a; for int i in a { int[32] local; }'):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3.0; ' + source)
         prefix = 'OPENQASM 3.0; array[int, 2] a = {1, 2}; '
@@ -31129,7 +31126,7 @@ class IntegerArrayRegressionTests(unittest.TestCase):
     def test_skipped_bodies_retain_read_only_and_operator_validation(self) -> None:
         prefix = 'OPENQASM 3.0; array[int, 2] a = {1, 2}; int total = 0; qubit q; '
         for body in ('continue; i += 1;', 'break; total += 2 ** true;',
-                     'if (false) { i = measure q; }', 'while (false) { int local; }'):
+                     'if (false) { i = measure q; }', 'while (false) { int[32] local; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert(prefix + 'for int i in a { ' + body + ' }')
 
@@ -31379,7 +31376,7 @@ class AngleBitSelectionLoopValidationTests(unittest.TestCase):
                      'for bit[1] b in a[index] {}', 'for bit b in unsized[index] {}',
                      'for bit b in a[index:true] {}', 'for bit b in a[0:3] { b = scalar; }',
                      'for bit b in a[index] { index = b[0]; }',
-                     'for bit b in a[0:3] { bit local; }',
+                     'for bit b in a[0:3] { bit[2] local; }',
                      'for bit b in a[0:3] { b = measure q; }',
                      'for bit a in a[0:3] { for bit b in a[0] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -31587,7 +31584,7 @@ class StaticBitSelectionLoopValidationTests(unittest.TestCase):
                      'for bit b in flags[0:3] { b = true; }',
                      'for bit b in FLAGS[0:3] { b = measure q; }',
                      'for bit b in flags[0:3] { copy = b[0]; }',
-                     'for bit b in flags[0:3] { bit local; }',
+                     'for bit b in flags[0:3] { bit[2] local; }',
                      'for bit flags in flags[0:3] { for bit c in flags[0:0] {} }',
                      'for bit LOW in flags[LOW:HIGH] { for bit c in flags[LOW:HIGH] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -31761,7 +31758,7 @@ class RuntimeSingletonBitLoopFoundationTests(unittest.TestCase):
                      'for bit b in flags[{index}] { b = scalar; }',
                      'for bit b in FLAGS[{count}] { b = measure q; }',
                      'for bit b in flags[{index}] { copy = b[0]; }',
-                     'for bit b in flags[{index}] { bit local; }',
+                     'for bit b in flags[{index}] { bit[2] local; }',
                      'for bit flags in flags[{index}] { for bit c in flags[{index}] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] {' + body + '}')
@@ -31907,7 +31904,7 @@ class RuntimeBitRangeLoopFoundationTests(unittest.TestCase):
                      'for bit b in flags[outer:stop] { b = scalar; }',
                      'for bit b in FLAGS[outer:stop] { b = measure q; }',
                      'for bit b in flags[outer:stop] { copy = b[0]; }',
-                     'for bit b in flags[outer:stop] { bit local; }',
+                     'for bit b in flags[outer:stop] { bit[2] local; }',
                      'for bit flags in flags[outer:stop] { for bit b in flags[outer:stop] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] {' + body + '}')
@@ -32243,7 +32240,7 @@ class RuntimeBitSetLoopFoundationTests(unittest.TestCase):
                      'for bit b in flags[{outer, 0}] { b = scalar; }',
                      'for bit b in FLAGS[{outer, 0}] { b = measure q; }',
                      'for bit b in flags[{outer, 0}] { copy = b[0]; }',
-                     'for bit b in flags[{outer, 0}] { bit local; }'):
+                     'for bit b in flags[{outer, 0}] { bit[2] local; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] {' + body + '}')
 
@@ -33023,7 +33020,7 @@ class RuntimeAngleBitRangeLoopFoundationTests(unittest.TestCase):
         for body in ('for bit b in a[start:true:stop] {}', 'for bit[1] b in a[start:stop] {}',
                      'for bit b in unsized[start:stop] {}', 'for bit b in a[start:stop] { b = scalar; }',
                      'for bit b in a[start:stop] { index = b[0]; }',
-                     'for bit b in a[start:stop] { bit local; }',
+                     'for bit b in a[start:stop] { bit[2] local; }',
                      'for bit a in a[start:stop] { for bit b in a[start:stop] {} }',
                      'for bit b in a[start:stop] { copy = a[start:stop]; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -34214,7 +34211,7 @@ class RuntimeForLoweringTests(unittest.TestCase):
     def test_runtime_iterators_cannot_be_indices_or_assignment_targets(self) -> None:
         prefix = 'OPENQASM 3.0; int limit = 3; qubit[4] q; bit[4] flags; '
         for body in ('reset q[i];', 'i = 1;', 'i = measure q[0];',
-                     'int local;'):
+                     'int[32] local;'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert(prefix + 'for int i in [0:limit] { ' + body + ' }')
@@ -34402,7 +34399,7 @@ class RuntimeStepRegressionTests(unittest.TestCase):
     def test_skipped_bodies_still_validate_syntax_and_read_only_iterators(self) -> None:
         prefix = 'OPENQASM 3.0; int stride = -2; int total = 0; qubit q; '
         for body in ('continue; i += 1;', 'break; total += 2 ** true;',
-                     'if (false) { int local; }', 'while (false) { i = measure q; }'):
+                     'if (false) { int[32] local; }', 'while (false) { i = measure q; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert(prefix + 'for int i in [0:stride:5] { ' + body + ' }')
 
@@ -34569,7 +34566,7 @@ class RuntimeStrideRegressionTests(unittest.TestCase):
             convert(prefix + 'for int i in {0} { for int j in [0:i:last] {} }')
 
     def test_skipped_nonunit_bodies_retain_read_only_and_syntax_checks(self) -> None:
-        for body in ('continue; i += 2;', 'if (false) { int local; }',
+        for body in ('continue; i += 2;', 'if (false) { int[32] local; }',
                      'break; total += 2 ** true;', 'while (false) { i = measure q; }'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
@@ -34736,7 +34733,7 @@ class RuntimeForRegressionTests(unittest.TestCase):
 
     def test_skipped_runtime_bodies_still_reject_unsupported_syntax(self) -> None:
         for body in ('total += 2 ** true;', 'total = unsupported_math(1.0);', 'total <<= true;',
-                     'if (false) { int local; }', 'while (false) { i += 1; }'):
+                     'if (false) { int[32] local; }', 'while (false) { i += 1; }'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; int limit = -1; int total = 0; '
@@ -34782,10 +34779,10 @@ class SharedLoopInfrastructureTests(unittest.TestCase):
         self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
 
     def test_shared_validation_rejects_unsupported_false_loop_bodies(self) -> None:
-        for body in ('int local;', 'const int local = 1;', 'qubit local;',
+        for body in ('int[32] local;', 'const int local = 1;', 'qubit[2] local;',
                      'sum += 2 ** true;', 'sum = unsupported_math(1.0);',
-                     'negctrl(0) @ x q;', 'while (false) { int local; }',
-                     'if (false) { int local; }', 'for int j in [1:0] { int local; }'):
+                     'negctrl(0) @ x q;', 'while (false) { int[32] local; }',
+                     'if (false) { int[32] local; }', 'for int j in [1:0] { int[32] local; }'):
             with self.subTest(body=body):
                 with self.assertRaises((qasm2qcx.UnsupportedOpenQASMError,
                                         qasm2qcx.openqasm3.parser.QASM3ParsingError)):
@@ -34915,7 +34912,7 @@ class WhileLoopLoweringTests(unittest.TestCase):
         self.assertGreater(next(index for index, line in enumerate(lines) if ' %= ' in line), condition)
 
     def test_unsupported_body_and_condition_rejected_even_when_false(self) -> None:
-        for source in ('while (false) { int local; }',
+        for source in ('while (false) { int[32] local; }',
                        'while (false) { reset missing; }',
                        'while (false) { int[8] x = 2 ** 3; }',
                        'while (false) { delay[1ns] q; }',
@@ -35037,7 +35034,7 @@ class WhileLoopRegressionTests(unittest.TestCase):
         ForLoopControlLoweringTests.assert_resolved_jumps(lines)
 
     def test_cli_rejects_invalid_false_body_without_partial_output(self) -> None:
-        for body in ('int local;', 'reset missing;', 'continue; int local;'):
+        for body in ('int[32] local;', 'reset missing;', 'continue; int[32] local;'):
             with self.subTest(body=body):
                 source = 'OPENQASM 3.0; while (false) { ' + body + ' }'
                 with patch('builtins.open', mock_open(read_data=source)), \
@@ -35246,7 +35243,7 @@ class ForLoopControlLoweringTests(unittest.TestCase):
 
     def test_unreachable_and_empty_bodies_still_reject_unsupported_constructs(self) -> None:
         for bounds in ('[0:1]', '[1:0]'):
-            for body in ('int local;', 'while (false) { int local; }', 'sum += true ** i;', 'i = 1;'):
+            for body in ('int[32] local;', 'while (false) { int[32] local; }', 'sum += true ** i;', 'i = 1;'):
                 with self.subTest(bounds=bounds, body=body):
                     with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(f'OPENQASM 3.0; int sum = 0; for int i in {bounds} {{ break; {body} }}')
@@ -35651,7 +35648,7 @@ class RuntimeSetLoweringTests(unittest.TestCase):
 
     def test_runtime_set_iterators_remain_read_only_and_not_static_indices(self) -> None:
         for body in ('i = 2;', 'i = measure q[0];', 'reset q[i];',
-                     'int local;', 'for int j in [0:float(i):first] {}'):
+                     'int[32] local;', 'for int j in [0:float(i):first] {}'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert('OPENQASM 3.0; int first = 1; qubit[2] q; bit[2] flags; '
@@ -35770,7 +35767,7 @@ class RuntimeSetRegressionTests(unittest.TestCase):
 
     def test_unreachable_bodies_and_late_elements_remain_validated(self) -> None:
         for body in ('total = unsupported_math(1.0);', 'total += 2 ** true;', 'i += 1;',
-                     'if (false) { int local; }'):
+                     'if (false) { int[32] local; }'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; int a = 1; int total = 0; '
@@ -35840,7 +35837,7 @@ class ConstantForSetLoweringTests(unittest.TestCase):
             with self.subTest(iteration_type=iteration_type):
                 with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert(f'OPENQASM 3.0; for {iteration_type} i in {{1}} {{}}')
-        for body in ('i += 1;', 'i = measure q;', 'while (false) { i = 2; }', 'int local;'):
+        for body in ('i += 1;', 'i = measure q;', 'while (false) { i = 2; }', 'int[32] local;'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; qubit q; for int i in {1} { ' + body + ' }')
@@ -35885,7 +35882,7 @@ class ConstantForSetLoweringTests(unittest.TestCase):
     def test_empty_set_ast_emits_no_body_but_still_validates(self) -> None:
         # The installed parser does not accept the source spelling `{}`.
         for body, expected_error in (('', None), ('break;', None),
-                                     ('while (false) { int local; }', qasm2qcx.UnsupportedOpenQASMError)):
+                                     ('while (false) { int[32] local; }', qasm2qcx.UnsupportedOpenQASMError)):
             program = qasm2qcx.openqasm3.parser.parse(
                 'OPENQASM 3.0; for int i in [0:0] { ' + body + ' }')
             program.statements[0].set_declaration = qasm2qcx.ast.DiscreteSet([])
@@ -36182,7 +36179,7 @@ class ConstantForLoopUnrollingTests(unittest.TestCase):
 
     def test_unsupported_bodies_rejected_even_when_empty(self) -> None:
         for body in ('int[8] local = 0;', 'const int local = 0;', 'qubit local;',
-                     'while (false) { int local; }',
+                     'while (false) { int[32] local; }',
                      'pragma riken_braket.amplitudes\n'):
             with self.subTest(body=body):
                 with self.assertRaises((qasm2qcx.UnsupportedOpenQASMError,
@@ -36883,6 +36880,47 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class UninitializedLocalScalarTests(unittest.TestCase):
+    def test_assign_before_read_in_blocks_and_loops(self):
+        cases = (('int', '2'), ('uint', '2'), ('uint[4]', '2'), ('float', '2.0'),
+                 ('complex', '2.0im'), ('complex[float]', '2.0im'),
+                 ('angle', 'pi'), ('angle[4]', 'pi'), ('bool', 'true'), ('bit', '1'))
+        wrappers = ('{{ {decl} v; v={value}; }}',
+                    'if (true) {{ {decl} v; v={value}; }}',
+                    'switch (1) {{ case 1 {{ {decl} v; v={value}; }} }}',
+                    'for int i in [1:0] {{ {decl} v; v={value}; }}',
+                    'int last=2; for int i in [0:last] {{ {decl} v; v={value}; }}',
+                    'while (false) {{ {decl} v; v={value}; }}')
+        for decl, value in cases:
+            for wrapper in wrappers:
+                with self.subTest(decl=decl, wrapper=wrapper):
+                    lines = convert('OPENQASM 3.1; ' + wrapper.format(decl=decl, value=value))
+                    local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                    if '[1:0]' in wrapper:
+                        self.assertFalse(any(line.startswith(f'LET {local}') for line in lines))
+                    else:
+                        self.assertTrue(any(line.startswith(f'LET {local} := ') for line in lines))
+
+    def test_width_validation_and_existing_restrictions(self):
+        prefix = 'OPENQASM 3.0; int width=4; for int i in [1:0] { '
+        for declaration in ('uint[i] v;', 'angle[i] v;', 'uint[width] v;', 'angle[width] v;',
+                            'uint[1000] v;', 'angle[1000] v;'):
+            with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + declaration + ' }')
+        for declaration in ('float[32] v;', 'complex[float[32]] v;', 'int[4] v;', 'bit[2] v;'):
+            with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3.0; { ' + declaration + ' }')
+
+    def test_shadowing_and_no_declaration_initialization(self):
+        lines = convert('OPENQASM 3.0; int value=3; int result=0; '
+                        '{ int value; value=7; result=value; } result+=value;')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        writes = [line for line in lines if line.startswith(f'LET {local} := ')]
+        self.assertEqual(writes, [f'LET {local} := 7'])
+        outer, = [line.split()[1] for line in lines if line.startswith('VAR VALUE')]
+        self.assertTrue(any(line.endswith(f' += {outer}') for line in lines))
+
+
 class BlockLocalAngleTests(unittest.TestCase):
     def test_width_and_initializer_use_enclosing_binding(self):
         lines = convert('OPENQASM 3.0; const int width=4; angle[4] a=pi; '
@@ -36919,7 +36957,6 @@ class BlockLocalAngleTests(unittest.TestCase):
         for source, error in (
                 ('int width=4; { angle[width] a=pi; }', qasm2qcx.InvalidDeclarationException),
                 ('{ angle[1000] a=pi; }', qasm2qcx.InvalidDeclarationException),
-                ('{ angle[4] a; }', qasm2qcx.UnsupportedOpenQASMError),
                 ('{ angle[4] a=1; }', qasm2qcx.UnsupportedOpenQASMError),
                 ('{ angle[4] a=missing; }', qasm2qcx.NoVariableNameException),
                 ('{ angle[4] a=pi; } angle[4] result=a;', qasm2qcx.NoVariableNameException)):
@@ -36954,7 +36991,7 @@ class BlockLocalAngleTests(unittest.TestCase):
                 ('angle[1000] a=pi;', qasm2qcx.InvalidDeclarationException),
                 ('angle[4] a=missing;', qasm2qcx.NoVariableNameException),
                 ('angle[4] a=1;', qasm2qcx.UnsupportedOpenQASMError),
-                ('angle[4] a;', qasm2qcx.UnsupportedOpenQASMError)):
+                ('angle[4] a=1;', qasm2qcx.UnsupportedOpenQASMError)):
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 convert(prefix + declaration + ' }')
         convert('OPENQASM 3.0; int i=0; while (i<2) '
@@ -36999,7 +37036,6 @@ class BlockLocalComplexTests(unittest.TestCase):
     def test_rejects_unsupported_forms_and_scope_errors(self):
         for source, error in (
                 ('{ complex[float[32]] z=1.0im; }', qasm2qcx.UnsupportedOpenQASMError),
-                ('{ complex z; }', qasm2qcx.UnsupportedOpenQASMError),
                 ('{ complex z=missing; }', qasm2qcx.NoVariableNameException),
                 ('angle[4] a=pi; { complex z=a; }', qasm2qcx.NoImplicitCastException),
                 ('{ complex z=1.0im; } complex result=z;', qasm2qcx.NoVariableNameException)):
@@ -37032,7 +37068,7 @@ class BlockLocalComplexTests(unittest.TestCase):
                 ('complex z=flags;', qasm2qcx.UnsupportedOpenQASMError),
                 ('complex z=flags[9];', qasm2qcx.InvalidBitOperandException),
                 ('complex[float[32]] z=1.0im;', qasm2qcx.UnsupportedOpenQASMError),
-                ('complex z;', qasm2qcx.UnsupportedOpenQASMError)):
+                ('complex[float[32]] z;', qasm2qcx.UnsupportedOpenQASMError)):
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 convert(prefix + declaration + ' }')
         convert('OPENQASM 3.0; int i=0; while (i<2) '
@@ -37068,7 +37104,6 @@ class BlockLocalFloatTests(unittest.TestCase):
     def test_rejects_sized_uninitialized_and_invalid_initializers(self):
         for source, error in (
                 ('{ float[32] x=1.0; }', qasm2qcx.UnsupportedOpenQASMError),
-                ('{ float x; }', qasm2qcx.UnsupportedOpenQASMError),
                 ('bit b=1; { float x=b; }', qasm2qcx.NoImplicitCastException),
                 ('complex z=1.0im; { float x=z; }', qasm2qcx.NoImplicitCastException),
                 ('{ float x=missing; }', qasm2qcx.NoVariableNameException)):
@@ -37106,7 +37141,7 @@ class BlockLocalFloatTests(unittest.TestCase):
                 ('float x=missing;', qasm2qcx.NoVariableNameException),
                 ('float x=b;', qasm2qcx.NoImplicitCastException),
                 ('float[32] x=1.0;', qasm2qcx.UnsupportedOpenQASMError),
-                ('float x;', qasm2qcx.UnsupportedOpenQASMError)):
+                ('float[32] x;', qasm2qcx.UnsupportedOpenQASMError)):
             with self.subTest(declaration=declaration), self.assertRaises(error):
                 convert(prefix + declaration + ' }')
 
@@ -37123,7 +37158,6 @@ class BlockLocalUintTests(unittest.TestCase):
 
     def test_local_uint_width_and_initializer_validation(self):
         cases = (
-            ('{ uint value; }', qasm2qcx.UnsupportedOpenQASMError),
             ('int width = 4; { uint[width] value = 1; }', qasm2qcx.InvalidDeclarationException),
             ('{ uint[1000] value = 1; }', qasm2qcx.UnsupportedOpenQASMError),
             ('{ uint value = 1.5; }', qasm2qcx.NoImplicitCastException),
@@ -37208,8 +37242,7 @@ class BlockLocalBoolTests(unittest.TestCase):
 
     def test_boolean_locals_require_initializers_and_do_not_escape_their_scope(self):
         for source in ('if (true) { bool ready; }', '{ bool ready; }'):
-            with self.subTest(source=source), self.assertRaisesRegex(
-                    qasm2qcx.UnsupportedOpenQASMError, 'requires an initializer expression'):
+            with self.subTest(source=source):
                 convert('OPENQASM 3.0; ' + source)
         for source in ('{ bool ready = ready; }', '{ bool ready = true; } bool result = ready;'):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.NoVariableNameException):
@@ -37255,7 +37288,7 @@ class BlockLocalBitTests(unittest.TestCase):
             ('{ bit saved = 0; } bit result = saved;', qasm2qcx.NoVariableNameException),
             ('{ bit saved = saved; }', qasm2qcx.NoVariableNameException),
             ('{ bool saved = false; bit saved = 0; }', qasm2qcx.DuplicateIdentifierException),
-            ('{ bit saved; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('{ bit[2] saved; }', qasm2qcx.UnsupportedOpenQASMError),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
