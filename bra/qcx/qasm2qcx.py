@@ -7243,6 +7243,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     name = self.__capitalize_variable_name(child.identifier.name)
                     if name not in self.__uint_variable_types:
                         self.__uint_variable_types[name] = self.__unsigned_integer_type(child.type, iterators)
+                if isinstance(child.type, ast.AngleType):
+                    name = self.__capitalize_variable_name(child.identifier.name)
+                    if name not in self.__angle_variable_types:
+                        self.__angle_variable_types[name] = self.__angle_type(child.type, iterators)
                 if (isinstance(child.type, ast.BitType) and child.type.size is not None
                         and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                      ast.QuantumMeasurement, ast.UnaryExpression,
@@ -7272,6 +7276,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(child.type, ast.FloatType):
                     if value_type not in (ValueType.FLOAT, ValueType.INT, ValueType.UINT, ValueType.BOOL):
                         raise NoImplicitCastException
+                elif isinstance(child.type, ast.AngleType):
+                    if value_type not in (ValueType.FLOAT, ValueType.ANGLE):
+                        raise UnsupportedOpenQASMError('angle conversion requires float or angle input')
+                    self.__validate_bitwise_indices(initializer, iterators)
                 elif isinstance(child.type, ast.ComplexType):
                     if value_type not in (ValueType.COMPLEX, ValueType.FLOAT, ValueType.INT,
                                           ValueType.UINT, ValueType.BOOL, ValueType.BIT):

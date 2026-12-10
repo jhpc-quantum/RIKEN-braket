@@ -600,6 +600,30 @@ def check_runtime_range_bitwise_initializers(bra):
             raise RuntimeError(f'Reached bitwise initializer did not reject a {description}: {result}')
 
 
+def check_angle_locals(bra):
+    prefix = 'OPENQASM 3.0; angle[4] outer=pi/2; int r=0; int x=0; int last=4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i=-1; while (i<last)', 'i+=1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i==0) {{ continue; }}
+            if (i==4) {{ break; }}
+            angle[4] outer=outer+angle[4](float(i)*pi/8);
+            r=r*10+int(uint[4](bit[4](outer)));
+            outer=0.0;
+        }} x=int(uint[4](bit[4](outer)));''', ['567', '4'])
+
+    for bound in (0, 1):
+        source = f'''OPENQASM 3.0; int r=7; int x=1; int zero=0; int last={bound};
+            for int i in [1:last] {{ angle[4] value=float(1/zero); r=0; }}'''
+        if bound == 0:
+            check_output(bra, source, ['7', '1'])
+        else:
+            result = run(bra, source)
+            if result.returncode == 0 or 'integer division by zero' not in result.stderr or result.stdout:
+                raise RuntimeError(f'Reached local angle initializer did not report division by zero: {result}')
+
+
 def check_complex_locals(bra):
     prefix = 'OPENQASM 3.0; complex outer=1.0+2.0im; int r=0; int x=0; int last=4; '
     for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
@@ -713,6 +737,7 @@ def main():
 
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
+    check_angle_locals(bra)
     check_complex_locals(bra)
     check_float_locals(bra)
     check_unsigned_locals(bra)

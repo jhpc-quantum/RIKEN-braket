@@ -36926,6 +36926,40 @@ class BlockLocalAngleTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
 
+    def test_loop_initialization_and_transfers(self):
+        for stop, expected in (('2', 3), ('last', 1)):
+            with self.subTest(stop=stop):
+                lines = convert('OPENQASM 3.0; int last=2; angle[4] result=0.0; '
+                    f'for int i in [0:{stop}] {{ if (i==0) {{ continue; }} '
+                    'if (i==2) { break; } angle[4] a=pi; result=a; }')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+                self.assertEqual(len(writes), expected)
+                for write in writes:
+                    self.assertTrue(any(line.startswith('JUMP QASM2QCX_LOOP_0_NEXT')
+                                        for line in lines[:write]))
+
+    def test_empty_loop_checks_widths_and_initializers(self):
+        prefix = ('OPENQASM 3.0; const int N=4; bit[4] b="1010"; '
+                  'int runtime_width=4; for int i in [1:0] { ')
+        for declaration in ('angle[N] N=pi;', 'angle a=0.0;',
+                            'angle[4] a=angle[4](b);'):
+            with self.subTest(declaration=declaration):
+                lines = convert(prefix + declaration + ' }')
+                self.assertTrue(any(line.startswith('VAR QASM2QCX_LOCAL_') and line.endswith(' UINT')
+                                    for line in lines))
+        for declaration, error in (
+                ('angle[i] a=pi;', qasm2qcx.InvalidDeclarationException),
+                ('angle[runtime_width] a=pi;', qasm2qcx.InvalidDeclarationException),
+                ('angle[1000] a=pi;', qasm2qcx.InvalidDeclarationException),
+                ('angle[4] a=missing;', qasm2qcx.NoVariableNameException),
+                ('angle[4] a=1;', qasm2qcx.UnsupportedOpenQASMError),
+                ('angle[4] a;', qasm2qcx.UnsupportedOpenQASMError)):
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + declaration + ' }')
+        convert('OPENQASM 3.0; int i=0; while (i<2) '
+                '{ angle[4] a=pi; i+=1; }')
+
 
 class BlockLocalComplexTests(unittest.TestCase):
     def test_shadowing_reads_outer_value_and_restores_scope(self):
