@@ -600,6 +600,19 @@ def check_runtime_range_bitwise_initializers(bra):
             raise RuntimeError(f'Reached bitwise initializer did not reject a {description}: {result}')
 
 
+def check_local_integer_constants(bra):
+    prefix = 'OPENQASM 3.0; const int N=4; int r=0; int x=N; int last=4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i=-1; while (i<last)', 'i+=1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i==0) {{ continue; }}
+            if (i==4) {{ break; }}
+            const int N=2; bit[N] b="10";
+            r+=N+int(uint[2](b));
+        }}''', ['12', '4'])
+
+
 def check_uninitialized_bit_register_locals(bra):
     prefix = 'OPENQASM 3.0; bit[3] outer="101"; int r=0; int x=0; int last=4; '
     for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
@@ -789,6 +802,7 @@ def main():
 
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
+    check_local_integer_constants(bra)
     check_uninitialized_bit_register_locals(bra)
     check_uninitialized_scalar_locals(bra)
     check_angle_locals(bra)

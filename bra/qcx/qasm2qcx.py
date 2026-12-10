@@ -1045,8 +1045,6 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if loop is not None:
-                        raise UnsupportedOpenQASMError('block-local declaration: constant inside a loop')
                     if not isinstance(child.type, ast.IntType) or child.type.size is not None:
                         raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int')
                     if not isinstance(child.init_expression, ast.Expression):
@@ -7253,6 +7251,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__validate_loop_syntax(block)
                     self.__validate_loop_body(block.statements, iterators, runtime_ints=runtime_ints)
                 continue
+            if (isinstance(child, ast.ConstantDeclaration)
+                    and child.identifier.name in self.__local_constants):
+                if self.__loop_bound_names(child.init_expression) & set(iterators):
+                    raise NoConstantExpressionException
+                self.visit(child)
+                continue
             if isinstance(child, ast.ClassicalDeclaration) and child.identifier.name in self.__local_types:
                 initializer = child.init_expression
                 if isinstance(child.type, ast.UintType):
@@ -7331,6 +7335,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if target is not None and self.__operand_name(target) in iterators:
                 raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
             if isinstance(child, ast.ClassicalAssignment):
+                if self.__operand_name(child.lvalue) in self.__local_constants:
+                    raise InvalidDeclarationException('A local constant is read-only')
                 source_type = self.__classical_source_types.get(self.__operand_name(child.lvalue))
                 signed_type = self.__signed_declaration_types.get(self.__operand_name(child.lvalue))
                 if isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
@@ -12081,6 +12087,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         variable_type = statement.type
         variable_name = statement.identifier.name
         if variable_name in self.__local_constants:
+            if variable_name in self.__const_int_variable_name_values_map:
+                return  # Loop validation and expansion can revisit a declaration.
             if statement.init_expression is None:
                 raise NoConstantExpressionException
             _, runtime = self.__loop_expression_info(statement.init_expression)
