@@ -321,8 +321,8 @@ blocks and supported control-flow bodies. Their values are undefined until
 assigned. Assign before reading on each visit: storage can be reused and no
 default value or value retained from an earlier visit is promised. The converter
 does not detect every read before assignment. This rule also applies to the
-scalar local types described below; uninitialized `bit[N]` registers remain
-unsupported.
+other local types described below, including each bit of a local `bit[N]`
+register.
 
 ### Block-local unsigned integers
 
@@ -527,8 +527,8 @@ qubit operand in skipped bodies.
 Mutable `bit[N]` locals are supported in branches, `switch` arms, anonymous
 blocks, and supported `for` and `while` loops. The converter resolves `N` as a
 positive compile-time integer in the scope visible before the declaration.
-`N` cannot depend on a loop iterator, including one in an unrolled loop. The
-initializer can be a bit-string literal of exactly `N` bits or the name of
+`N` cannot depend on a loop iterator, including one in an unrolled loop. An
+initializer is optional. When present, it can be a bit-string literal of exactly `N` bits or the name of
 a visible `bit[N]` or `const bit[N]` register. A static range or index set
 can select exactly `N` bits from a visible mutable or constant register.
 Runtime index sets and runtime ranges can also select exactly `N` bits from
@@ -554,8 +554,11 @@ for int i in [0:last] {
 // total is 4 and the outer flags still holds "111".
 ```
 
-Each declaration uses one fixed QCX storage allocation. The initializer
-writes every bit whenever execution reaches the declaration. A branch,
+Each declaration uses one fixed QCX storage allocation. An initializer
+writes every bit whenever execution reaches the declaration. Without an
+initializer, assign every bit that will be read during the current visit;
+neither a default value nor a value left by an earlier visit is promised.
+A branch,
 `break`, or `continue` that skips the declaration leaves those writes
 unexecuted. A local can shadow an enclosing name, which becomes visible
 again outside the local scope. A `bit[1]` local retains register semantics
