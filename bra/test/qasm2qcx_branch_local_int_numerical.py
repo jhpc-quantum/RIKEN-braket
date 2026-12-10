@@ -600,6 +600,27 @@ def check_runtime_range_bitwise_initializers(bra):
             raise RuntimeError(f'Reached bitwise initializer did not reject a {description}: {result}')
 
 
+def check_uninitialized_scalar_locals(bra):
+    prefix = 'OPENQASM 3.0; int r=0; int x=99; int last=4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i=-1; while (i<last)', 'i+=1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i==0) {{ continue; }}
+            if (i==4) {{ break; }}
+            int v; uint[4] u; float f; complex c; angle[4] a; bool flag; bit b;
+            v=i; u=uint(i); f=float(i)+0.5; c=f+1.0im; a=pi; flag=true; b=1;
+            r+=v+int(u)+int(real(c))+int(imag(c))+int(uint[4](bit[4](a)))+int(flag)+int(b);
+            v=99; u=15; f=99.0; c=99.0; a=0.0; flag=false; b=0;
+        }}''', ['51', '99'])
+
+    check_output(bra, '''OPENQASM 3.1; int r=0; int x=4; int selector=1;
+        if (true) { int x; x=7; r=x; }
+        switch (selector) { case 1 { float x; x=2.0; r+=int(x); }
+                            default { r=99; } }
+        { complex x; x=3.0im; r+=int(imag(x)); }''', ['12', '4'])
+
+
 def check_angle_locals(bra):
     check_output(bra, '''OPENQASM 3.0; angle[4] original=3*pi/8; int r=0; int x=0;
         { angle[8] wide=original; angle[4] narrow=wide;
@@ -744,6 +765,7 @@ def main():
 
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
+    check_uninitialized_scalar_locals(bra)
     check_angle_locals(bra)
     check_complex_locals(bra)
     check_float_locals(bra)
