@@ -36883,6 +36883,52 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalComplexTests(unittest.TestCase):
+    def test_shadowing_reads_outer_value_and_restores_scope(self):
+        lines = convert('OPENQASM 3.0; complex z=1.0im; complex result=0; '
+                        '{ complex z=z+2; result=z; } result+=z;')
+        local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        result, = [line.split()[1] for line in lines if line.startswith('VAR RESULT')]
+        self.assertIn(f'VAR {local} COMPLEX', lines)
+        self.assertIn('LET QASM2QCX_COMPLEX_0 := Z1', lines)
+        self.assertIn(f'LET {result} := {local}', lines)
+        self.assertIn(f'LET {result} += Z1', lines)
+
+    def test_branches_switch_and_complex_component_reads(self):
+        lines = convert('OPENQASM 3.1; int n=1; float result=0.0; '
+                        'if (n==0) { complex z=1.0im; result=real(z); } '
+                        'else { complex[float] z=2.0; result=imag(z); } '
+                        'switch (n) { case 1 { complex z=3; } '
+                        'default { complex z=4.0im; } }')
+        locals_ = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(locals_), 4)
+        for local in locals_:
+            self.assertIn(f'VAR {local} COMPLEX', lines)
+            self.assertTrue(any(line.startswith(f'LET {local} := ') for line in lines))
+        self.assertTrue(any(':REAL:' + locals_[0] in line for line in lines))
+        self.assertTrue(any(':IMAG:' + locals_[1] in line for line in lines))
+
+    def test_supported_initializer_conversions(self):
+        lines = convert('OPENQASM 3.0; bit b=1; bool flag=true; '
+                        'int i=2; uint u=3; float f=1.5; complex other=1.0im; '
+                        '{ complex a=b; complex c=flag; complex d=i; complex e=u; '
+                        'complex fcopy=f; complex g=other; }')
+        locals_ = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+        self.assertEqual(len(locals_), 6)
+        for local in locals_:
+            self.assertTrue(any(line.startswith(f'LET {local} := ') for line in lines))
+
+    def test_rejects_unsupported_forms_and_scope_errors(self):
+        for source, error in (
+                ('{ complex[float[32]] z=1.0im; }', qasm2qcx.UnsupportedOpenQASMError),
+                ('{ complex z; }', qasm2qcx.UnsupportedOpenQASMError),
+                ('{ complex z=missing; }', qasm2qcx.NoVariableNameException),
+                ('angle[4] a=pi; { complex z=a; }', qasm2qcx.NoImplicitCastException),
+                ('{ complex z=1.0im; } complex result=z;', qasm2qcx.NoVariableNameException)):
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+
 class BlockLocalFloatTests(unittest.TestCase):
     def test_shadowing_reads_outer_value_and_restores_scope(self):
         lines = convert('OPENQASM 3.0; float x=1.0; float result=0.0; '

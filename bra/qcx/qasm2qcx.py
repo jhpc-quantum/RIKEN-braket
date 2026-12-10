@@ -1013,7 +1013,11 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                         raise DuplicateIdentifierException(name)
                     if isinstance(child.type, ast.FloatType) and child.type.size is not None:
                         raise UnsupportedOpenQASMError('sized block-local float')
-                    if not (isinstance(child.type, (ast.BoolType, ast.BitType, ast.UintType, ast.FloatType))
+                    if (isinstance(child.type, ast.ComplexType) and child.type.base_type is not None
+                            and (not isinstance(child.type.base_type, ast.FloatType)
+                                 or child.type.base_type.size is not None)):
+                        raise UnsupportedOpenQASMError('block-local complex with unsupported component type or size')
+                    if not (isinstance(child.type, (ast.BoolType, ast.BitType, ast.UintType, ast.FloatType, ast.ComplexType))
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
                         raise UnsupportedOpenQASMError(
                             'unsupported block-local declaration type')
@@ -1327,7 +1331,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__expanded_loop_statements = 0
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
-        self.__local_types: dict[str, ast.IntType | ast.UintType | ast.FloatType | ast.BoolType | ast.BitType] = {}
+        self.__local_types: dict[str, ast.IntType | ast.UintType | ast.FloatType | ast.ComplexType | ast.BoolType | ast.BitType] = {}
         self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
