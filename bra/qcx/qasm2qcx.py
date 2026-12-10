@@ -7272,6 +7272,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(child.type, ast.FloatType):
                     if value_type not in (ValueType.FLOAT, ValueType.INT, ValueType.UINT, ValueType.BOOL):
                         raise NoImplicitCastException
+                elif isinstance(child.type, ast.ComplexType):
+                    if value_type not in (ValueType.COMPLEX, ValueType.FLOAT, ValueType.INT,
+                                          ValueType.UINT, ValueType.BOOL, ValueType.BIT):
+                        raise NoImplicitCastException
+                    if value_type == ValueType.BIT:
+                        self.__validate_loop_bit_initializer(initializer, iterators, runtime_ints)
+                    else:
+                        self.__validate_bitwise_indices(initializer, iterators)
                 elif isinstance(child.type, ast.BoolType):
                     self.__validate_loop_bool_initializer(initializer, value_type, runtime,
                                                            iterators, runtime_ints)

@@ -36928,6 +36928,38 @@ class BlockLocalComplexTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
 
+    def test_loop_initialization_and_transfers(self):
+        for stop, expected in (('2', 3), ('last', 1)):
+            with self.subTest(stop=stop):
+                lines = convert('OPENQASM 3.0; int last=2; complex result=0; '
+                    f'for int i in [0:{stop}] {{ if (i==0) {{ continue; }} '
+                    'if (i==2) { break; } complex z=float(i)+1.0im; result+=z; }')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                writes = [index for index, line in enumerate(lines) if line.startswith(f'LET {local} := ')]
+                self.assertEqual(len(writes), expected)
+                for write in writes:
+                    self.assertTrue(any(line.startswith('JUMP QASM2QCX_LOOP_0_NEXT')
+                                        for line in lines[:write]))
+
+    def test_loop_initializer_types_and_skipped_static_checks(self):
+        prefix = ('OPENQASM 3.0; bit b=1; bit[2] flags="10"; angle[4] a=pi; '
+                  'for int i in [1:0] { ')
+        for declaration in ('complex z=1.0im;', 'complex[float] z=b;',
+                            'complex z=flags[i];', 'complex z=float(i);'):
+            with self.subTest(declaration=declaration):
+                convert(prefix + declaration + ' }')
+        for declaration, error in (
+                ('complex z=missing;', qasm2qcx.NoVariableNameException),
+                ('complex z=a;', qasm2qcx.NoImplicitCastException),
+                ('complex z=flags;', qasm2qcx.UnsupportedOpenQASMError),
+                ('complex z=flags[9];', qasm2qcx.InvalidBitOperandException),
+                ('complex[float[32]] z=1.0im;', qasm2qcx.UnsupportedOpenQASMError),
+                ('complex z;', qasm2qcx.UnsupportedOpenQASMError)):
+            with self.subTest(declaration=declaration), self.assertRaises(error):
+                convert(prefix + declaration + ' }')
+        convert('OPENQASM 3.0; int i=0; while (i<2) '
+                '{ complex z=float(i)+1.0im; i+=1; }')
+
 
 class BlockLocalFloatTests(unittest.TestCase):
     def test_shadowing_reads_outer_value_and_restores_scope(self):
