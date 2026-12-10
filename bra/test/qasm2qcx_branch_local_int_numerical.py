@@ -600,6 +600,30 @@ def check_runtime_range_bitwise_initializers(bra):
             raise RuntimeError(f'Reached bitwise initializer did not reject a {description}: {result}')
 
 
+def check_uninitialized_bit_register_locals(bra):
+    prefix = 'OPENQASM 3.0; bit[3] outer="101"; int r=0; int x=0; int last=4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i=-1; while (i<last)', 'i+=1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            if (i==0) {{ continue; }}
+            if (i==4) {{ break; }}
+            bit[3] outer; bit[1] single;
+            outer="101"; outer[0]=(i==2);
+            single[0]=true;
+            r=r*10+int(uint[3](outer));
+            x+=int(uint[1](single));
+            outer="000"; single="0";
+        }} x=x*10+int(uint[3](outer));''', ['454', '35'])
+
+    check_output(bra, '''OPENQASM 3.1; bit[2] outer="01"; int r=0; int x=0; int which=1;
+        if (true) { bit[2] outer; outer="10"; r=int(uint[2](outer)); }
+        switch (which) { case 1 { bit[1] saved; saved="1"; r+=int(uint[1](saved)); }
+                         default { r=99; } }
+        { bit[2] saved; saved[0]=true; saved[1]=true; r+=int(uint[2](saved)); }
+        x=int(uint[2](outer));''', ['6', '1'])
+
+
 def check_uninitialized_scalar_locals(bra):
     prefix = 'OPENQASM 3.0; int r=0; int x=99; int last=4; '
     for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
@@ -765,6 +789,7 @@ def main():
 
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
+    check_uninitialized_bit_register_locals(bra)
     check_uninitialized_scalar_locals(bra)
     check_angle_locals(bra)
     check_complex_locals(bra)
