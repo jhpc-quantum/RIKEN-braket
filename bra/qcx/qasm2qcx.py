@@ -948,9 +948,9 @@ class _BlockLocalResolver(visitor.QASMVisitor):
         ast.BranchingStatement, ast.SwitchStatement, ast.WhileLoop, ast.ForInLoop, ast.CompoundStatement)
 
     def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
-        self.declarations: list[ast.ClassicalDeclaration] = []
-        self.references: dict[int, ast.ClassicalDeclaration] = {}
-        self.__scopes: list[dict[str, ast.ClassicalDeclaration | None]] = []
+        self.declarations: list[ast.ClassicalDeclaration | ast.ConstantDeclaration] = []
+        self.references: dict[int, ast.ClassicalDeclaration | ast.ConstantDeclaration] = {}
+        self.__scopes: list[dict[str, ast.ClassicalDeclaration | ast.ConstantDeclaration | None]] = []
         self.__visible_gates = set(default_gates)
         self.__program_version = program.version
         for statement in program.statements:
@@ -1003,7 +1003,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
 
     def __visit_block(
             self, statements: list[ast.Statement], *, loop: str | None, iterator: str | None = None) -> None:
-        scope: dict[str, ast.ClassicalDeclaration | None] = {} if iterator is None else {iterator: None}
+        scope: dict[str, ast.ClassicalDeclaration | ast.ConstantDeclaration | None] = {} if iterator is None else {iterator: None}
         self.__scopes.append(scope)
         try:
             for child in statements:
@@ -1041,7 +1041,20 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     self.__visit_value(initializer)
                     scope[name] = child
                     self.declarations.append(child)
-                elif isinstance(child, (ast.ConstantDeclaration, ast.QubitDeclaration,
+                elif isinstance(child, ast.ConstantDeclaration):
+                    name = child.identifier.name
+                    if name in scope or name in self.__visible_gates:
+                        raise DuplicateIdentifierException(name)
+                    if loop is not None:
+                        raise UnsupportedOpenQASMError('block-local declaration: constant inside a loop')
+                    if not isinstance(child.type, ast.IntType) or child.type.size is not None:
+                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int')
+                    if not isinstance(child.init_expression, ast.Expression):
+                        raise NoConstantExpressionException
+                    self.__visit_value(child.init_expression)
+                    scope[name] = child
+                    self.declarations.append(child)
+                elif isinstance(child, (ast.QubitDeclaration,
                                         ast.QuantumGateDefinition)):
                     raise UnsupportedOpenQASMError(
                         'unsupported block-local declaration type')
@@ -1327,6 +1340,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__program_version = qasm_ast_root.version
         self.__source_program = qasm_ast_root
         self.__local_types: dict[str, ast.IntType | ast.UintType | ast.FloatType | ast.ComplexType | ast.AngleType | ast.BoolType | ast.BitType] = {}
+        self.__local_constants: set[str] = set()
         self.__program_with_local_names = self.__rename_block_locals(qasm_ast_root)
         self.__is_initialization_process = True
         # The resolver has already checked lexical scope and chosen unique
@@ -1420,7 +1434,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if storage not in occupied:
                     break
             names[id(declaration)] = name
-            self.__local_types[name] = declaration.type
+            if isinstance(declaration, ast.ConstantDeclaration):
+                self.__local_constants.add(name)
+            else:
+                self.__local_types[name] = declaration.type
             identifier = copy.copy(declaration.identifier)
             identifier.name = name
             memo[id(declaration.identifier)] = identifier
@@ -6382,6 +6399,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                             and child_statement.identifier.name in self.__local_types):
                         self.visit(child_statement)
                         continue
+                    if (isinstance(child_statement, ast.ConstantDeclaration)
+                            and child_statement.identifier.name in self.__local_constants):
+                        self.visit(child_statement)
+                        continue
                     if isinstance(
                             child_statement,
                             (ast.ClassicalDeclaration,
@@ -9244,6 +9265,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if (isinstance(child, ast.ClassicalDeclaration)
                     and child.identifier.name in self.__local_types):
                 continue
+            if (isinstance(child, ast.ConstantDeclaration)
+                    and child.identifier.name in self.__local_constants):
+                continue
             if isinstance(child, (ast.ClassicalDeclaration, ast.ConstantDeclaration,
                                   ast.QubitDeclaration, ast.QuantumGateDefinition)):
                 raise UnsupportedOpenQASMError('block-local declaration in switch case')
@@ -12056,6 +12080,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         variable_type = statement.type
         variable_name = statement.identifier.name
+        if variable_name in self.__local_constants:
+            if statement.init_expression is None:
+                raise NoConstantExpressionException
+            _, runtime = self.__loop_expression_info(statement.init_expression)
+            if runtime:
+                raise NoConstantExpressionException
         signed_type = self.__signed_integer_type(variable_type) if isinstance(variable_type, ast.IntType) else None
         self.__register_source_identifier(variable_name)
         if signed_type is not None:
@@ -14683,6 +14713,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     f'classical initializer {type(statement.init_expression).__name__}')
 
     def visit_ClassicalAssignment(self, statement: ast.ClassicalAssignment) -> None:
+        if self.__operand_name(statement.lvalue) in self.__local_constants:
+            raise InvalidDeclarationException('A local constant is read-only')
         if self.__is_initialization_process:
             return
 
