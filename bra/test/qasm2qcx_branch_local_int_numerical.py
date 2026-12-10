@@ -601,6 +601,13 @@ def check_runtime_range_bitwise_initializers(bra):
 
 
 def check_angle_locals(bra):
+    check_output(bra, '''OPENQASM 3.0; angle[4] original=3*pi/8; int r=0; int x=0;
+        { angle[8] wide=original; angle[4] narrow=wide;
+          r=int(uint[4](bit[4](narrow))); }
+        x=int(uint[4](bit[4](original)));''', ['3', '3'])
+    amplitude = 1 / math.sqrt(2)
+    check_amplitudes(bra, 'qubit q; h q; { angle[4] theta=pi; p(theta) q; }',
+                     [amplitude, -amplitude])
     prefix = 'OPENQASM 3.0; angle[4] outer=pi/2; int r=0; int x=0; int last=4; '
     for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
                            ('int i=-1; while (i<last)', 'i+=1;')):

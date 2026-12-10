@@ -199,6 +199,7 @@ The converter currently covers:
   including explicitly sized `uint[N]` values;
 - [initialized block-local `float` declarations](#block-local-floating-point-variables);
 - [initialized block-local `complex` declarations](#block-local-complex-variables);
+- [initialized block-local `angle` declarations](#block-local-angle-variables);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -405,6 +406,33 @@ scalar-complex expression and conversion restrictions.
 Explicitly sized complex components, uninitialized complex locals, and local
 complex arrays are unsupported. The precision of each runtime component depends
 on the bra `COMPLEX` configuration; constant evaluation uses Python precision.
+
+### Block-local angle variables
+
+Initialized, mutable scalar `angle` and `angle[n]` locals are supported in
+`if` and `else` bodies, `switch` arms, anonymous blocks, and supported loops.
+The width and initializer resolve names before the new binding is introduced;
+an enclosing binding becomes visible again after the block ends.
+
+```qasm
+OPENQASM 3.0;
+angle[4] phase = pi / 2;
+angle[4] result = 0.0;
+{
+    angle[4] phase = phase + angle[4](pi / 8);
+    result = phase;
+}
+// result is 5*pi/8 and the outer phase remains pi/2.
+```
+
+Each local uses one QCX `UINT` slot and retains its effective angle width.
+Width validation and conversions follow the existing [scalar angle
+rules](#scalar-angles), including quantization and width conversion. Widths
+must be compile-time constants in the supported range, even in an empty loop.
+The initializer runs whenever execution reaches the declaration, including on
+repeated loop visits. Control flow that bypasses it also skips its runtime
+evaluation and checks. Uninitialized local angles and local arrays remain
+unsupported.
 
 ### Block-local Booleans
 
@@ -12479,7 +12507,7 @@ errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
 restoration, and initializer timing for local signed and unsigned integers,
-floats, complex values, Booleans, scalar bits, and bit registers. It covers copied bit values, reached and bypassed
+floats, complex values, angles, Booleans, scalar bits, and bit registers. It covers copied bit values, reached and bypassed
 index checks, repeated visits, switch arms, and transfers in nested loops.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
