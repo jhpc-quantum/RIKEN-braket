@@ -198,6 +198,7 @@ The converter currently covers:
 - [initialized block-local `uint` declarations](#block-local-unsigned-integers),
   including explicitly sized `uint[N]` values;
 - [initialized block-local `float` declarations](#block-local-floating-point-variables);
+- [initialized block-local `complex` declarations](#block-local-complex-variables);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits) with
   expression or measurement initializers;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -374,6 +375,36 @@ floats are rejected because the converter does not enforce OpenQASM float
 widths; uninitialized locals and local float arrays are also unsupported.
 Runtime precision depends on the bra `REAL` configuration, and constant
 evaluation uses Python floating-point precision.
+
+### Block-local complex variables
+
+Initialized, mutable scalar `complex` and `complex[float]` locals are
+supported in `if` and `else` bodies, `switch` arms, anonymous blocks, and
+supported loops. The initializer resolves names before the new binding is
+introduced; an enclosing variable of the same name becomes visible again
+after the block ends.
+
+```qasm
+OPENQASM 3.0;
+complex value = 1.0 + 2.0im;
+float result = 0.0;
+{
+    complex value = value + 3.0;
+    result = real(value);
+}
+// result is 4.0 and the outer value is still 1.0 + 2.0im.
+```
+
+Each local uses one QCX `COMPLEX` slot. Its initializer runs whenever
+execution reaches the declaration, including on repeated loop visits. A
+control transfer that bypasses the declaration skips initializer evaluation
+and its runtime checks. Supported initializers include complex, real, integer,
+unsigned integer, Boolean, and scalar-bit expressions, subject to the existing
+scalar-complex expression and conversion restrictions.
+
+Explicitly sized complex components, uninitialized complex locals, and local
+complex arrays are unsupported. The precision of each runtime component depends
+on the bra `COMPLEX` configuration; constant evaluation uses Python precision.
 
 ### Block-local Booleans
 
@@ -12448,7 +12479,7 @@ errors in reached and skipped paths for both constant and runtime-valued sets.
 
 `bra/test/qasm2qcx_branch_local_int_numerical.py` verifies shadowing, scope
 restoration, and initializer timing for local signed and unsigned integers,
-floats, Booleans, scalar bits, and bit registers. It covers copied bit values, reached and bypassed
+floats, complex values, Booleans, scalar bits, and bit registers. It covers copied bit values, reached and bypassed
 index checks, repeated visits, switch arms, and transfers in nested loops.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
