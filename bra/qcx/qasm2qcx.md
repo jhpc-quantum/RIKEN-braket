@@ -194,14 +194,14 @@ The converter currently covers:
 - shift compound assignments into runtime bit-register ranges using their
   actual runtime selection lengths;
 - scalar `bool` variables and constants, Boolean literals, expression
-  assignments, and [initialized block-local `bool` declarations](#block-local-booleans);
-- [initialized block-local `uint` declarations](#block-local-unsigned-integers),
+  assignments, and [block-local `bool` declarations](#block-local-booleans);
+- [block-local `uint` declarations](#block-local-unsigned-integers),
   including explicitly sized `uint[N]` values;
-- [initialized block-local `float` declarations](#block-local-floating-point-variables);
-- [initialized block-local `complex` declarations](#block-local-complex-variables);
-- [initialized block-local `angle` declarations](#block-local-angle-variables);
-- [block-local scalar `bit` declarations](#block-local-scalar-bits) with
-  expression or measurement initializers;
+- [block-local `float` declarations](#block-local-floating-point-variables);
+- [block-local `complex` declarations](#block-local-complex-variables);
+- [block-local `angle` declarations](#block-local-angle-variables);
+- [block-local scalar `bit` declarations](#block-local-scalar-bits), optionally
+  initialized by an expression or measurement;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
   bit-string, named mutable or constant register, static selection,
   runtime index-set, supported runtime range expression, or register
@@ -311,17 +311,24 @@ r += x;
 // r is 16 and the global x is still 4.
 ```
 
-Each local uses one QCX `INT` slot. An anonymous block inside a loop requires
-explicit initializers for its local declarations. Each initializer runs when
+Each local uses one QCX `INT` slot. Each initializer runs when
 execution reaches the declaration, including on repeated visits. A `break`
 or `continue` inside an anonymous block targets the nearest enclosing loop
 and skips any initializer it bypasses.
 
+Supported scalar locals may also be declared without initializers in these
+blocks and supported control-flow bodies. Their values are undefined until
+assigned. Assign before reading on each visit: storage can be reused and no
+default value or value retained from an earlier visit is promised. The converter
+does not detect every read before assignment. This rule also applies to the
+scalar local types described below; uninitialized `bit[N]` registers remain
+unsupported.
+
 ### Block-local unsigned integers
 
 Mutable scalar `uint` and `uint[N]` locals are supported in `if` and `else`
-bodies, `switch` arms, anonymous blocks, and supported loops. They require
-explicit initializers. The initializer and width expression resolve names
+bodies, `switch` arms, anonymous blocks, and supported loops. An optional
+initializer and the width expression resolve names
 before the new binding is introduced, so they can refer to an enclosing
 variable with the same name. The enclosing binding becomes visible again
 after the block ends.
@@ -342,12 +349,12 @@ reaches the declaration, including on repeated loop visits; control flow that
 bypasses the declaration also skips its initializer and any runtime checks.
 The existing [unsigned integer rules](#unsigned-integers) govern widths,
 conversions, and normalization. Explicit widths must be supported compile-time
-values, even in a loop body that does not execute. Local unsigned declarations
-without initializers and block-local unsigned arrays remain unsupported.
+values, even in a loop body that does not execute. Block-local unsigned arrays
+remain unsupported.
 
 ### Block-local floating-point variables
 
-Initialized, mutable scalar `float` locals are supported in `if` and `else`
+Mutable scalar `float` locals are supported in `if` and `else`
 bodies, `switch` arms, anonymous blocks, and supported loops. The initializer
 resolves names before the new binding is introduced; an enclosing variable
 of the same name becomes visible again after the block ends.
@@ -373,13 +380,13 @@ are rejected. Other expression and conversion restrictions still apply.
 
 Only unsized local `float` declarations are supported. Explicitly sized local
 floats are rejected because the converter does not enforce OpenQASM float
-widths; uninitialized locals and local float arrays are also unsupported.
+widths; local float arrays are also unsupported.
 Runtime precision depends on the bra `REAL` configuration, and constant
 evaluation uses Python floating-point precision.
 
 ### Block-local complex variables
 
-Initialized, mutable scalar `complex` and `complex[float]` locals are
+Mutable scalar `complex` and `complex[float]` locals are
 supported in `if` and `else` bodies, `switch` arms, anonymous blocks, and
 supported loops. The initializer resolves names before the new binding is
 introduced; an enclosing variable of the same name becomes visible again
@@ -403,13 +410,13 @@ and its runtime checks. Supported initializers include complex, real, integer,
 unsigned integer, Boolean, and scalar-bit expressions, subject to the existing
 scalar-complex expression and conversion restrictions.
 
-Explicitly sized complex components, uninitialized complex locals, and local
-complex arrays are unsupported. The precision of each runtime component depends
+Explicitly sized complex components and local complex arrays are unsupported.
+The precision of each runtime component depends
 on the bra `COMPLEX` configuration; constant evaluation uses Python precision.
 
 ### Block-local angle variables
 
-Initialized, mutable scalar `angle` and `angle[n]` locals are supported in
+Mutable scalar `angle` and `angle[n]` locals are supported in
 `if` and `else` bodies, `switch` arms, anonymous blocks, and supported loops.
 The width and initializer resolve names before the new binding is introduced;
 an enclosing binding becomes visible again after the block ends.
@@ -431,14 +438,13 @@ rules](#scalar-angles), including quantization and width conversion. Widths
 must be compile-time constants in the supported range, even in an empty loop.
 The initializer runs whenever execution reaches the declaration, including on
 repeated loop visits. Control flow that bypasses it also skips its runtime
-evaluation and checks. Uninitialized local angles and local arrays remain
-unsupported.
+evaluation and checks. Local arrays remain unsupported.
 
 ### Block-local Booleans
 
 Mutable scalar `bool` locals are supported in `if` and `else` bodies,
-`switch` arms, anonymous blocks, and supported loops. They require explicit
-initializers. An initializer can read an enclosing variable of the same name,
+`switch` arms, anonymous blocks, and supported loops. An initializer can read
+an enclosing variable of the same name,
 and that binding becomes visible again when execution leaves the block.
 
 ```qasm
@@ -466,8 +472,8 @@ or loop transfer that bypasses the declaration skips initialization.
 ### Block-local scalar bits
 
 Mutable scalar `bit` locals are supported in branches, `switch` arms,
-anonymous blocks, and supported loops. They require an explicit expression or
-measurement initializer. The initializer can read an enclosing binding of the
+anonymous blocks, and supported loops. An optional initializer can be an expression or
+measurement. The initializer can read an enclosing binding of the
 same name, and leaving the block restores that binding.
 
 ```qasm
@@ -9001,7 +9007,7 @@ Runtime `while` loops may also appear inside a `for` body, as described below.
 ### Expanded-range for-local integers
 
 A compile-time-expanded integer-range `for` body can declare mutable, unsized
-`int` variables with explicit initializers. The same scope rules apply in
+`int` variables with or without initializers. The same scope rules apply in
 supported nested bodies. An initializer can read the current iterator value.
 A declaration directly in the loop body cannot reuse the iterator's name, but
 an inner scope can shadow it. Supported collection scopes include
@@ -9260,7 +9266,7 @@ statements and instructions to the enclosing expansion budgets.
 ### Runtime-range for-local integers
 
 A runtime-bound integer-range `for` body can declare mutable, unsized `int`
-variables with explicit initializers. This also applies in supported
+variables with or without initializers. This also applies in supported
 conditional and loop bodies nested within the range body. Declarations inside
 expanded integer ranges follow the
 [expanded-range rules](#expanded-range-for-local-integers).
@@ -9370,7 +9376,7 @@ an empty source set `{}`.
 ### Integer-set for-local integers
 
 Both constant and runtime-valued integer-set `for` bodies support mutable,
-unsized `int` declarations with explicit initializers. Set elements use the
+unsized `int` declarations with or without initializers. Set elements use the
 enclosing scope, and each initializer can read the current iterator value.
 A declaration directly in the body cannot redeclare the iterator. A nested
 scope can shadow it.
@@ -9452,7 +9458,7 @@ remains unsupported. Static and runtime slice iteration are described below.
 
 A `for` body over a named whole one-dimensional `int`, `uint`, `float`,
 `bool`, `complex`, or `angle` array can declare mutable, unsized `int`
-variables with explicit initializers. The source array is resolved in the
+variables with or without initializers. The source array is resolved in the
 enclosing scope. A declaration directly in the body cannot redeclare the
 iterator, but a nested scope can shadow it.
 
@@ -10016,7 +10022,7 @@ unsupported for bit-register loop sources.
 ### Bit-register for-local integers
 
 A `for bit` loop over a named whole `bit[N]` or `const bit[N]` register can
-declare mutable, unsized `int` variables with explicit initializers, as shown
+declare mutable, unsized `int` variables with or without initializers, as shown
 above. This includes `N = 1`. Initializers can read the copied scalar-bit
 iterator using an explicit cast such as `int(value)`. A declaration directly
 in the body cannot redeclare the iterator, but a nested scope can shadow it.
@@ -10079,7 +10085,7 @@ loops support nesting, reentry, conditional gates, measurement, `break`, and
 #### Static selection for-local integers
 
 Loops over static ranges and index sets of mutable or constant bit registers
-support mutable, unsized `int` locals with explicit initializers, including
+support mutable, unsized `int` locals with or without initializers, including
 singleton selections. The initializer can read the copied iterator with
 `int(b)`. A declaration directly in the body cannot redeclare the iterator,
 but a nested scope can shadow it.
@@ -10146,7 +10152,7 @@ expressions remain outside this feature.
 
 Loops over runtime singleton sets, multi-entry sets, and ranges of named
 mutable or constant bit registers can declare mutable, unsized `int` locals
-with explicit initializers. A declaration directly in the body cannot
+with or without initializers. A declaration directly in the body cannot
 redeclare the iterator, but a nested scope can shadow it.
 
 The converter captures and checks the complete selection before running any
@@ -10512,7 +10518,7 @@ iterators cannot be modified.
 ### Angle-bit selection for-local integers
 
 Loops over supported static and runtime angle-bit selections can declare
-mutable, unsized `int` locals with explicit initializers. A local can read
+mutable, unsized `int` locals with or without initializers. A local can read
 the copied scalar bit with `int(b)`. A declaration directly in the body
 cannot redeclare the iterator, but a nested scope can shadow it.
 
