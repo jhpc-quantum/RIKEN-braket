@@ -200,6 +200,7 @@ The converter currently covers:
 - [block-local `float` declarations](#block-local-floating-point-variables);
 - [block-local `complex` declarations](#block-local-complex-variables);
 - [block-local `angle` declarations](#block-local-angle-variables);
+- [block-local unsized `const int` declarations](#block-local-integer-constants);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits), optionally
   initialized by an expression or measurement;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -323,6 +324,34 @@ default value or value retained from an earlier visit is promised. The converter
 does not detect every read before assignment. This rule also applies to the
 other local types described below, including each bit of a local `bit[N]`
 register.
+
+### Block-local integer constants
+
+Initialized, unsized `const int` declarations are supported in `if` and
+`else` bodies, `switch` arms, anonymous blocks, and supported loops. Their
+initializers must be supported compile-time integer expressions. A local
+constant can read visible enclosing constants and can shadow an outer name;
+the initializer resolves its names before the new binding is introduced.
+The outer binding becomes visible again when the block ends.
+
+```qasm
+OPENQASM 3.0;
+const int WIDTH = 2;
+int result = 0;
+{
+    const int WIDTH = WIDTH + 1;
+    bit[WIDTH] flags = "101";
+    result = WIDTH;
+}
+// result is 3 and the outer WIDTH is still 2.
+```
+
+The converter evaluates each constant at conversion time; it does not
+allocate a QCX variable for the constant. It checks declarations even in
+empty and skipped bodies. Initializers that depend on runtime variables or
+loop iterators are rejected, including in expanded loops. A local constant
+cannot be assigned after declaration. Sized local `const int` declarations
+and local constants of other types are not supported by this subset.
 
 ### Block-local unsigned integers
 
