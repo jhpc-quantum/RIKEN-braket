@@ -31376,7 +31376,7 @@ class AngleBitSelectionLoopValidationTests(unittest.TestCase):
                      'for bit[1] b in a[index] {}', 'for bit b in unsized[index] {}',
                      'for bit b in a[index:true] {}', 'for bit b in a[0:3] { b = scalar; }',
                      'for bit b in a[index] { index = b[0]; }',
-                     'for bit b in a[0:3] { bit[2] local; }',
+                     'for bit b in a[0:3] { bit[2] local=true; }',
                      'for bit b in a[0:3] { b = measure q; }',
                      'for bit a in a[0:3] { for bit b in a[0] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -31584,7 +31584,7 @@ class StaticBitSelectionLoopValidationTests(unittest.TestCase):
                      'for bit b in flags[0:3] { b = true; }',
                      'for bit b in FLAGS[0:3] { b = measure q; }',
                      'for bit b in flags[0:3] { copy = b[0]; }',
-                     'for bit b in flags[0:3] { bit[2] local; }',
+                     'for bit b in flags[0:3] { bit[2] local=true; }',
                      'for bit flags in flags[0:3] { for bit c in flags[0:0] {} }',
                      'for bit LOW in flags[LOW:HIGH] { for bit c in flags[LOW:HIGH] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -31758,7 +31758,7 @@ class RuntimeSingletonBitLoopFoundationTests(unittest.TestCase):
                      'for bit b in flags[{index}] { b = scalar; }',
                      'for bit b in FLAGS[{count}] { b = measure q; }',
                      'for bit b in flags[{index}] { copy = b[0]; }',
-                     'for bit b in flags[{index}] { bit[2] local; }',
+                     'for bit b in flags[{index}] { bit[2] local=true; }',
                      'for bit flags in flags[{index}] { for bit c in flags[{index}] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] {' + body + '}')
@@ -31904,7 +31904,7 @@ class RuntimeBitRangeLoopFoundationTests(unittest.TestCase):
                      'for bit b in flags[outer:stop] { b = scalar; }',
                      'for bit b in FLAGS[outer:stop] { b = measure q; }',
                      'for bit b in flags[outer:stop] { copy = b[0]; }',
-                     'for bit b in flags[outer:stop] { bit[2] local; }',
+                     'for bit b in flags[outer:stop] { bit[2] local=true; }',
                      'for bit flags in flags[outer:stop] { for bit b in flags[outer:stop] {} }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] {' + body + '}')
@@ -32240,7 +32240,7 @@ class RuntimeBitSetLoopFoundationTests(unittest.TestCase):
                      'for bit b in flags[{outer, 0}] { b = scalar; }',
                      'for bit b in FLAGS[{outer, 0}] { b = measure q; }',
                      'for bit b in flags[{outer, 0}] { copy = b[0]; }',
-                     'for bit b in flags[{outer, 0}] { bit[2] local; }'):
+                     'for bit b in flags[{outer, 0}] { bit[2] local=true; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] {' + body + '}')
 
@@ -33020,7 +33020,7 @@ class RuntimeAngleBitRangeLoopFoundationTests(unittest.TestCase):
         for body in ('for bit b in a[start:true:stop] {}', 'for bit[1] b in a[start:stop] {}',
                      'for bit b in unsized[start:stop] {}', 'for bit b in a[start:stop] { b = scalar; }',
                      'for bit b in a[start:stop] { index = b[0]; }',
-                     'for bit b in a[start:stop] { bit[2] local; }',
+                     'for bit b in a[start:stop] { bit[2] local=true; }',
                      'for bit a in a[start:stop] { for bit b in a[start:stop] {} }',
                      'for bit b in a[start:stop] { copy = a[start:stop]; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -36880,6 +36880,43 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class UninitializedLocalBitRegisterTests(unittest.TestCase):
+    def test_scope_assignment_and_singleton_identity(self):
+        for size, value in ((1, '1'), (3, '101')):
+            with self.subTest(size=size):
+                lines = convert(f'OPENQASM 3.0; bit[{size}] outer="{value}"; '
+                    f'{{ bit[{size}] outer; outer="{value}"; outer[0]=true; }}')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                expected = f'VAR {local} INT' + (f' {size}' if size > 1 else '')
+                self.assertIn(expected, lines)
+                with self.assertRaises(qasm2qcx.QASM2QCXError):
+                    convert(f'OPENQASM 3.0; {{ bit[{size}] b; b=true; }}')
+
+    def test_discovery_and_invalid_widths_in_empty_loops(self):
+        prefix = 'OPENQASM 3.0; const int WIDTH=3; int runtime_width=3; for int i in [1:0] { '
+        for declaration in ('bit[WIDTH] WIDTH;', 'bit[1] b;', 'bit[3] b;'):
+            with self.subTest(declaration=declaration):
+                lines = convert(prefix + declaration + ' }')
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                self.assertFalse(any(line.startswith(f'LET {local}') for line in lines))
+        for width in ('i', 'runtime_width', '0', '-1', 'true'):
+            with self.subTest(width=width), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + f'bit[{width}] b;' + ' }')
+
+    def test_scope_forms_and_no_declaration_site_write(self):
+        for wrapper in ('{{ bit[2] b; b="10"; }}',
+                        'if (true) {{ bit[2] b; b="10"; }}',
+                        'switch(1) {{ case 1 {{ bit[2] b; b="10"; }} }}',
+                        'int last=2; for int i in [0:last] {{ bit[2] b; b="10"; }}',
+                        'while (false) {{ bit[2] b; b="10"; }}'):
+            with self.subTest(wrapper=wrapper):
+                lines = convert('OPENQASM 3.1; ' + wrapper.format())
+                local, = [line.split()[1] for line in lines if line.startswith('VAR QASM2QCX_LOCAL_')]
+                self.assertIn(f'VAR {local} INT 2', lines)
+                writes = [line for line in lines if line.startswith(f'LET {local}')]
+                self.assertEqual(len(writes), 2)
+
+
 class UninitializedLocalScalarTests(unittest.TestCase):
     def test_assign_before_read_in_blocks_and_loops(self):
         cases = (('int', '2'), ('uint', '2'), ('uint[4]', '2'), ('float', '2.0'),
@@ -36907,7 +36944,7 @@ class UninitializedLocalScalarTests(unittest.TestCase):
                             'uint[1000] v;', 'angle[1000] v;'):
             with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + declaration + ' }')
-        for declaration in ('float[32] v;', 'complex[float[32]] v;', 'int[4] v;', 'bit[2] v;'):
+        for declaration in ('float[32] v;', 'complex[float[32]] v;', 'int[4] v;'):
             with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3.0; { ' + declaration + ' }')
 
@@ -37287,7 +37324,7 @@ class BlockLocalBitTests(unittest.TestCase):
             ('{ bit saved = 0; } bit result = saved;', qasm2qcx.NoVariableNameException),
             ('{ bit saved = saved; }', qasm2qcx.NoVariableNameException),
             ('{ bool saved = false; bit saved = 0; }', qasm2qcx.DuplicateIdentifierException),
-            ('{ bit[2] saved; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('{ bit[2] saved=true; }', qasm2qcx.UnsupportedOpenQASMError),
         )
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
@@ -37330,7 +37367,7 @@ class BlockLocalBitRegisterTests(unittest.TestCase):
             ('{ bit[0] flags = "1"; }', qasm2qcx.InvalidDeclarationException),
             ('{ bit[2] flags = "1"; }', qasm2qcx.InvalidBitOperandException),
             ('{ bit[1] flags = "10"; }', qasm2qcx.InvalidBitOperandException),
-            ('{ bit[1] flags; }', qasm2qcx.UnsupportedOpenQASMError),
+            ('{ bit[1] flags=true; }', qasm2qcx.UnsupportedOpenQASMError),
             ('const int N = 2; { int N = 2; { bit[N] flags = "10"; } }', qasm2qcx.NoVariableNameException),
             ('{ bit[1] flags = "1"; } bit result = flags[0];', qasm2qcx.NoVariableNameException),
         )

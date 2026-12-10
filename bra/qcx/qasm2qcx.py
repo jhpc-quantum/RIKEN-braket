@@ -1026,7 +1026,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                         if child.type.size is not None:
                             self.visit(child.type.size)
                     if isinstance(child.type, ast.BitType) and child.type.size is not None:
-                        if not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
+                        if initializer is not None and not isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                         ast.QuantumMeasurement, ast.UnaryExpression,
                                                         ast.BinaryExpression)):
                             raise UnsupportedOpenQASMError(
@@ -7246,9 +7246,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                                                  and child.type.size is not None):
                     continue
                 if (isinstance(child.type, ast.BitType) and child.type.size is not None
-                        and isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
+                        and (initializer is None or isinstance(initializer, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                      ast.QuantumMeasurement, ast.UnaryExpression,
-                                                     ast.BinaryExpression))):
+                                                     ast.BinaryExpression)))):
                     if not self.__loop_bound_names(child.type.size).isdisjoint(iterators):
                         raise InvalidDeclarationException('Bit register width cannot depend on a for-loop iterator')
                     self.__discover_local_bit_register(child.identifier.name, child.type, initializer, iterators)
@@ -14486,11 +14486,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __discover_local_bit_register(
             self, name: str, variable_type: ast.BitType,
             initializer: (ast.BitstringLiteral | ast.Identifier | ast.IndexExpression
-                          | ast.QuantumMeasurement | ast.UnaryExpression | ast.BinaryExpression),
+                          | ast.QuantumMeasurement | ast.UnaryExpression | ast.BinaryExpression | None),
             iterators: dict[str, ValueType] | None = None) -> None:
         if name in self.__bit_register_source_sizes:
             return
         width = self.__bit_type_size(variable_type, name)
+        if initializer is None:
+            self.__bit_register_source_sizes[name] = width
+            return
         if isinstance(initializer, ast.BitstringLiteral):
             if initializer.width != width:
                 raise InvalidBitOperandException(
@@ -14570,9 +14573,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     if name not in self.__angle_variable_types:
                         self.__angle_variable_types[name] = self.__angle_type(statement.type)
                 if (isinstance(statement.type, ast.BitType) and statement.type.size is not None
-                        and isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
+                        and (statement.init_expression is None or isinstance(statement.init_expression, (ast.BitstringLiteral, ast.Identifier, ast.IndexExpression,
                                                                    ast.QuantumMeasurement, ast.UnaryExpression,
-                                                                   ast.BinaryExpression))):
+                                                                   ast.BinaryExpression)))):
                     self.__discover_local_bit_register(source_name, statement.type, statement.init_expression)
                 return
             base_type = (statement.type.base_type if isinstance(statement.type, ast.ArrayType)
