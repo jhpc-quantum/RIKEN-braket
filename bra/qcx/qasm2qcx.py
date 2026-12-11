@@ -6647,6 +6647,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         else (ValueType.INT, False))
         if ((name in self.__const_bit_variable_values_map or name in self.__const_angle_values)
                 and not self.__is_initialization_process
+                and name not in self.__local_constants
                 and name not in self.__declared_constant_variables):
             raise NoVariableNameException(name)
         for constants, value_type in (

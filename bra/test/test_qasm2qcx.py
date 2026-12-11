@@ -36927,6 +36927,9 @@ class BlockLocalConstBoolBitTests(unittest.TestCase):
                 self.assertFalse(any(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines))
         convert('OPENQASM 3.0; for int i in [1:0] '
                 '{ if(false) { const bool FLAG=true; const bit VALUE=FLAG; } }')
+        for bounds in ('[1:0]', '[0:1]'):
+            convert('OPENQASM 3.0; for int i in ' + bounds +
+                    ' { if(false) { const bit B=1; bit x=B; } }')
 
     def test_loop_rejects_nonconstant_initializers_and_mutation(self):
         prefix = 'OPENQASM 3.0; int last=1; bool runtime=true; '
