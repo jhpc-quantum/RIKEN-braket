@@ -36922,6 +36922,40 @@ class BlockLocalConstBitRegisterTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
 
+    def test_skipped_loop_paths_and_transfers(self):
+        prefix = 'OPENQASM 3.0; int last=2; int width=4; bit[4] live="1010"; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'for int i in [0:last]', 'while(false)'):
+            for body, error in (('continue; const bit[4] A=live;', qasm2qcx.NoConstantExpressionException),
+                                ('if(false) { const bit[width] A="1010"; }', qasm2qcx.QASM2QCXError),
+                                ('break; const bit[4] A=A;', qasm2qcx.NoVariableNameException),
+                                ('const bit[4] A="1010"; A^="1111";', qasm2qcx.QASM2QCXError),
+                                ('const bit[4] A="1010"; const bit[4] A="1111";', qasm2qcx.DuplicateIdentifierException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+            for nested in ('if(false)', 'while(false)'):
+                convert(prefix + header + ' { ' + nested +
+                        ' { const bit[4] A="1010"; int x=popcount(A); } }')
+
+    def test_iterator_dependencies_and_read_only_destinations(self):
+        prefix = 'OPENQASM 3.0; int last=2; qubit[4] q; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for declaration, error in (('const bit[i] A="1";', qasm2qcx.InvalidDeclarationException),
+                                       ('const bit[4] A=bit[4](uint[4](i));', qasm2qcx.NoConstantExpressionException)):
+                with self.subTest(header=header, declaration=declaration), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + declaration + ' }')
+        for statement in ('A="0000";', 'A[0]=0;', 'A[1:2]="00";',
+                          'A^="1111";', 'A=measure q;'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + '{ const bit[4] A="1010"; ' + statement + ' }')
+
+    def test_runtime_consumers_and_singleton_register(self):
+        convert('OPENQASM 3.0; int i=0; int j=3; bit[2] result="00"; '
+                '{ const bit[4] A="1010"; result=A[{i,j}]; '
+                'int count=popcount(A[i:j]); const bit[1] B="1"; result[0]=B[0]; }')
+
+
+
 
 class BlockLocalConstAngleTests(unittest.TestCase):
     def test_width_and_initializer_shadowing(self):

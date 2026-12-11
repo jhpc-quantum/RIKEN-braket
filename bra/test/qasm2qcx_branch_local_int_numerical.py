@@ -622,6 +622,23 @@ def check_local_boolean_and_bit_constants(bra):
         }}''', ['123', '4'])
 
 
+def check_local_constant_bit_registers(bra):
+    check_output(bra, '''OPENQASM 3.1; const bit[4] A="1010"; int r=0; int x=4; int selector=1;
+        if (selector==1) { const bit[4] A=~A; r=int(uint[4](A)); }
+        switch(selector) { case 1 { const bit[2] B=A[1:2]; r+=int(uint[2](B)); }
+                           default { const bit[1] B="1"; r+=int(uint[1](B)); } }
+        { const bit[4] A=rotl(A,1); r+=int(uint[4](A)); } r+=int(uint[4](A));''', ['21', '4'])
+
+    prefix = 'OPENQASM 3.0; const bit[4] A="1010"; int r=0; int x=4; int last=4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i=-1; while (i<last)', 'i+=1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            const bit[4] A=~A; if (i==0) {{ continue; }}
+            if (i==4) {{ break; }} r+=int(uint[4](A));
+        }}''', ['15', '4'])
+
+
 def check_local_angle_constants(bra):
     check_output(bra, '''OPENQASM 3.1; const int WIDTH=4; const angle[4] A=pi/2;
         int r=0; int x=4; int selector=1;
@@ -909,6 +926,7 @@ def main():
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
     check_local_boolean_and_bit_constants(bra)
+    check_local_constant_bit_registers(bra)
     check_local_angle_constants(bra)
     check_local_complex_constants(bra)
     check_local_float_constants(bra)
