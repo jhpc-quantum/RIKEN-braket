@@ -36919,6 +36919,25 @@ class RuntimeConstantBitIndexTests(unittest.TestCase):
                 convert('OPENQASM 3.0; const bit[4] A="1010"; '
                         + header + ' { bit b=A[i]; }')
 
+    def test_skipped_paths_nested_reads_and_temporary_lifetimes(self):
+        source = ('OPENQASM 3.0; const bit[4] A="1010"; int i=1; bit out=0; '
+                  'if(false) { out=A[i]; } '
+                  'while(false) { out=A[int(A[i])]; } '
+                  'out=A[i] && A[i+1];')
+        program = qasm2qcx.openqasm3.parser.parse(source)
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+        lines = list(converter)
+        self.assertTrue(any(line.startswith('ASSERT ') and line.endswith(' < 4') for line in lines))
+
+    def test_invalid_types_and_constant_destinations_even_when_skipped(self):
+        prefix = 'OPENQASM 3.0; const bit[4] A="1010"; int i=1; '
+        for body in ('float f=1; bit b=A[f];', 'A[i]=0;', 'A[{i}]="0";',
+                     'const bit b=A[i];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + 'for int j in [1:0] { if(false) { ' + body + ' } }')
+
 
 class BlockLocalConstBitRegisterTests(unittest.TestCase):
     def test_shadowing_copy_and_selections(self):
