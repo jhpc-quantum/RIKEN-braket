@@ -3919,15 +3919,31 @@ positive constant integer, and its initializer must be a constant register
 expression of exactly that width. Bit-string literals and earlier constant
 registers support `~`, `&`, `|`, `^`, `<<`, `>>`, `rotl`, and `rotr`, static
 selections, `popcount`, and equal-width `==`/`!=` comparisons. Widths above the
-native integer width are supported. No QCX storage is allocated for the constant;
-runtime uses supply literal bits, including in mixed constant/mutable register
-expressions, copies into mutable registers, conditions, and gate parameters.
+native integer width are supported. No persistent QCX storage is allocated for
+the constant; supported uses include mixed constant/mutable register expressions,
+copies into mutable registers, conditions, and gate parameters. Runtime
+indexing can use temporary storage for the lookup.
 
 As for mutable registers, index zero is the least significant bit. Range bounds
 are inclusive, negative static indices count from the end, and the first position
 in a range/set selection becomes the least significant selected bit. Repeated
 source positions are allowed. `FLAGS[0]` is a scalar bit, whereas `FLAGS[0:0]`
 and `FLAGS[{0}]` are one-bit registers.
+
+An INT or UINT expression can select a single bit at runtime, including from
+a block-local constant register. The converter captures the index once, checks
+that it is in `[-n, n)`, and normalizes a negative index by adding `n`. The
+result is a runtime scalar `bit`, so it cannot initialize a `const` declaration.
+UINT indices must also fit the QCX INT index type. Checks occur only when the
+read is reached; skipped paths still undergo name and type validation. Wide
+registers use temporary native-width UINT words for the lookup.
+
+```qasm
+OPENQASM 3.0;
+const bit[4] FLAGS = "1010";
+int index = -1;
+bit selected = FLAGS[index]; // 1, read at runtime.
+```
 
 Declarations retain source-order visibility: self-references, forward references,
 and duplicate names are rejected. Widths are fixed in declaration scope, even
