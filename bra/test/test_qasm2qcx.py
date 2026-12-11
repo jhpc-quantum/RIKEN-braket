@@ -36910,11 +36910,38 @@ class BlockLocalConstBoolBitTests(unittest.TestCase):
                  ('{ const bit B=1; B=0; }', qasm2qcx.InvalidDeclarationException),
                  ('qubit q; { const bit B=1; B=measure q; }', qasm2qcx.InvalidBitOperandException),
                  ('{ const bit B=1; } bit x=B;', qasm2qcx.NoVariableNameException),
-                 ('{ const bit[1] B="1"; }', qasm2qcx.UnsupportedOpenQASMError),
-                 ('for int i in [1:0] { const bool B=true; }', qasm2qcx.UnsupportedOpenQASMError))
+                 ('{ const bit[1] B="1"; }', qasm2qcx.UnsupportedOpenQASMError))
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
+
+    def test_constants_in_loops_and_repeated_discovery(self):
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(header=header):
+                lines = convert('OPENQASM 3.0; const bool FLAG=true; int result=0; '
+                                + header + ' { const bool FLAG=!FLAG; '
+                                'const bit VALUE=FLAG; if (!VALUE) { result=2; } }')
+                if '[1:0]' in header:
+                    self.assertNotIn('LET RESULT63 := 2', lines)
+                self.assertFalse(any(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines))
+        convert('OPENQASM 3.0; for int i in [1:0] '
+                '{ if(false) { const bool FLAG=true; const bit VALUE=FLAG; } }')
+
+    def test_loop_rejects_nonconstant_initializers_and_mutation(self):
+        prefix = 'OPENQASM 3.0; int last=1; bool runtime=true; '
+        for header in ('for int i in [0:1]', 'for int i in [1:0]',
+                       'for int i in [0:last]', 'while(false)'):
+            for body, error in (('const bool FLAG=runtime;', qasm2qcx.NoConstantExpressionException),
+                                ('const bit FLAG=runtime;', qasm2qcx.NoConstantExpressionException),
+                                ('const bool FLAG=true; FLAG=false;', qasm2qcx.InvalidDeclarationException),
+                                ('const bit FLAG=1; FLAG=0;', qasm2qcx.InvalidBitOperandException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+        for header in ('for int i in [0:1]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for declaration in ('const bool FLAG=bool(i);', 'const bit FLAG=bit(i);'):
+                with self.subTest(header=header, declaration=declaration), self.assertRaises(qasm2qcx.NoConstantExpressionException):
+                    convert(prefix + header + ' { ' + declaration + ' }')
 
 
 class BlockLocalConstUintTests(unittest.TestCase):
