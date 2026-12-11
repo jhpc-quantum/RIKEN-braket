@@ -200,7 +200,7 @@ The converter currently covers:
 - [block-local `float` declarations](#block-local-floating-point-variables);
 - [block-local `complex` declarations](#block-local-complex-variables);
 - [block-local `angle` declarations](#block-local-angle-variables);
-- [block-local unsized `const int` declarations](#block-local-integer-constants);
+- [block-local `const int` and `const uint` declarations](#block-local-integer-constants);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits), optionally
   initialized by an expression or measurement;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -327,8 +327,9 @@ register.
 
 ### Block-local integer constants
 
-Initialized, unsized `const int` declarations are supported in `if` and
-`else` bodies, `switch` arms, anonymous blocks, and supported loops. Their
+Initialized, unsized `const int`, `const uint`, and `const uint[n]`
+declarations are supported in `if` and `else` bodies, `switch` arms,
+anonymous blocks, and supported loops. Their
 initializers must be supported compile-time integer expressions. A local
 constant can read visible enclosing constants and can shadow an outer name;
 the initializer resolves its names before the new binding is introduced.
@@ -346,12 +347,19 @@ int result = 0;
 // result is 3 and the outer WIDTH is still 2.
 ```
 
+For `const uint[n]`, the width is resolved before the local binding is
+introduced. The existing [unsigned integer rules](#unsigned-integers) govern
+supported widths, conversions, and normalization; unsized `const uint` uses
+the native QCX UINT width. Widths that depend on runtime variables or loop
+iterators are rejected, including in empty loops.
+
 The converter evaluates each constant at conversion time; it does not
 allocate a QCX variable for the constant. It checks declarations even in
 empty and skipped bodies. Initializers that depend on runtime variables or
 loop iterators are rejected, including in expanded loops. A local constant
 cannot be assigned after declaration. Sized local `const int` declarations
-and local constants of other types are not supported by this subset.
+and local constants of types other than `int` and `uint` are not supported by
+this subset.
 
 ### Block-local unsigned integers
 
