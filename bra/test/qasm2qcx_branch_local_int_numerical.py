@@ -622,6 +622,27 @@ def check_local_boolean_and_bit_constants(bra):
         }}''', ['123', '4'])
 
 
+def check_local_complex_constants(bra):
+    check_output(bra, '''OPENQASM 3.1; const complex C=1+2im; int r=0; int x=4; int selector=1;
+        if (selector==1) { const complex C=C+1; r=int(real(C)); }
+        switch(selector) { case 1 { const complex[float] C=1+3im; r+=int(imag(C)); }
+                           default { const complex C=2; r+=int(real(C)); } }
+        { const complex C=C+1im; r+=int(imag(C)); } r+=int(real(C));''', ['9', '4'])
+
+    prefix = 'OPENQASM 3.0; const complex C=1+1im; int r=0; int x=4; int last=4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i=-1; while (i<last)', 'i+=1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            const complex C=C+1im; if (i==0) {{ continue; }}
+            if (i==4) {{ break; }} r+=int(imag(C));
+        }}''', ['6', '4'])
+
+    amplitude = 1 / math.sqrt(2)
+    check_amplitudes(bra, 'qubit q; h q; { const complex C=0+pi*1im; p(imag(C)) q; }',
+                     [amplitude, -amplitude])
+
+
 def check_local_float_constants(bra):
     check_output(bra, '''OPENQASM 3.1; const float C=1.0; int r=0; int x=4; int selector=1;
         if (selector==1) { const float C=C+1; r=int(C); }
@@ -865,6 +886,7 @@ def main():
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
     check_local_boolean_and_bit_constants(bra)
+    check_local_complex_constants(bra)
     check_local_float_constants(bra)
     check_local_unsigned_constants(bra)
     check_local_integer_constants(bra)

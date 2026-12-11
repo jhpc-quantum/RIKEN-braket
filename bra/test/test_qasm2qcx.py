@@ -36923,6 +36923,35 @@ class BlockLocalConstComplexTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
 
+    def test_skipped_loop_paths_and_transfers(self):
+        prefix = 'OPENQASM 3.0; int last=2; complex live=1im; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'for int i in [0:last]', 'while(false)'):
+            for body, error in (('continue; const complex C=live;', qasm2qcx.NoConstantExpressionException),
+                                ('if(false) { const complex C=live; }', qasm2qcx.NoConstantExpressionException),
+                                ('break; const complex C=C;', qasm2qcx.NoVariableNameException),
+                                ('const complex C=1im; C+=1im;', qasm2qcx.InvalidDeclarationException),
+                                ('const complex C=1im; const complex C=2im;', qasm2qcx.DuplicateIdentifierException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+            for nested in ('if(false)', 'while(false)'):
+                convert(prefix + header + ' { ' + nested +
+                        ' { const complex C=1+2im; float x=real(C)+imag(C); } }')
+
+    def test_loop_iterator_and_short_circuit_dependencies(self):
+        prefix = 'OPENQASM 3.0; int last=2; bool live=true; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for declaration in ('const complex C=complex(i);',
+                                'const complex C=complex(false && bool(i));',
+                                'const complex C=complex(false && live);'):
+                with self.subTest(header=header, declaration=declaration), self.assertRaises(qasm2qcx.NoConstantExpressionException):
+                    convert(prefix + header + ' { ' + declaration + ' }')
+
+    def test_component_values_can_supply_gate_parameters(self):
+        lines = convert('OPENQASM 3.0; include "stdgates.inc"; qubit q; '
+                        '{ const complex C=1.0+2.0im; rx(real(C)+imag(C)) q; }')
+        self.assertTrue(any(line.startswith('EX 0 ') for line in lines))
+
 
 class BlockLocalConstFloatTests(unittest.TestCase):
     def test_scope_shadowing_and_constant_expressions(self):
