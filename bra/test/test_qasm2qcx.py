@@ -36919,6 +36919,35 @@ class BlockLocalConstAngleTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
 
+    def test_skipped_loop_paths_and_transfers(self):
+        prefix = 'OPENQASM 3.0; int last=2; int width=4; angle[4] live=pi; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'for int i in [0:last]', 'while(false)'):
+            for body, error in (('continue; const angle[4] A=live;', qasm2qcx.NoConstantExpressionException),
+                                ('if(false) { const angle[width] A=pi; }', qasm2qcx.InvalidDeclarationException),
+                                ('break; const angle[4] A=A;', qasm2qcx.NoVariableNameException),
+                                ('const angle[4] A=pi; A+=A;', qasm2qcx.InvalidDeclarationException),
+                                ('const angle[4] A=pi; const angle[4] A=0.0;', qasm2qcx.DuplicateIdentifierException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+            for nested in ('if(false)', 'while(false)'):
+                convert(prefix + header + ' { ' + nested +
+                        ' { const angle[4] A=pi/2; float x=sin(A); } }')
+
+    def test_iterator_width_and_initializer_dependencies(self):
+        prefix = 'OPENQASM 3.0; int last=2; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for declaration, error in (('const angle[i] A=pi;', qasm2qcx.InvalidDeclarationException),
+                                       ('const angle[4] A=float(i);', qasm2qcx.NoConstantExpressionException),
+                                       ('const angle[4] A=float(false && bool(i));', qasm2qcx.NoConstantExpressionException)):
+                with self.subTest(header=header, declaration=declaration), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + declaration + ' }')
+
+    def test_local_constant_gate_parameter(self):
+        lines = convert('OPENQASM 3.0; include "stdgates.inc"; qubit q; '
+                        '{ const angle[4] A=pi; p(A) q; }')
+        self.assertTrue(any(line.startswith('R 0 ') for line in lines))
+
 
 class BlockLocalConstComplexTests(unittest.TestCase):
     def test_shadowing_and_complex_functions(self):
