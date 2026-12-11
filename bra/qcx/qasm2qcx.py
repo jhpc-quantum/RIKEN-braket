@@ -1045,7 +1045,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not (isinstance(child.type, (ast.UintType, ast.BoolType))
+                    if not (isinstance(child.type, (ast.UintType, ast.BoolType, ast.AngleType))
                             or (isinstance(child.type, ast.BitType) and child.type.size is None)
                             or (isinstance(child.type, ast.FloatType) and child.type.size is None)
                             or (isinstance(child.type, ast.ComplexType)
@@ -1053,8 +1053,8 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                                      or (isinstance(child.type.base_type, ast.FloatType)
                                          and child.type.base_type.size is None)))
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
-                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int, uint, unsized float or complex, bool, or scalar bit')
-                    if isinstance(child.type, ast.UintType):
+                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int, uint, angle, unsized float or complex, bool, or scalar bit')
+                    if isinstance(child.type, (ast.UintType, ast.AngleType)):
                         if child.type.size is not None:
                             self.visit(child.type.size)
                     if not isinstance(child.init_expression, ast.Expression):
@@ -7269,6 +7269,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if (isinstance(child.type, ast.UintType) and child.type.size is not None
                         and self.__loop_bound_names(child.type.size) & set(iterators)):
                     raise InvalidDeclarationException('UINT width must be a constant integer, not a loop iterator')
+                if (isinstance(child.type, ast.AngleType) and child.type.size is not None
+                        and self.__loop_bound_names(child.type.size) & set(iterators)):
+                    raise InvalidDeclarationException('Angle width must be a constant integer, not a loop iterator')
                 self.visit(child)
                 continue
             if isinstance(child, ast.ClassicalDeclaration) and child.identifier.name in self.__local_types:
@@ -12118,6 +12121,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     or variable_name in self.__const_uint_variable_name_values_map
                     or variable_name in self.__const_float_variable_name_values_map
                     or variable_name in self.__const_complex_variable_name_values_map
+                    or variable_name in self.__const_angle_values
                     or variable_name in self.__const_bool_variable_values_map
                     or variable_name in self.__const_bit_variable_values_map):
                 return  # Loop validation and expansion can revisit a declaration.
