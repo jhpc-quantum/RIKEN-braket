@@ -36921,6 +36921,32 @@ class BlockLocalConstFloatTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
 
+    def test_loop_validation_including_skipped_paths_and_transfers(self):
+        prefix = 'OPENQASM 3.0; int last=2; float runtime=1.0; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'for int i in [0:last]', 'while(false)'):
+            for body, error in (('continue; const float C=runtime;', qasm2qcx.NoConstantExpressionException),
+                                ('if(false) { const float C=runtime; }', qasm2qcx.NoConstantExpressionException),
+                                ('break; const float C=C;', qasm2qcx.NoVariableNameException),
+                                ('const float C=1.0; C+=1.0;', qasm2qcx.InvalidDeclarationException),
+                                ('const float C=1.0; float x=C; const float C=2.0;', qasm2qcx.DuplicateIdentifierException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+            convert(prefix + header + ' { if(false) { const float C=sin(pi/2); float x=C; } }')
+
+    def test_loop_iterator_and_short_circuit_dependencies(self):
+        prefix = 'OPENQASM 3.0; int last=2; bool live=true; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for declaration in ('const float C=float(i);', 'const float C=float(false && bool(i));',
+                                'const float C=float(false && live);'):
+                with self.subTest(header=header, declaration=declaration), self.assertRaises(qasm2qcx.NoConstantExpressionException):
+                    convert(prefix + header + ' { ' + declaration + ' }')
+
+    def test_constants_can_supply_gate_parameters(self):
+        lines = convert('OPENQASM 3.0; include "stdgates.inc"; qubit q; '
+                        '{ const float THETA=pi/2; rx(THETA) q; }')
+        self.assertTrue(any(line.startswith('EX 0 ') for line in lines))
+
 
 class BlockLocalConstBoolBitTests(unittest.TestCase):
     def test_shadowing_and_constant_conversions(self):
