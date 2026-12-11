@@ -203,6 +203,7 @@ The converter currently covers:
 - [block-local `const int` and `const uint` declarations](#block-local-integer-constants);
 - [block-local `const float` declarations](#block-local-floating-point-constants);
 - [block-local `const complex` declarations](#block-local-complex-constants);
+- [block-local `const angle` and `const angle[n]` declarations](#block-local-angle-constants);
 - [block-local `const bool` and scalar `const bit` declarations](#block-local-boolean-and-scalar-bit-constants);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits), optionally
   initialized by an expression or measurement;
@@ -414,6 +415,31 @@ Initializer names are resolved before introducing the local binding; a
 shadowed outer name becomes visible again after the block. Explicitly sized
 complex components and local complex arrays remain unsupported. Constant
 evaluation uses Python floating-point precision.
+
+### Block-local angle constants
+
+Initialized `const angle` and `const angle[n]` declarations are supported in
+`if` and `else` bodies, `switch` arms, anonymous blocks, and supported loops.
+Widths and initializers are resolved before the local binding is introduced,
+so they can refer to an outer name that the declaration shadows. The outer
+binding becomes visible again after the block.
+
+```qasm
+OPENQASM 3.0;
+const angle[4] A = pi / 2;
+bit[4] result = "0000";
+{
+    const angle[4] A = A + angle[4](pi / 2);
+    result = bit[4](A);
+}
+// result is "1000" and the outer A remains pi / 2.
+```
+
+Widths and initializers must be supported compile-time expressions. Runtime
+variables and loop iterators cannot supply them, including in skipped or empty
+bodies. The existing [angle width and conversion rules](#scalar-angles) apply. Local
+constants use no QCX storage and cannot be assigned or modified through bit
+selections.
 
 ### Block-local Boolean and scalar-bit constants
 
@@ -12642,6 +12668,7 @@ index checks, repeated visits, switch arms, and transfers in nested loops.
 Boolean and scalar-bit constant cases also check shadowing and loop transfers.
 Float constant cases check shadowing, loop transfers, and gate amplitudes.
 Complex constant cases also check component extraction and gate amplitudes.
+Angle constant cases check bit patterns, width conversion, and gate amplitudes.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
 changing source is read on each visit and that the two registers can be
