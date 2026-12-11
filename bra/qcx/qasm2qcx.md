@@ -667,6 +667,14 @@ qubit operand in skipped bodies.
 
 ### Block-local bit registers
 
+The converter accepts mutable block-local bit registers as an extension. The
+published [OpenQASM 3.0](https://openqasm.com/versions/3.0/language/types.html#arrays)
+and [3.1](https://openqasm.com/versions/3.1/language/types.html#arrays)
+specifications describe registers as arrays and require arrays to be global.
+The live specification distinguishes bit registers from `array` types, but
+their local-scope status remains unclear. Programs using this extension may
+not be accepted by other OpenQASM implementations.
+
 Mutable `bit[N]` locals are supported in branches, `switch` arms, anonymous
 blocks, and supported `for` and `while` loops. The converter resolves `N` as a
 positive compile-time integer in the scope visible before the declaration.
