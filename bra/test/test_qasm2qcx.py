@@ -36911,11 +36911,40 @@ class BlockLocalConstUintTests(unittest.TestCase):
                  ('{ const uint N=N; }', qasm2qcx.NoVariableNameException),
                  ('int value=1; { const uint N=value; }', qasm2qcx.NoConstantExpressionException),
                  ('{ const uint N=1; N=2; }', qasm2qcx.InvalidDeclarationException),
-                 ('{ const uint N=1; } uint value=N;', qasm2qcx.NoVariableNameException),
-                 ('for int i in [1:0] { const uint N=1; }', qasm2qcx.UnsupportedOpenQASMError))
+                 ('{ const uint N=1; } uint value=N;', qasm2qcx.NoVariableNameException))
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
+
+    def test_loop_constant_widths_and_repeated_discovery(self):
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(header=header):
+                lines = convert('OPENQASM 3.0; const uint WIDTH=4; int result=0; ' + header + ''' {
+                    const uint[WIDTH] WIDTH=17;
+                    const uint[4] VALUE=WIDTH+1;
+                    bit[VALUE] flags="10";
+                    result=int(VALUE);
+                }''')
+                self.assertTrue(any(line.startswith('VAR QASM2QCX_LOCAL_') and line.endswith(' INT 2')
+                                    for line in lines))
+                if '[1:0]' in header:
+                    self.assertNotIn('LET RESULT63 := 2', lines)
+        convert('OPENQASM 3.0; for int i in [1:0] '
+                '{ if(false) { const uint[4] N=17; bit[N] flags; } }')
+
+    def test_loop_rejects_invalid_widths_initializers_and_assignments(self):
+        prefix = 'OPENQASM 3.0; int last=1; int runtime=3; '
+        for header in ('for int i in [0:1]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for body, error in (('const uint[4] N=i;', qasm2qcx.NoConstantExpressionException),
+                                ('const uint[4] N=runtime;', qasm2qcx.NoConstantExpressionException),
+                                ('const uint[i] N=1;', qasm2qcx.InvalidDeclarationException),
+                                ('const uint[runtime] N=1;', qasm2qcx.InvalidDeclarationException),
+                                ('const uint[4] N=1; N=2;', qasm2qcx.InvalidDeclarationException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+        with self.assertRaises(qasm2qcx.InvalidDeclarationException):
+            convert(prefix + 'for int i in [1:0] { while(false) { const uint[i] N=1; } }')
 
 
 class ConstantSelfReferenceTests(unittest.TestCase):

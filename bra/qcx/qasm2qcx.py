@@ -1049,8 +1049,6 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
                         raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int or uint')
                     if isinstance(child.type, ast.UintType):
-                        if loop is not None:
-                            raise UnsupportedOpenQASMError('block-local UINT constant inside a loop')
                         if child.type.size is not None:
                             self.visit(child.type.size)
                     if not isinstance(child.init_expression, ast.Expression):
@@ -7261,6 +7259,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     and child.identifier.name in self.__local_constants):
                 if self.__loop_bound_names(child.init_expression) & set(iterators):
                     raise NoConstantExpressionException
+                if (isinstance(child.type, ast.UintType) and child.type.size is not None
+                        and self.__loop_bound_names(child.type.size) & set(iterators)):
+                    raise InvalidDeclarationException('UINT width must be a constant integer, not a loop iterator')
                 self.visit(child)
                 continue
             if isinstance(child, ast.ClassicalDeclaration) and child.identifier.name in self.__local_types:
@@ -12100,7 +12101,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     and variable_name in self.__loop_bound_names(statement.init_expression))):
             raise NoVariableNameException(variable_name)
         if variable_name in self.__local_constants:
-            if variable_name in self.__const_int_variable_name_values_map:
+            if (variable_name in self.__const_int_variable_name_values_map
+                    or variable_name in self.__const_uint_variable_name_values_map):
                 return  # Loop validation and expansion can revisit a declaration.
             if statement.init_expression is None:
                 raise NoConstantExpressionException
