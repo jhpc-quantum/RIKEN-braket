@@ -26015,7 +26015,7 @@ class BranchLocalIntResolutionTests(unittest.TestCase):
     def test_duplicate_names_and_other_declaration_types_are_rejected(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             self.resolve('if (true) { int local; int local; }')
-        for declaration in ('int[32] local;', 'const uint local = 1;'):
+        for declaration in ('int[32] local;', 'const float local = 1.0;'):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'unsupported block-local declaration type'):
                 self.resolve('if (false) {} else { ' + declaration + ' }')
@@ -26487,7 +26487,7 @@ class WhileLocalIntLoweringTests(unittest.TestCase):
     def test_invalid_local_declarations_are_rejected_even_after_a_transfer(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             convert('OPENQASM 3.0; while (false) { break; int local = 0; int local = 1; }')
-        for declaration in ('int[32] local;', 'int[8] local = 0;', 'const uint local = 0;'):
+        for declaration in ('int[32] local;', 'int[8] local = 0;', 'const float local = 0.0;'):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.0; while (false) { continue; ' + declaration + ' }')
@@ -27175,7 +27175,7 @@ class SwitchLocalIntLoweringTests(unittest.TestCase):
     def test_invalid_arm_declarations_are_rejected_even_when_unreached(self):
         with self.assertRaisesRegex(qasm2qcx.DuplicateIdentifierException, 'local'):
             convert('OPENQASM 3.1; switch (0) { case 0 {} default { int local; int local; } }')
-        for declaration in ('int[8] local;', 'const uint local = 1;'):
+        for declaration in ('int[8] local;', 'const float local = 1.0;'):
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'block-local declaration'):
                 convert('OPENQASM 3.1; switch (0) { case 0 {} default { ' + declaration + ' } }')
@@ -36178,7 +36178,7 @@ class ConstantForLoopUnrollingTests(unittest.TestCase):
                         convert(f'OPENQASM 3.0; qubit q; for int i in {bounds} {{ {body} }}')
 
     def test_unsupported_bodies_rejected_even_when_empty(self) -> None:
-        for body in ('int[8] local = 0;', 'const uint local = 0;', 'qubit local;',
+        for body in ('int[8] local = 0;', 'const float local = 0.0;', 'qubit local;',
                      'while (false) { int[32] local; }',
                      'pragma riken_braket.amplitudes\n'):
             with self.subTest(body=body):
@@ -36880,6 +36880,73 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalConstUintTests(unittest.TestCase):
+    def test_width_initializer_shadowing_and_normalization(self):
+        lines = convert('OPENQASM 3.0; const uint WIDTH=4; uint[4] result=0; '
+                        '{ const uint[WIDTH] WIDTH=WIDTH+17; result=~WIDTH; } '
+                        'result=WIDTH;')
+        result, = [line.split()[1] for line in lines if line.startswith('VAR RESULT')]
+        self.assertIn(f'LET {result} := 10', lines)
+        self.assertIn(f'LET {result} := 4', lines)
+        self.assertFalse(any(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines))
+
+    def test_constant_widths_and_branches(self):
+        lines = convert('OPENQASM 3.1; int result=0; '
+                        'if (result==0) { const uint[4] N=17; bit[N] flags="1"; result=int(N); } '
+                        'else { const uint N=2; uint[N] value=3; result=int(value); } '
+                        'switch(result) { case 1 { const uint[4] N=15; result=int(~N); } '
+                        'default { const uint N=3; result=int(N); } }')
+        self.assertTrue(any(line.startswith('VAR QASM2QCX_LOCAL_') and line.endswith(' INT')
+                            for line in lines))
+        self.assertTrue(any(line.startswith('VAR QASM2QCX_LOCAL_') and line.endswith(' UINT')
+                            for line in lines))
+        self.assertIn('LET RESULT63 := 1', lines)
+        self.assertIn('LET RESULT63 := 0', lines)
+        self.assertIn('LET RESULT63 := 3', lines)
+
+    def test_invalid_declarations_and_scope(self):
+        cases = (('{ const uint[1000] N=1; }', qasm2qcx.UnsupportedOpenQASMError),
+                 ('int width=4; { const uint[width] N=1; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const uint[4] N=1.5; }', qasm2qcx.NoImplicitCastException),
+                 ('{ const uint N=N; }', qasm2qcx.NoVariableNameException),
+                 ('int value=1; { const uint N=value; }', qasm2qcx.NoConstantExpressionException),
+                 ('{ const uint N=1; N=2; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const uint N=1; } uint value=N;', qasm2qcx.NoVariableNameException))
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_loop_constant_widths_and_repeated_discovery(self):
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(header=header):
+                lines = convert('OPENQASM 3.0; const uint WIDTH=4; int result=0; ' + header + ''' {
+                    const uint[WIDTH] WIDTH=17;
+                    const uint[4] VALUE=WIDTH+1;
+                    bit[VALUE] flags="10";
+                    result=int(VALUE);
+                }''')
+                self.assertTrue(any(line.startswith('VAR QASM2QCX_LOCAL_') and line.endswith(' INT 2')
+                                    for line in lines))
+                if '[1:0]' in header:
+                    self.assertNotIn('LET RESULT63 := 2', lines)
+        convert('OPENQASM 3.0; for int i in [1:0] '
+                '{ if(false) { const uint[4] N=17; bit[N] flags; } }')
+
+    def test_loop_rejects_invalid_widths_initializers_and_assignments(self):
+        prefix = 'OPENQASM 3.0; int last=1; int runtime=3; '
+        for header in ('for int i in [0:1]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for body, error in (('const uint[4] N=i;', qasm2qcx.NoConstantExpressionException),
+                                ('const uint[4] N=runtime;', qasm2qcx.NoConstantExpressionException),
+                                ('const uint[i] N=1;', qasm2qcx.InvalidDeclarationException),
+                                ('const uint[runtime] N=1;', qasm2qcx.InvalidDeclarationException),
+                                ('const uint[4] N=1; N=2;', qasm2qcx.InvalidDeclarationException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+        with self.assertRaises(qasm2qcx.InvalidDeclarationException):
+            convert(prefix + 'for int i in [1:0] { while(false) { const uint[i] N=1; } }')
+
+
 class ConstantSelfReferenceTests(unittest.TestCase):
     def test_direct_and_nested_self_references_are_rejected(self):
         declarations = (
@@ -36976,7 +37043,7 @@ class BlockLocalConstIntTests(unittest.TestCase):
                 ('{ const int N=2; N=3; }', qasm2qcx.InvalidDeclarationException),
                 ('int x=1; { const int N=x; }', qasm2qcx.NoConstantExpressionException),
                 ('{ const int[4] N=2; }', qasm2qcx.UnsupportedOpenQASMError),
-                ('{ const uint N=2; }', qasm2qcx.UnsupportedOpenQASMError)):
+                ('{ const float N=2.0; }', qasm2qcx.UnsupportedOpenQASMError)):
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
 
@@ -40110,7 +40177,7 @@ class BranchingTests(unittest.TestCase):
     def test_rejects_other_block_local_declarations(self) -> None:
         declarations = (
             "int[8] local = 1;",
-            "const uint local = 1;",
+            "const float local = 1.0;",
         )
 
         for declaration in declarations:
