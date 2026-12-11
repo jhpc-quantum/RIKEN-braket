@@ -36880,6 +36880,79 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalConstComplexTests(unittest.TestCase):
+    def test_shadowing_and_complex_functions(self):
+        lines = convert('OPENQASM 3.0; const complex C=1+2im; float result=0; '
+                        '{ const complex[float] C=C+1; result=real(C); '
+                        '{ const complex C=C+3im; result+=imag(C); } '
+                        'result+=imag(C); } result+=real(C);')
+        for value in ('2.0', '5.0', '1.0'):
+            self.assertTrue(any(line.startswith('LET QASM2QCX_REAL_')
+                                and line.endswith(' := :REAL:' + value) for line in lines))
+        self.assertFalse(any(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines))
+
+    def test_branches_switch_and_constant_conversions(self):
+        lines = convert('OPENQASM 3.1; int selector=0; float result=0; '
+                        'if(selector==0) { const complex C=2; result=real(C); } '
+                        'else { const complex[float] C=true; result=real(C); } '
+                        'switch(selector) { case 1 { const bit B=1; const complex C=B; result=real(C); } '
+                        'default { const complex C=exp(0im); result=real(C); } }')
+        for value in ('2.0', '1.0'):
+            self.assertTrue(any(line.startswith('LET QASM2QCX_REAL_')
+                                and line.endswith(' := :REAL:' + value) for line in lines))
+
+    def test_loop_discovery_and_nested_scopes(self):
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(header=header):
+                lines = convert('OPENQASM 3.0; const complex C=1+1im; float result=0; '
+                                + header + ' { const complex C=C+1im; '
+                                'if(false) { const complex[float] D=C+1; result=imag(D); } '
+                                'result=real(C); }')
+                self.assertFalse(any(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines))
+
+    def test_invalid_initializers_writes_and_scope(self):
+        cases = (('{ const complex[float[32]] C=1im; }', qasm2qcx.UnsupportedOpenQASMError),
+                 ('{ const complex C=C; }', qasm2qcx.NoVariableNameException),
+                 ('complex z=1im; { const complex C=z; }', qasm2qcx.NoConstantExpressionException),
+                 ('{ const complex C=1im; C=2im; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const complex C=1im; } complex z=C;', qasm2qcx.NoVariableNameException),
+                 ('for int i in [1:0] { const complex C=complex(i); }', qasm2qcx.NoConstantExpressionException),
+                 ('for int i in [1:0] { complex z=1im; const complex C=z; }', qasm2qcx.NoConstantExpressionException))
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_skipped_loop_paths_and_transfers(self):
+        prefix = 'OPENQASM 3.0; int last=2; complex live=1im; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'for int i in [0:last]', 'while(false)'):
+            for body, error in (('continue; const complex C=live;', qasm2qcx.NoConstantExpressionException),
+                                ('if(false) { const complex C=live; }', qasm2qcx.NoConstantExpressionException),
+                                ('break; const complex C=C;', qasm2qcx.NoVariableNameException),
+                                ('const complex C=1im; C+=1im;', qasm2qcx.InvalidDeclarationException),
+                                ('const complex C=1im; const complex C=2im;', qasm2qcx.DuplicateIdentifierException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+            for nested in ('if(false)', 'while(false)'):
+                convert(prefix + header + ' { ' + nested +
+                        ' { const complex C=1+2im; float x=real(C)+imag(C); } }')
+
+    def test_loop_iterator_and_short_circuit_dependencies(self):
+        prefix = 'OPENQASM 3.0; int last=2; bool live=true; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for declaration in ('const complex C=complex(i);',
+                                'const complex C=complex(false && bool(i));',
+                                'const complex C=complex(false && live);'):
+                with self.subTest(header=header, declaration=declaration), self.assertRaises(qasm2qcx.NoConstantExpressionException):
+                    convert(prefix + header + ' { ' + declaration + ' }')
+
+    def test_component_values_can_supply_gate_parameters(self):
+        lines = convert('OPENQASM 3.0; include "stdgates.inc"; qubit q; '
+                        '{ const complex C=1.0+2.0im; rx(real(C)+imag(C)) q; }')
+        self.assertTrue(any(line.startswith('EX 0 ') for line in lines))
+
+
 class BlockLocalConstFloatTests(unittest.TestCase):
     def test_scope_shadowing_and_constant_expressions(self):
         lines = convert('OPENQASM 3.0; const float C=1.0; float result=0.0; '

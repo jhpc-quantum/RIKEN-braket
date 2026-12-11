@@ -202,6 +202,7 @@ The converter currently covers:
 - [block-local `angle` declarations](#block-local-angle-variables);
 - [block-local `const int` and `const uint` declarations](#block-local-integer-constants);
 - [block-local `const float` declarations](#block-local-floating-point-constants);
+- [block-local `const complex` declarations](#block-local-complex-constants);
 - [block-local `const bool` and scalar `const bit` declarations](#block-local-boolean-and-scalar-bit-constants);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits), optionally
   initialized by an expression or measurement;
@@ -387,6 +388,32 @@ Initializer names are resolved before the local binding is introduced. The
 binding can shadow an outer name, which becomes visible again after the block.
 Explicitly sized local `const float[n]` declarations remain unsupported;
 constant evaluation uses Python floating-point precision.
+
+### Block-local complex constants
+
+Initialized `const complex` and `const complex[float]` declarations are
+supported in `if` and `else` bodies, `switch` arms, anonymous blocks, and
+supported loops. Initializers must be supported compile-time expressions;
+runtime variables and loop iterators are rejected, including in skipped and
+empty bodies. Constants are evaluated without allocating QCX storage and
+cannot be assigned later. Existing complex conversion and constant-function
+rules apply, including `real()` and `imag()`.
+
+```qasm
+OPENQASM 3.0;
+const complex C = 1.0 + 2.0im;
+float result = 0.0;
+{
+    const complex[float] C = C + 1.0; // Reads the outer C.
+    result = real(C) + imag(C);
+}
+// result is 4.0 and the outer C is still 1.0 + 2.0im.
+```
+
+Initializer names are resolved before introducing the local binding; a
+shadowed outer name becomes visible again after the block. Explicitly sized
+complex components and local complex arrays remain unsupported. Constant
+evaluation uses Python floating-point precision.
 
 ### Block-local Boolean and scalar-bit constants
 
@@ -12614,6 +12641,7 @@ floats, complex values, angles, Booleans, scalar bits, and bit registers. It cov
 index checks, repeated visits, switch arms, and transfers in nested loops.
 Boolean and scalar-bit constant cases also check shadowing and loop transfers.
 Float constant cases check shadowing, loop transfers, and gate amplitudes.
+Complex constant cases also check component extraction and gate amplitudes.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
 changing source is read on each visit and that the two registers can be
