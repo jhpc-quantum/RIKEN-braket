@@ -1048,8 +1048,12 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     if not (isinstance(child.type, (ast.UintType, ast.BoolType))
                             or (isinstance(child.type, ast.BitType) and child.type.size is None)
                             or (isinstance(child.type, ast.FloatType) and child.type.size is None)
+                            or (isinstance(child.type, ast.ComplexType)
+                                and (child.type.base_type is None
+                                     or (isinstance(child.type.base_type, ast.FloatType)
+                                         and child.type.base_type.size is None)))
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
-                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int, uint, unsized float, bool, or scalar bit')
+                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int, uint, unsized float or complex, bool, or scalar bit')
                     if isinstance(child.type, ast.UintType):
                         if child.type.size is not None:
                             self.visit(child.type.size)
@@ -12113,6 +12117,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if (variable_name in self.__const_int_variable_name_values_map
                     or variable_name in self.__const_uint_variable_name_values_map
                     or variable_name in self.__const_float_variable_name_values_map
+                    or variable_name in self.__const_complex_variable_name_values_map
                     or variable_name in self.__const_bool_variable_values_map
                     or variable_name in self.__const_bit_variable_values_map):
                 return  # Loop validation and expansion can revisit a declaration.
