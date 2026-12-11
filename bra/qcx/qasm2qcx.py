@@ -1045,8 +1045,14 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not isinstance(child.type, ast.IntType) or child.type.size is not None:
-                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int')
+                    if not (isinstance(child.type, ast.UintType)
+                            or (isinstance(child.type, ast.IntType) and child.type.size is None)):
+                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int or uint')
+                    if isinstance(child.type, ast.UintType):
+                        if loop is not None:
+                            raise UnsupportedOpenQASMError('block-local UINT constant inside a loop')
+                        if child.type.size is not None:
+                            self.visit(child.type.size)
                     if not isinstance(child.init_expression, ast.Expression):
                         raise NoConstantExpressionException
                     self.__visit_value(child.init_expression)
