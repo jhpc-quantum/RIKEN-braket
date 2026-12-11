@@ -4079,14 +4079,14 @@ class ConstantBitRegisterRuntimeTests(unittest.TestCase):
                      'live = FLAGS;', 'live ^= FLAGS;'):
             self.converter(prefix + 'for int i in [1:0] { ' + body + ' }')
 
-    def test_forward_references_and_dynamic_scalar_selections_are_rejected(self):
+    def test_forward_references_are_rejected_and_dynamic_scalar_reads_are_supported(self):
         for source in ('bit[8] live = FLAGS;', 'bit scalar = FLAGS[0];',
                        'uint count = popcount(FLAGS);', 'bool ready = FLAGS[0];'):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(source + self.prefix)
         for source in ('int n = 0; bit scalar = FLAGS[n];',
                        'int n = 0; bool ready = FLAGS[n];'):
-            with self.subTest(source=source), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            with self.subTest(source=source):
                 self.converter(self.prefix + source)
 
     def test_iterator_shadowing_preserves_iterator_read_only_rules(self):
@@ -33664,11 +33664,12 @@ class ConstantBitRegisterLoopIntegrationTests(unittest.TestCase):
             total += popcount(FLAGS);''')
 
     def test_known_source_bits_do_not_enable_static_qubit_or_register_indices(self):
-        for body in ('x q[int(value)];', 'copy = FLAGS[int(value)];',
+        for body in ('x q[int(value)];',
                      'for int i in {value} {}', 'for int i in [0:value] {}'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'include "stdgates.inc"; qubit[2] q; bit copy; '
                                + 'for bit value in FLAGS { ' + body + ' }')
+        self.converter(self.prefix + 'bit copy; for bit value in FLAGS { copy = FLAGS[int(value)]; }')
 
     def test_failed_nested_body_releases_scratch_but_preserves_caller_and_source(self):
         program = self.program(self.prefix + '''int out = 0;
@@ -36878,6 +36879,45 @@ class BooleanStorageTests(unittest.TestCase):
             with self.subTest(source=source):
                 with self.assertRaises(qasm2qcx.DuplicateIdentifierException):
                     convert('OPENQASM 3.0; ' + source)
+
+
+class RuntimeConstantBitIndexTests(unittest.TestCase):
+    def test_scalar_initializers_conditions_and_local_sources(self):
+        for declaration in ('const bit[4] A="1010";',):
+            for index_declaration in ('int i=-1;', 'uint i=1;'):
+                for body in ('bit value=A[i];', 'bool value=A[i];',
+                             'bit value=0; value=A[i];', 'if(A[i]) {}'):
+                    with self.subTest(index=index_declaration, body=body):
+                        lines = convert('OPENQASM 3.0; ' + declaration + index_declaration + body)
+                        self.assertTrue(any(line.startswith('ASSERT ') and line.endswith(' >= -4') for line in lines))
+                        self.assertTrue(any(' >>= ' in line for line in lines))
+        convert('OPENQASM 3.0; int i=1; bit value; '
+                '{ const bit[4] A="1010"; value=A[i]; }')
+
+    def test_wide_and_singleton_sources(self):
+        for literal, width in (('1', 1), ('1' + '0' * 64, 65)):
+            with self.subTest(width=width):
+                lines = convert(f'OPENQASM 3.0; const bit[{width}] A="{literal}"; '
+                                'int i=0; bit value=A[i];')
+                self.assertTrue(any(line.startswith('ASSERT ') and line.endswith(f' < {width}') for line in lines))
+                if width > 32:
+                    self.assertTrue(any('CONST_BITS' in line and ' UINT ' in line for line in lines))
+
+    def test_invalid_and_constant_contexts(self):
+        cases = ('const bit[4] A="1010"; float i=1; bit b=A[i];',
+                 'const bit[4] A="1010"; int i=1; const bit b=A[i];',
+                 'int i=1; bit b=A[i]; const bit[4] A="1010";',
+                 'int i=1; { const bit[4] A="1010"; } bit b=A[i];')
+        for source in cases:
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_runtime_and_expanded_loop_indices(self):
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'int last=2; for int i in [0:last]'):
+            with self.subTest(header=header):
+                convert('OPENQASM 3.0; const bit[4] A="1010"; '
+                        + header + ' { bit b=A[i]; }')
 
 
 class BlockLocalConstBitRegisterTests(unittest.TestCase):

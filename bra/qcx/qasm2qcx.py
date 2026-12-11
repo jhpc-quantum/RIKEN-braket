@@ -5560,6 +5560,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
             source_name = expression.collection.name
             if source_name in self.__const_bit_register_values:
+                index_expression = self.__runtime_constant_bit_index(expression, None)
+                if index_expression is not None:
+                    constant = self.__constant_bit_register(source_name)
+                    index = self.__capture_array_index(index_expression, constant.width)
+                    try:
+                        result = self.__add_new_temporary_variable(ValueType.BIT)
+                        self.__copy_constant_bit_at_index(constant, index, result)
+                        return result, ValueType.BIT, ValueKind.TEMPORARY
+                    finally:
+                        self.__release_temporary_variable(index)
                 return self.__constant_bit_element(expression), ValueType.BIT, ValueKind.LITERAL
             variable_name = self.__capitalize_variable_name(source_name)
             if variable_name in self.__array_element_types:
@@ -6856,6 +6866,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 or any(name in scope for scope in self.__loop_bindings)):
             raise UnsupportedOpenQASMError('indexed use of a for-loop iterator')
         if name in self.__const_bit_register_values:
+            if self.__runtime_constant_bit_index(expression, iterators) is not None:
+                return ValueType.BIT, True
             selection = self.__static_bit_selection(expression, iterators)
             if selection.is_register:
                 raise UnsupportedOpenQASMError('register selection in scalar expression')
@@ -11181,6 +11193,25 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     and name not in self.__declared_constant_variables)):
             raise NoVariableNameException(name)
         return constant
+
+    def __runtime_constant_bit_index(
+            self, expression: ast.IndexExpression,
+            iterators: set[str] | dict[str, ValueType] | None) -> ast.Expression | None:
+        selectors = expression.index
+        if (not isinstance(selectors, list) or len(selectors) != 1
+                or not isinstance(selectors[0], ast.Expression)
+                or isinstance(selectors[0], (ast.RangeDefinition, ast.DiscreteSet))):
+            return None
+        name = expression.collection.name
+        constant = self.__constant_bit_register(name)
+        value_type, runtime = self.__bit_index_info(selectors[0], iterators)
+        if value_type not in (ValueType.INT, ValueType.UINT):
+            raise InvalidBitOperandException('Bit register index must be an integer')
+        if not runtime:
+            return None
+        if not 1 <= constant.width <= self.QCX_INT_MAX:
+            raise InvalidBitOperandException('Runtime-indexed bit register size must fit QCX INT indexing')
+        return selectors[0]
 
     def __constant_bit_element(self, expression: ast.IndexExpression) -> int:
         selection = self.__static_bit_selection(expression)
