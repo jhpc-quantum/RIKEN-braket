@@ -102,6 +102,12 @@ There are additional options other than ones of the nompi version of *bra*.
 $ mpiexec -n <processes> ./bin/bra --file <path> --threads <threads> --num-cache-qubits <cache-qubits> --seed <seed> --mode <mode> --unit-qubits <unit-qubits> --unit-processes <unit-processes> --page-qubits <page-qubits>
 ```
 
+`--page-qubits` defaults to `2`. Set it to `0` to use a non-paged state;
+otherwise, it must be strictly smaller than the number of local qubits. The
+number of non-page local qubits must also be at least the largest number of
+qubits operated on by any gate in the circuit. For small circuits, explicitly
+passing `--page-qubits 0` can satisfy these requirements.
+
 ## Quantum assembler
 
 So-called "quantum assembler" code is required to use *bra*.

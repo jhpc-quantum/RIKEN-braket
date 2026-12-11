@@ -187,10 +187,16 @@ int main(int argc, char* argv[])
 
 #ifndef BRA_NO_MPI
   auto interpreter = bra::interpreter{parse_result.count("file") ? possible_input_stream : std::cin, num_unit_qubits, num_processes_per_unit, environment, 0_r, world_communicator};
+  if (num_page_qubits != 0u and num_page_qubits >= interpreter.num_lqubits())
+  {
+    if (is_io_root_rank)
+      std::cerr << "Error: the number of page qubits " << num_page_qubits << " must be less than the number of local qubits " << interpreter.num_lqubits() << '\n' << options.help() << std::flush;
+    return EXIT_FAILURE;
+  }
   if (interpreter.largest_num_operated_qubits() > interpreter.num_lqubits() - num_page_qubits)
   {
     if (is_io_root_rank)
-      std::cerr << "Error: the largest number of operated qubits " << interpreter.largest_num_operated_qubits() << " should be less than the number of non-page qubits " << (interpreter.num_lqubits() - num_page_qubits) << '\n' << options.help() << std::flush;
+      std::cerr << "Error: the largest number of operated qubits " << interpreter.largest_num_operated_qubits() << " must not exceed the number of non-page qubits " << (interpreter.num_lqubits() - num_page_qubits) << '\n' << options.help() << std::flush;
     return EXIT_FAILURE;
   }
 
