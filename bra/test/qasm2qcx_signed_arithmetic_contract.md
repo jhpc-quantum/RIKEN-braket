@@ -1,7 +1,7 @@
-# Proposed initial signed-arithmetic contract
+# Initial signed-arithmetic contract
 
-This proposal supports issue #788. It is intended for review; it does not
-describe a new implemented feature. The [behavior audit](qasm2qcx_signed_arithmetic_behavior_audit.md)
+This contract supports issue #788. The initial policy was agreed during the
+design discussion; it does not describe a new implemented feature. The [behavior audit](qasm2qcx_signed_arithmetic_behavior_audit.md)
 records current acceptance and rejection, and the earlier
 [signed-width audit](qasm2qcx_signed_width_audit.md) records the specification
 evidence. OpenQASM describes C99-like integer conversion ranks but does not
