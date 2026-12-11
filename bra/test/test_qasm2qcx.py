@@ -36880,6 +36880,49 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalConstBitRegisterTests(unittest.TestCase):
+    def test_shadowing_copy_and_selections(self):
+        lines = convert('OPENQASM 3.0; const bit[4] A="1010"; bit[4] result="0000"; '
+                        '{ const bit[4] A=~A; result=A; '
+                        '{ const bit[2] B=A[1:2]; int count=popcount(B); } } result=A;')
+        self.assertIn('LET RESULT63:0 := 1', lines)
+        self.assertIn('LET RESULT63:1 := 0', lines)
+        self.assertIn('LET RESULT63:0 := 0', lines)
+        self.assertIn('LET RESULT63:1 := 1', lines)
+        self.assertFalse(any(line.startswith('VAR QASM2QCX_LOCAL_0_') for line in lines))
+
+    def test_width_shadowing_and_register_operations(self):
+        convert('OPENQASM 3.0; const int A=4; bit[4] result="0000"; '
+                '{ const bit[A] A=rotl("1010",1); result=A; }')
+        convert('OPENQASM 3.1; int selector=0; bit[4] result="0000"; '
+                'if(selector==0) { const bit[4] A="1010"; result=A; } '
+                'else { const bit[1] A="1"; } '
+                'switch(selector) { case 1 { const bit[4] A=bit[4](uint[4](3)); result=A; } '
+                'default { const bit[4] A="1111" ^ "0101"; result=A; } }')
+
+    def test_loop_discovery(self):
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(header=header):
+                convert('OPENQASM 3.0; const bit[4] A="1010"; int result=0; '
+                        + header + ' { const bit[4] A=~A; '
+                        'if(false) { const bit[2] B=A[1:2]; result=popcount(B); } '
+                        'result=popcount(A); }')
+
+    def test_invalid_declarations_writes_and_scope(self):
+        cases = (('{ const bit[4] A="10"; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const bit[4] A=A; }', qasm2qcx.NoVariableNameException),
+                 ('bit[4] b="1010"; { const bit[4] A=b; }', qasm2qcx.NoConstantExpressionException),
+                 ('{ const bit[4] A="1010"; A="0000"; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const bit[4] A="1010"; A[0]=1; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const bit[4] A="1010"; } int x=popcount(A);', qasm2qcx.NoVariableNameException),
+                 ('for int i in [1:0] { const bit[i] A="1"; }', qasm2qcx.InvalidDeclarationException),
+                 ('for int i in [1:0] { const bit[4] A=bit[4](uint[4](i)); }', qasm2qcx.NoConstantExpressionException))
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+
 class BlockLocalConstAngleTests(unittest.TestCase):
     def test_width_and_initializer_shadowing(self):
         lines = convert('OPENQASM 3.0; const int A=4; bit[4] result="0000"; '
@@ -37127,7 +37170,7 @@ class BlockLocalConstBoolBitTests(unittest.TestCase):
                  ('{ const bit B=1; B=0; }', qasm2qcx.InvalidDeclarationException),
                  ('qubit q; { const bit B=1; B=measure q; }', qasm2qcx.InvalidBitOperandException),
                  ('{ const bit B=1; } bit x=B;', qasm2qcx.NoVariableNameException),
-                 ('{ const bit[1] B="1"; }', qasm2qcx.UnsupportedOpenQASMError))
+                 ('{ const bit B="1"; }', qasm2qcx.UnsupportedOpenQASMError))
         for source, error in cases:
             with self.subTest(source=source), self.assertRaises(error):
                 convert('OPENQASM 3.0; ' + source)
