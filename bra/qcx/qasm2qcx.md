@@ -205,6 +205,7 @@ The converter currently covers:
 - [block-local `const complex` declarations](#block-local-complex-constants);
 - [block-local `const angle` and `const angle[n]` declarations](#block-local-angle-constants);
 - [block-local `const bool` and scalar `const bit` declarations](#block-local-boolean-and-scalar-bit-constants);
+- [block-local `const bit[n]` registers](#block-local-bit-registers) as a converter extension;
 - [block-local scalar `bit` declarations](#block-local-scalar-bits), optionally
   initialized by an expression or measurement;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -464,8 +465,8 @@ int result = 0;
 
 The converter resolves initializer names before introducing the local binding,
 preserves lexical scope and shadowing, and evaluates the constant without
-allocating QCX storage. Local `const bit[n]` registers remain unsupported,
-including `const bit[1]`.
+allocating QCX storage. Local `const bit[n]` registers, including `bit[1]`,
+are supported as a [converter extension](#block-local-bit-registers).
 
 ### Block-local unsigned integers
 
@@ -667,7 +668,7 @@ qubit operand in skipped bodies.
 
 ### Block-local bit registers
 
-The converter accepts mutable block-local bit registers as an extension. The
+The converter accepts mutable and constant block-local bit registers as an extension. The
 published [OpenQASM 3.0](https://openqasm.com/versions/3.0/language/types.html#arrays)
 and [3.1](https://openqasm.com/versions/3.1/language/types.html#arrays)
 specifications describe registers as arrays and require arrays to be global.
@@ -689,6 +690,26 @@ Measuring a named `qubit[N]` register or a static selection of `N` qubits also
 initializes a local `bit[N]`.
 The converter validates the width and initializer types even in a loop body
 that never executes.
+
+Initialized `const bit[N]` locals are also supported in these scopes. Their
+widths and initializers must be supported compile-time expressions and are
+resolved before introducing the local binding. They use the same
+[constant-register rules](#constant-bit-registers) as top-level declarations:
+the initializer must match the declared width, and the constant uses no QCX
+storage. Runtime values and loop iterators cannot supply the width or the
+initializer, including in skipped and empty loops. Constants cannot be written,
+including through selections or measurement destinations.
+
+```qasm
+OPENQASM 3.0;
+const bit[4] MASK = "1010";
+bit[4] result = "0000";
+{
+    const bit[4] MASK = ~MASK; // Reads the outer MASK.
+    result = MASK;
+}
+// result is "0101" and the outer MASK remains "1010".
+```
 
 ```qasm
 OPENQASM 3.0;
@@ -12677,6 +12698,7 @@ Boolean and scalar-bit constant cases also check shadowing and loop transfers.
 Float constant cases check shadowing, loop transfers, and gate amplitudes.
 Complex constant cases also check component extraction and gate amplitudes.
 Angle constant cases check bit patterns, width conversion, and gate amplitudes.
+Local constant-register cases check bit patterns, shadowing, and loop transfers.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
 changing source is read on each visit and that the two registers can be
