@@ -36880,6 +36880,75 @@ class BooleanStorageTests(unittest.TestCase):
                     convert('OPENQASM 3.0; ' + source)
 
 
+class BlockLocalConstAngleTests(unittest.TestCase):
+    def test_width_and_initializer_shadowing(self):
+        lines = convert('OPENQASM 3.0; const int A=4; bit[4] result="0000"; '
+                        '{ const angle[A] A=pi/2; result=bit[4](A); }')
+        self.assertIn('LET RESULT63:2 := 1', lines)
+        self.assertFalse(any(line.startswith('VAR QASM2QCX_LOCAL_') for line in lines))
+        convert('OPENQASM 3.0; const angle[4] A=pi/2; bit[8] result="00000000"; '
+                '{ const angle[8] A=A; result=bit[8](A); }')
+
+    def test_branches_switch_and_angle_expressions(self):
+        convert('OPENQASM 3.1; int selector=0; bit[4] result="0000"; '
+                'if(selector==0) { const angle[4] A=pi/2; result=bit[4](A); } '
+                'else { const angle A=pi; } '
+                'switch(selector) { case 1 { const angle[4] A=angle[4]("1000"); '
+                'result=bit[4](A); } default { const angle[4] A=pi; result=bit[4](~A); } }')
+
+    def test_loops_and_repeated_discovery(self):
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(header=header):
+                convert('OPENQASM 3.0; const int WIDTH=4; const angle[4] A=pi/2; '
+                        + header + ' { const angle[WIDTH] A=A+angle[4](pi/2); '
+                        'if(false) { const angle[4] B=A; bool x=bool(B); } }')
+
+    def test_invalid_widths_initializers_mutation_and_scope(self):
+        cases = (('{ const angle[1000] A=pi; }', qasm2qcx.InvalidDeclarationException),
+                 ('int n=4; { const angle[n] A=pi; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const angle[A] A=pi; }', qasm2qcx.NoVariableNameException),
+                 ('{ const angle[4] A=A; }', qasm2qcx.NoVariableNameException),
+                 ('angle[4] x=pi; { const angle[4] A=x; }', qasm2qcx.NoConstantExpressionException),
+                 ('{ const angle[4] A=pi; A=0.0; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const angle[4] A=pi; A[0]=true; }', qasm2qcx.InvalidDeclarationException),
+                 ('{ const angle[4] A=pi; } angle[4] x=A;', qasm2qcx.NoVariableNameException),
+                 ('for int i in [1:0] { const angle[i] A=pi; }', qasm2qcx.InvalidDeclarationException),
+                 ('for int i in [1:0] { const angle[4] A=float(i); }', qasm2qcx.NoConstantExpressionException))
+        for source, error in cases:
+            with self.subTest(source=source), self.assertRaises(error):
+                convert('OPENQASM 3.0; ' + source)
+
+    def test_skipped_loop_paths_and_transfers(self):
+        prefix = 'OPENQASM 3.0; int last=2; int width=4; angle[4] live=pi; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]',
+                       'for int i in [0:last]', 'while(false)'):
+            for body, error in (('continue; const angle[4] A=live;', qasm2qcx.NoConstantExpressionException),
+                                ('if(false) { const angle[width] A=pi; }', qasm2qcx.InvalidDeclarationException),
+                                ('break; const angle[4] A=A;', qasm2qcx.NoVariableNameException),
+                                ('const angle[4] A=pi; A+=A;', qasm2qcx.InvalidDeclarationException),
+                                ('const angle[4] A=pi; const angle[4] A=0.0;', qasm2qcx.DuplicateIdentifierException)):
+                with self.subTest(header=header, body=body), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + body + ' }')
+            for nested in ('if(false)', 'while(false)'):
+                convert(prefix + header + ' { ' + nested +
+                        ' { const angle[4] A=pi/2; float x=sin(A); } }')
+
+    def test_iterator_width_and_initializer_dependencies(self):
+        prefix = 'OPENQASM 3.0; int last=2; '
+        for header in ('for int i in [0:2]', 'for int i in [1:0]', 'for int i in [0:last]'):
+            for declaration, error in (('const angle[i] A=pi;', qasm2qcx.InvalidDeclarationException),
+                                       ('const angle[4] A=float(i);', qasm2qcx.NoConstantExpressionException),
+                                       ('const angle[4] A=float(false && bool(i));', qasm2qcx.NoConstantExpressionException)):
+                with self.subTest(header=header, declaration=declaration), self.assertRaises(error):
+                    convert(prefix + header + ' { ' + declaration + ' }')
+
+    def test_local_constant_gate_parameter(self):
+        lines = convert('OPENQASM 3.0; include "stdgates.inc"; qubit q; '
+                        '{ const angle[4] A=pi; p(A) q; }')
+        self.assertTrue(any(line.startswith('R 0 ') for line in lines))
+
+
 class BlockLocalConstComplexTests(unittest.TestCase):
     def test_shadowing_and_complex_functions(self):
         lines = convert('OPENQASM 3.0; const complex C=1+2im; float result=0; '

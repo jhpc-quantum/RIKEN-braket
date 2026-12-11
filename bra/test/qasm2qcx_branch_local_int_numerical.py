@@ -622,6 +622,29 @@ def check_local_boolean_and_bit_constants(bra):
         }}''', ['123', '4'])
 
 
+def check_local_angle_constants(bra):
+    check_output(bra, '''OPENQASM 3.1; const int WIDTH=4; const angle[4] A=pi/2;
+        int r=0; int x=4; int selector=1;
+        if (selector==1) { const angle[WIDTH] A=A+angle[4](pi/2); r=int(uint[4](bit[4](A))); }
+        switch(selector) { case 1 { const angle[4] A=pi/2; r+=int(uint[4](bit[4](A))); }
+                           default { const angle[4] A=pi; r+=int(uint[4](bit[4](A))); } }
+        { const angle[8] A=A; r+=int(uint[8](bit[8](A)))/16; }
+        r+=int(uint[4](bit[4](A)));''', ['20', '4'])
+
+    prefix = 'OPENQASM 3.0; const angle[4] A=pi/2; int r=0; int x=4; int last=4; '
+    for header, update in (('for int i in [0:4]', ''), ('for int i in [0:last]', ''),
+                           ('int i=-1; while (i<last)', 'i+=1;')):
+        check_output(bra, prefix + f'''{header} {{
+            {update}
+            const angle[4] A=A+angle[4](pi/2); if (i==0) {{ continue; }}
+            if (i==4) {{ break; }} r+=int(uint[4](bit[4](A)));
+        }}''', ['24', '4'])
+
+    amplitude = 1 / math.sqrt(2)
+    check_amplitudes(bra, 'qubit q; h q; { const angle[4] A=pi; p(A) q; }',
+                     [amplitude, -amplitude])
+
+
 def check_local_complex_constants(bra):
     check_output(bra, '''OPENQASM 3.1; const complex C=1+2im; int r=0; int x=4; int selector=1;
         if (selector==1) { const complex C=C+1; r=int(real(C)); }
@@ -886,6 +909,7 @@ def main():
     check_anonymous_blocks(bra)
     check_boolean_locals(bra)
     check_local_boolean_and_bit_constants(bra)
+    check_local_angle_constants(bra)
     check_local_complex_constants(bra)
     check_local_float_constants(bra)
     check_local_unsigned_constants(bra)
