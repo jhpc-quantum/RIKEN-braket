@@ -1045,9 +1045,10 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     name = child.identifier.name
                     if name in scope or name in self.__visible_gates:
                         raise DuplicateIdentifierException(name)
-                    if not (isinstance(child.type, ast.UintType)
+                    if not (isinstance(child.type, (ast.UintType, ast.BoolType))
+                            or (isinstance(child.type, ast.BitType) and child.type.size is None)
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
-                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int or uint')
+                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int, uint, bool, or scalar bit')
                     if isinstance(child.type, ast.UintType):
                         if child.type.size is not None:
                             self.visit(child.type.size)
@@ -6646,6 +6647,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         else (ValueType.INT, False))
         if ((name in self.__const_bit_variable_values_map or name in self.__const_angle_values)
                 and not self.__is_initialization_process
+                and name not in self.__local_constants
                 and name not in self.__declared_constant_variables):
             raise NoVariableNameException(name)
         for constants, value_type in (
@@ -7635,6 +7637,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # by __validate_loop_body. Never invent values for an empty loop.
         if isinstance(node, ast.SwitchStatement):
             return  # The loop body validator checks the controller and each arm.
+        if isinstance(node, ast.ConstantDeclaration) and node.identifier.name in self.__local_constants:
+            return  # The loop body validator checks declarations in source order.
         if (isinstance(node, ast.ClassicalDeclaration) and node.identifier.name in self.__local_types
                 and isinstance(node.type, ast.BitType) and node.type.size is not None
                 and isinstance(node.init_expression, (ast.UnaryExpression, ast.BinaryExpression))):
@@ -12102,7 +12106,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise NoVariableNameException(variable_name)
         if variable_name in self.__local_constants:
             if (variable_name in self.__const_int_variable_name_values_map
-                    or variable_name in self.__const_uint_variable_name_values_map):
+                    or variable_name in self.__const_uint_variable_name_values_map
+                    or variable_name in self.__const_bool_variable_values_map
+                    or variable_name in self.__const_bit_variable_values_map):
                 return  # Loop validation and expansion can revisit a declaration.
             if statement.init_expression is None:
                 raise NoConstantExpressionException
