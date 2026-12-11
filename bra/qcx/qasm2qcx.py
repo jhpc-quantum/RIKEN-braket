@@ -1047,8 +1047,9 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                         raise DuplicateIdentifierException(name)
                     if not (isinstance(child.type, (ast.UintType, ast.BoolType))
                             or (isinstance(child.type, ast.BitType) and child.type.size is None)
+                            or (isinstance(child.type, ast.FloatType) and child.type.size is None)
                             or (isinstance(child.type, ast.IntType) and child.type.size is None)):
-                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int, uint, bool, or scalar bit')
+                        raise UnsupportedOpenQASMError('unsupported block-local declaration type: constant requires unsized int, uint, unsized float, bool, or scalar bit')
                     if isinstance(child.type, ast.UintType):
                         if child.type.size is not None:
                             self.visit(child.type.size)
@@ -7637,6 +7638,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # by __validate_loop_body. Never invent values for an empty loop.
         if isinstance(node, ast.SwitchStatement):
             return  # The loop body validator checks the controller and each arm.
+        if isinstance(node, (ast.BranchingStatement, ast.WhileLoop)):
+            condition = node.condition if isinstance(node, ast.BranchingStatement) else node.while_condition
+            self.__validate_bitwise_types(condition, iterators)
+            return  # The loop body validator checks nested statements in source order.
         if isinstance(node, ast.ConstantDeclaration) and node.identifier.name in self.__local_constants:
             return  # The loop body validator checks declarations in source order.
         if (isinstance(node, ast.ClassicalDeclaration) and node.identifier.name in self.__local_types
@@ -12107,6 +12112,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if variable_name in self.__local_constants:
             if (variable_name in self.__const_int_variable_name_values_map
                     or variable_name in self.__const_uint_variable_name_values_map
+                    or variable_name in self.__const_float_variable_name_values_map
                     or variable_name in self.__const_bool_variable_values_map
                     or variable_name in self.__const_bit_variable_values_map):
                 return  # Loop validation and expansion can revisit a declaration.
