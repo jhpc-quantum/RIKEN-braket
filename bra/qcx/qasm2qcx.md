@@ -201,6 +201,7 @@ The converter currently covers:
 - [block-local `complex` declarations](#block-local-complex-variables);
 - [block-local `angle` declarations](#block-local-angle-variables);
 - [block-local `const int` and `const uint` declarations](#block-local-integer-constants);
+- [block-local `const bool` and scalar `const bit` declarations](#block-local-boolean-and-scalar-bit-constants);
 - [block-local scalar `bit` declarations](#block-local-scalar-bits), optionally
   initialized by an expression or measurement;
 - [block-local `bit[N]` declarations](#block-local-bit-registers) with
@@ -358,8 +359,33 @@ allocate a QCX variable for the constant. It checks declarations even in
 empty and skipped bodies. Initializers that depend on runtime variables or
 loop iterators are rejected, including in expanded loops. A local constant
 cannot be assigned after declaration. Sized local `const int` declarations
-and local constants of types other than `int` and `uint` are not supported by
-this subset.
+remain unsupported.
+
+### Block-local Boolean and scalar-bit constants
+
+Initialized `const bool` and scalar `const bit` declarations are supported in
+branches, `switch` arms, anonymous blocks, and supported loops. Initializers
+must be supported compile-time expressions; runtime values and loop iterators
+are rejected, including in empty loops and short-circuited expressions. The
+usual Boolean and [scalar bit constant](#scalar-bit-constants) conversion rules
+apply. These constants cannot be assigned or used as measurement destinations.
+
+```qasm
+OPENQASM 3.0;
+const bool enabled = true;
+int result = 0;
+{
+    const bool enabled = !enabled; // Reads the outer constant.
+    const bit ready = !enabled;
+    if (ready) { result = 1; }
+}
+// result is 1 and the outer enabled is still true.
+```
+
+The converter resolves initializer names before introducing the local binding,
+preserves lexical scope and shadowing, and evaluates the constant without
+allocating QCX storage. Local `const bit[n]` registers remain unsupported,
+including `const bit[1]`.
 
 ### Block-local unsigned integers
 
@@ -3774,7 +3800,8 @@ and measurement destinations, are rejected even in skipped branches, empty
 loops, and after loop transfers. Loop iterators can shadow a constant, but are
 themselves read-only; the outer constant is restored afterward. Constant-only
 short-circuit expressions skip unreached value arithmetic while still checking
-names and types. General block-local declarations remain unsupported.
+names and types. Scalar bit constants can also be declared in supported
+[local blocks](#block-local-boolean-and-scalar-bit-constants).
 
 ### Constant bit registers
 
@@ -12558,6 +12585,7 @@ errors in reached and skipped paths for both constant and runtime-valued sets.
 restoration, and initializer timing for local signed and unsigned integers,
 floats, complex values, angles, Booleans, scalar bits, and bit registers. It covers copied bit values, reached and bypassed
 index checks, repeated visits, switch arms, and transfers in nested loops.
+Boolean and scalar-bit constant cases also check shadowing and loop transfers.
 Bit-register tests exercise singleton registers and verify that every bit is
 restored on later visits after a mutation. Register-copy tests check that a
 changing source is read on each visit and that the two registers can be
