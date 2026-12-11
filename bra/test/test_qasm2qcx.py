@@ -36947,6 +36947,13 @@ class BlockLocalConstFloatTests(unittest.TestCase):
                         '{ const float THETA=pi/2; rx(THETA) q; }')
         self.assertTrue(any(line.startswith('EX 0 ') for line in lines))
 
+    def test_nested_constant_function_use_in_skipped_loops(self):
+        for bounds in ('[1:0]', '[0:1]'):
+            for nested in ('if(false)', 'while(false)'):
+                with self.subTest(bounds=bounds, nested=nested):
+                    convert('OPENQASM 3.0; for int i in ' + bounds + ' { ' + nested +
+                            ' { const float C=1.0; float x=sin(C); } }')
+
 
 class BlockLocalConstBoolBitTests(unittest.TestCase):
     def test_shadowing_and_constant_conversions(self):

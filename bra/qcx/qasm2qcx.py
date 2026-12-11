@@ -7638,6 +7638,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # by __validate_loop_body. Never invent values for an empty loop.
         if isinstance(node, ast.SwitchStatement):
             return  # The loop body validator checks the controller and each arm.
+        if isinstance(node, (ast.BranchingStatement, ast.WhileLoop)):
+            condition = node.condition if isinstance(node, ast.BranchingStatement) else node.while_condition
+            self.__validate_bitwise_types(condition, iterators)
+            return  # The loop body validator checks nested statements in source order.
         if isinstance(node, ast.ConstantDeclaration) and node.identifier.name in self.__local_constants:
             return  # The loop body validator checks declarations in source order.
         if (isinstance(node, ast.ClassicalDeclaration) and node.identifier.name in self.__local_types
