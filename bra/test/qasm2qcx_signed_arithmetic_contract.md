@@ -6,7 +6,7 @@ records current acceptance and rejection, and the earlier
 [signed-width audit](qasm2qcx_signed_width_audit.md) records the specification
 evidence. OpenQASM describes C99-like integer conversion ranks but does not
 provide a complete promotion table for arbitrary OpenQASM widths and unsized
-types. The mapping below is a **proposed converter contract**, not a claim that
+types. The mapping below is an **agreed converter policy**, not a claim that
 the specification mandates this exact mapping.
 
 ## Initial expression subset
@@ -21,7 +21,7 @@ operands or results outside the native QCX INT domain. An explicit cast is not
 implicitly a license to bypass excluded expression checks.
 
 For the initial subset, promote each signed operand to a **native INT
-intermediate** before applying a binary operator. This is a proposed mapping
+intermediate** before applying a binary operator. This is a converter mapping
 consistent with the intuition behind C integer promotion for narrower signed
 values; the correspondence for arbitrary OpenQASM widths must not be assumed
 without further specification work. The result of each operation is a native
@@ -45,9 +45,9 @@ For `int[n]`, retain the low `n` bits and interpret them as two's complement;
 unsized INT retains its existing native behavior. This is a conversion policy,
 not a statement that signed arithmetic wraps at width `n`.
 
-Assuming `W=32`, the intended outcomes for the proposed subset include:
+Assuming `W=32`, the intended outcomes for the agreed subset include:
 
-| Example | Proposed result |
+| Example | Intended result |
 | --- | --- |
 | `int[8] a=127; int r=a+a;` | Native intermediate and `r` are `254`. |
 | `int[8] a=127; int[8] r=a+a;` | Intermediate is `254`; destination conversion stores `-2`. |
@@ -81,17 +81,17 @@ forms currently lower to native INT without preserving the same scalar width
 checks. The proposed initial scalar implementation must not silently broaden
 those paths or claim they have been validated.
 
-## Review and acceptance questions
+## Agreed decisions and implementation follow-up
 
-1. Is native INT promotion an acceptable initial **converter policy** for
-   signed-only `+`, `-`, and `*`, given the specification's C99-like wording?
-2. Should reached native signed overflow continue to fail consistently in
-   constant and runtime evaluation, as existing QCX INT arithmetic does?
-3. Should compound assignment and array-element reads remain excluded until
-   their target conversion and promotion behavior are reviewed separately?
+1. Use native INT promotion as the initial **converter policy** for signed-only
+   `+`, `-`, and `*`.
+2. Fail on reached native signed overflow in both constant and runtime
+   evaluation, consistently with existing QCX INT arithmetic.
+3. Leave compound assignment and array-element reads outside this initial
+   subset until their conversion and promotion behavior are reviewed separately.
 
-Only after these choices are agreed should a separate implementation issue
-define tests and lowering. Boundary cases should include `int[1]`, `int[W]`,
+A separate implementation issue should define tests and lowering. Boundary
+cases should include `int[1]`, `int[W]`,
 mixed signed widths, literals, nested expressions, constant/runtime parity,
 out-of-range intermediates, skipped paths, and preservation of destinations on
 failure.
