@@ -2630,6 +2630,17 @@ If either argument is `float`, both are promoted to `float` and the result is
 `float`. Complex arguments are rejected; scalar `bit` arguments require an
 explicit numeric cast. The destination never changes overload selection.
 
+For runtime mathematical calls with multiple arguments, the converter
+evaluates and converts each argument to its selected parameter type before
+evaluating the next, retaining the converted values until the call completes.
+For example, an out-of-range UINT-to-INT conversion in the first argument of
+`mod` fails before a division by zero in the second argument. This timing is a
+converter policy; the OpenQASM passages examined do not explicitly settle
+implicit-conversion timing relative to later arguments. A skipped call does
+not execute these conversions.
+`bra/test/qasm2qcx_function_argument_conversion_order_numerical.py` checks
+conversion and failure ordering, nested calls, and skipped paths with bra.
+
 Integer constant evaluation uses exact integer arithmetic without converting
 through floating point. Runtime calls, even with literal inputs, use native
 `LET ... %= ...`; the minimum native signed integer modulo `-1` returns zero.

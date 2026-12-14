@@ -13030,6 +13030,48 @@ class ModConstantTests(unittest.TestCase):
             self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {caller})
             self.assertEqual(converter._QASM2QCXConverter__qcx_lines, lines)
 
+class BuiltinFunctionArgumentEvaluationOrderTests(unittest.TestCase):
+    def test_conversion_and_snapshot_before_next_argument(self):
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_UINT_MAX
+        lines = convert(f'OPENQASM 3.0; uint u={maximum}; int z=0; int r=mod(u,1/z);')
+        conversion = next(i for i, line in enumerate(lines)
+                          if line.startswith('LET QASM2QCX_INT_') and line.endswith(' := :INT:U1'))
+        division = next(i for i, line in enumerate(lines) if ' /= Z1' in line)
+        remainder = next(i for i, line in enumerate(lines) if ' %= ' in line)
+        self.assertLess(conversion, division)
+        self.assertLess(division, remainder)
+        self.assertNotEqual(lines[conversion].split()[1], lines[division].split()[1])
+
+    def test_cleanup_on_later_argument_conversion_error(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; uint u=1; array[int,1] v={1}; '
+                                           'int r=mod(u,v[2]);')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_argument_captures_for_supported_overloads(self):
+        for source, expected_type in (('int a=7; int r=mod(a,3);', 'INT'),
+                                      ('uint a=7; int r=mod(a,3);', 'INT'),
+                                      ('bool a=true; int r=mod(a,3);', 'INT'),
+                                      ('float a=7.5; float r=mod(a,3);', 'REAL')):
+            with self.subTest(source=source):
+                lines = convert('OPENQASM 3.0; ' + source)
+                capture = next(i for i, line in enumerate(lines)
+                               if line.startswith(f'LET QASM2QCX_{expected_type}_')
+                               and (' := A1' in line or ' := :INT:A1' in line))
+                operation = next(i for i, line in enumerate(lines)
+                                 if ' %= ' in line or ' <- MOD ' in line)
+                self.assertLess(capture, operation)
+
+    def test_existing_unary_path_and_constant_conversion(self):
+        lines = convert('OPENQASM 3.0; float a=1.0; float r=exp(a);')
+        self.assertTrue(any(' <- EXP A1' in line for line in lines))
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_UINT_MAX
+        with self.assertRaises(qasm2qcx.InvalidConstantFunctionException):
+            convert(f'OPENQASM 3.0; const uint U={maximum}; const int R=mod(U,1/0);')
+
+
 class ModRuntimeTests(unittest.TestCase):
     expression = staticmethod(BuiltinFunctionSignatureTests.expression)
     converter = staticmethod(BuiltinFunctionSignatureTests.converter)
@@ -13038,24 +13080,27 @@ class ModRuntimeTests(unittest.TestCase):
         self.assertEqual(convert('OPENQASM 3; int a = 7; int b = 3; int out = mod(a, b);'), [
             'QUBITS 0', 'VAR A1 INT', 'LET A1 := 7', 'VAR B1 INT', 'LET B1 := 3',
             'VAR OUT7 INT', 'VAR QASM2QCX_INT_0 INT', 'LET QASM2QCX_INT_0 := A1',
-            'LET QASM2QCX_INT_0 %= B1', 'LET OUT7 := QASM2QCX_INT_0'])
+            'VAR QASM2QCX_INT_1 INT', 'LET QASM2QCX_INT_1 := B1',
+            'VAR QASM2QCX_INT_2 INT', 'LET QASM2QCX_INT_2 := QASM2QCX_INT_0',
+            'LET QASM2QCX_INT_2 %= QASM2QCX_INT_1', 'LET OUT7 := QASM2QCX_INT_2'])
         lines = convert('OPENQASM 3; float out = mod(7, 3);')
-        self.assertIn('LET QASM2QCX_INT_0 %= 3', lines)
+        self.assertTrue(any(line.startswith('LET QASM2QCX_INT_') and ' %= ' in line for line in lines))
         self.assertFalse(any(line.startswith('APPLY ') for line in lines))
         self.assertFalse(any(line.startswith('VAR QASM2QCX_REAL_') for line in lines))
 
     def test_real_calls_use_two_explicitly_promoted_apply_operands(self):
         lines = convert('OPENQASM 3; float a = 7.5; int b = 3; float out = mod(a, b);')
-        self.assertIn('APPLY QASM2QCX_REAL_0 <- MOD A1 :REAL:B1', lines)
+        self.assertIn('LET QASM2QCX_REAL_1 := :REAL:B1', lines)
+        self.assertIn('APPLY QASM2QCX_REAL_2 <- MOD QASM2QCX_REAL_0 QASM2QCX_REAL_1', lines)
         lines = convert('OPENQASM 3; float out = mod(7, 3.0);')
         self.assertIn('LET QASM2QCX_REAL_0 := :REAL:7', lines)
-        self.assertIn('LET QASM2QCX_REAL_1 := :REAL:3.0', lines)
-        self.assertIn('APPLY QASM2QCX_REAL_2 <- MOD QASM2QCX_REAL_0 QASM2QCX_REAL_1', lines)
+        self.assertIn('LET QASM2QCX_REAL_2 := :REAL:3.0', lines)
+        self.assertIn('APPLY QASM2QCX_REAL_4 <- MOD QASM2QCX_REAL_1 QASM2QCX_REAL_3', lines)
 
     def test_unsigned_and_boolean_inputs_keep_signed_overload(self):
         lines = convert('OPENQASM 3; uint a = 7; bool b = true; int out = mod(a, b);')
         self.assertIn('LET QASM2QCX_INT_0 := :INT:A1', lines)
-        self.assertIn('LET QASM2QCX_INT_0 %= B1', lines)
+        self.assertIn('LET QASM2QCX_INT_2 %= QASM2QCX_INT_1', lines)
         maximum = qasm2qcx.QASM2QCXConverter.QCX_UINT_MAX
         lines = convert('OPENQASM 3; int out = mod(uint(-1), 3);')
         self.assertIn(f'LET QASM2QCX_INT_0 := :INT::UINT:{maximum}', lines)
