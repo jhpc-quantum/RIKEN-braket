@@ -1525,7 +1525,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             allow_array_reads: bool = False) -> bool:
         """Recognize the signed scalar arithmetic subset without evaluating it."""
         if isinstance(node, ast.BinaryExpression):
-            return (node.op.name in ('+', '-', '*')
+            return (node.op.name in ('+', '-', '*', '/', '%')
                     and self.__is_initial_signed_arithmetic(node.lhs, iterators, allow_array_reads=allow_array_reads)
                     and self.__is_initial_signed_arithmetic(node.rhs, iterators, allow_array_reads=allow_array_reads))
         if allow_array_reads and isinstance(node, ast.IndexExpression):
