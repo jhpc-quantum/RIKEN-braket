@@ -7398,7 +7398,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 signed_type = self.__signed_declaration_types.get(self.__operand_name(child.lvalue))
                 if isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
                     if child.op.name != '=' and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
-                        if (child.op.name not in ('+=', '-=', '*=')
+                        if (child.op.name not in ('+=', '-=', '*=', '/=', '%=')
                                 or not self.__is_initial_signed_arithmetic(
                                     child.rvalue, iterators, allow_array_reads=True)):
                             raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
@@ -7419,7 +7419,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(source_type, ast.ArrayType):
                     if (isinstance(source_type.base_type, ast.IntType) and signed_type is not None
                             and signed_type.is_sized and child.op.name != '='):
-                        if (child.op.name not in ('+=', '-=', '*=')
+                        if (child.op.name not in ('+=', '-=', '*=', '/=', '%=')
                                 or not self.__is_initial_signed_arithmetic(
                                     child.rvalue, iterators, allow_array_reads=True)):
                             raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
@@ -14964,7 +14964,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             signed_type = self.__signed_declaration_types.get(source_name)
             if (element_type == ValueType.INT and signed_type is not None and signed_type.is_sized
                     and statement.op.name != '='):
-                if (statement.op.name not in ('+=', '-=', '*=')
+                if (statement.op.name not in ('+=', '-=', '*=', '/=', '%=')
                         or not self.__is_initial_signed_arithmetic(statement.rvalue, allow_array_reads=True)):
                     raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
             self.__validate_array_assignment_operator(element_type, statement.op.name)
@@ -15739,7 +15739,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized
                 and (statement.op.name == '=' or signed_type.width < ctypes.sizeof(ctypes.c_int) * 8)):
             if statement.op.name != '=':
-                if (statement.op.name not in ('+=', '-=', '*=')
+                if (statement.op.name not in ('+=', '-=', '*=', '/=', '%=')
                         or not self.__is_initial_signed_arithmetic(statement.rvalue, allow_array_reads=True)):
                     raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
                 self.__emit_sized_signed_compound_assignment(
