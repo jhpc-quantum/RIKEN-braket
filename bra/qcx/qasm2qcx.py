@@ -11043,7 +11043,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     result = self.__add_new_temporary_variable(signature.result_type)
                     self.__emit_function_real_literal(result, component)
                 else:
-                    operands.append(self.__runtime_function_operand(value, value_type, value_kind, target_type))
+                    operand = self.__runtime_function_operand(value, value_type, value_kind, target_type)
+                    # Complete each argument's conversion and capture its value
+                    # before evaluating a later argument. Keep this storage
+                    # reserved until the function operation has consumed it.
+                    if len(expression.arguments) > 1:
+                        captured = self.__add_new_temporary_variable(target_type)
+                        self.__qcx_lines.append(f'LET {captured} := {operand}')
+                        operand = captured
+                    operands.append(operand)
             if signature.integer_remainder:
                 result = self.__emit_integer_remainder(*operands)
             elif result is None:
