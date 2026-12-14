@@ -1073,8 +1073,8 @@ the same value and error policy; skipped runtime operations do not execute.
 `bra/test/qasm2qcx_sized_signed_division_remainder_numerical.py` checks signed
 division, remainder, array reads, errors, and destination narrowing with bra.
 
-Non-native-width sized signed scalars also support `+=`, `-=`, and `*=` when
-the right-hand side belongs to the signed arithmetic expression subset above,
+Non-native-width sized signed scalars also support `+=`, `-=`, `*=`, `/=`,
+and `%=` when the right-hand side belongs to the signed arithmetic expression subset above,
 including direct reads from sized signed arrays. The target is captured before
 evaluating the right-hand side. Runtime array indices are checked when reached.
 The operation uses a checked native INT temporary; its result is converted to
@@ -1087,6 +1087,8 @@ subset. Existing native-width compound behavior is unchanged.
 narrowing, overflow, self-reference, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_compound_rhs_numerical.py` checks array reads,
 index bounds, narrowing, overflow, and self-reference in compound assignments.
+`bra/test/qasm2qcx_sized_signed_compound_div_rem_numerical.py` checks compound
+division and remainder, including zero divisors and native INT boundaries.
 
 Explicit `int[n](uint[n] value)` and `uint[n](int[n] value)` preserve the
 matching-width bit pattern, including at width 1 and native `INT_MIN`.
@@ -1148,9 +1150,9 @@ int[8] result = values[i] + a; // -128 after destination conversion
 values[i] = values[i] + a;    // -128 after element conversion
 ```
 
-Elements of one-dimensional sized signed arrays also support `+=`, `-=`, and
-`*=` with the signed arithmetic expression subset described above. The
-destination index is captured and checked before the original element is
+Elements of one-dimensional sized signed arrays also support `+=`, `-=`,
+`*=`, `/=`, and `%=` with the signed arithmetic expression subset described
+above. The destination index is captured and checked before the original element is
 snapshotted. The converter evaluates the right-hand side, checks native INT
 arithmetic, converts the result to the element width, and writes through the
 captured index. This includes self-references such as `values[i] += values[i]`.
