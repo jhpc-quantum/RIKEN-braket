@@ -1041,6 +1041,26 @@ This documented conversion policy is a converter choice; it does not define
 signed arithmetic overflow for OpenQASM generally. Unsized `int` keeps its
 existing native conversion behavior.
 
+Signed scalar expressions using binary `+`, `-`, and `*` support unsized and
+sized signed scalar operands of different widths, integer literals, and nested
+expressions made from those operands. Intermediate results use native QCX `INT`
+and are checked for native overflow. A sized destination is converted only
+after the complete expression is evaluated; its width does not narrow each
+intermediate result. Constant and runtime expressions follow the same policy:
+
+```qasm
+int[8] a = 127;
+int result = a + a;       // 254
+int[8] narrowed = a + a; // -2
+```
+
+The existing arithmetic lowering evaluates the right operand before the left.
+The supported expression subset does not include unsigned operands, signed
+array reads, explicit casts, or loop iterators. Other signed operators and
+compound assignments are not part of this arithmetic extension.
+`bra/test/qasm2qcx_sized_signed_arithmetic_numerical.py` checks constant and
+runtime results, destination narrowing, and native overflow with bra.
+
 Explicit `int[n](uint[n] value)` and `uint[n](int[n] value)` preserve the
 matching-width bit pattern, including at width 1 and native `INT_MIN`.
 The fixed-width signed cast requires an explicitly sized UINT source with the
@@ -1091,10 +1111,10 @@ signed array elements are rejected, including at native width.
 casts, width conversion, runtime indices, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_read_initializers_numerical.py` checks direct
 and cast array reads in initializer lists across supported widths with bra.
-Non-native signed scalar arithmetic and compound assignments, narrow signed
-`for` iterators, and mixed-width signed promotions remain unsupported; some
-previously accepted forms are now rejected rather than using native-width
-semantics. Native-width sized scalar compound operations with UINT operands are
+Other non-native signed scalar arithmetic and compound assignments, narrow
+signed `for` iterators, and general mixed-width signed promotions remain
+unsupported; some previously accepted forms are now rejected rather than using
+native-width semantics. Native-width sized scalar compound operations with UINT operands are
 also rejected, except shifts whose UINT operand is a count. These restrictions
 do not change unsigned arithmetic or implement general signed-width arithmetic.
 
@@ -11039,8 +11059,8 @@ The current prototype does not reliably support:
 Integer limitations additionally include `uint[n]` widths above native `UINT`,
 UINT range/set iterators, narrowing UINT array iterators, mismatched-width or
 unsized UINT sources for fixed-width signed casts, sized signed bit-register
-casts, mixed signed/unsigned expressions with non-native signed widths, narrow
-signed scalar arithmetic and loop iterators, and remaining sized signed array
+casts, mixed signed/unsigned expressions with non-native signed widths, other
+narrow signed scalar arithmetic and loop iterators, and remaining sized signed array
 expression and compound assignment semantics.
 
 The characterization tests in `bra/test/test_qasm2qcx.py` define the working
