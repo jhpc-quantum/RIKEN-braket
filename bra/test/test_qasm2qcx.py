@@ -27622,6 +27622,28 @@ class SizedSignedDivisionRemainderExpressionTests(unittest.TestCase):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
+    def test_constant_boundaries_and_zero_divisors(self):
+        minimum = qasm2qcx.QASM2QCXConverter.QCX_INT_MIN
+        lines = convert(f'OPENQASM 3.0; const int A={minimum}; const int[8] B=-1; '
+                        'const int R=A%B; int r=R;')
+        self.assertIn('LET R1 := 0', lines)
+        with self.assertRaises(qasm2qcx.InvalidIntegerArithmeticException):
+            convert(f'OPENQASM 3.0; const int A={minimum}; const int[8] B=-1; const int R=A/B;')
+        for operator in ('/', '%'):
+            with self.subTest(operator=operator), self.assertRaises(qasm2qcx.ZeroDivisorException):
+                convert(f'OPENQASM 3.0; const int[8] A=1; const int[8] Z=0; const int R=A{operator}Z;')
+
+    def test_compound_rhs_checks_before_write(self):
+        prefix = ('OPENQASM 3.0; array[int[8],2] v={-7,3}; int i=0; '
+                  'int[8] a=1; int[8] b=0; ')
+        for operator in ('/', '%'):
+            with self.subTest(operator=operator):
+                lines = convert(prefix + f'v[i]+=a{operator}b;')
+                arithmetic = next(i for i, line in enumerate(lines)
+                                  if line.startswith('LET QASM2QCX_INT_') and f' {operator}= B1' in line)
+                write = next(i for i, line in enumerate(lines) if line.startswith('LET V1:QASM2QCX_INT_'))
+                self.assertLess(arithmetic, write)
+
 
 class SizedSignedArrayElementArithmeticAssignmentTests(unittest.TestCase):
     def test_capture_rhs_and_final_store(self):
