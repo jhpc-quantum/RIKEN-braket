@@ -1064,17 +1064,19 @@ part of this arithmetic extension.
 runtime results, destination narrowing, and native overflow with bra.
 
 Non-native-width sized signed scalars also support `+=`, `-=`, and `*=` when
-the right-hand side belongs to the signed scalar expression subset above and
-does not contain array reads. The target is captured before evaluating the
-right-hand side. The operation uses a
-checked native INT temporary; its result is converted to the target width and
-written only after evaluation and overflow checks succeed. For example,
+the right-hand side belongs to the signed arithmetic expression subset above,
+including direct reads from sized signed arrays. The target is captured before
+evaluating the right-hand side. Runtime array indices are checked when reached.
+The operation uses a checked native INT temporary; its result is converted to
+the target width and written only after evaluation and overflow checks succeed. For example,
 `int[8] a = 127; a += 1;` stores `-128`. Self-referencing right-hand sides
 use the original target value. Other narrow signed compound operators remain
-unsupported, as do unsigned, array-read, cast, and iterator operands for this
+unsupported, as do unsigned, cast, and iterator operands for this
 subset. Existing native-width compound behavior is unchanged.
 `bra/test/qasm2qcx_sized_signed_compound_numerical.py` checks arithmetic,
 narrowing, overflow, self-reference, and skipped paths with bra.
+`bra/test/qasm2qcx_signed_array_compound_rhs_numerical.py` checks array reads,
+index bounds, narrowing, overflow, and self-reference in compound assignments.
 
 Explicit `int[n](uint[n] value)` and `uint[n](int[n] value)` preserve the
 matching-width bit pattern, including at width 1 and native `INT_MIN`.

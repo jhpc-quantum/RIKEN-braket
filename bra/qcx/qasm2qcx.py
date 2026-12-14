@@ -7399,7 +7399,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
                     if child.op.name != '=' and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
                         if (child.op.name not in ('+=', '-=', '*=')
-                                or not self.__is_initial_signed_arithmetic(child.rvalue, iterators)):
+                                or not self.__is_initial_signed_arithmetic(
+                                    child.rvalue, iterators, allow_array_reads=True)):
                             raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
                     if child.op.name not in ('=', '<<=', '>>='):
                         rhs_type, _ = self.__loop_expression_info(child.rvalue, iterators)
@@ -15701,7 +15702,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 and (statement.op.name == '=' or signed_type.width < ctypes.sizeof(ctypes.c_int) * 8)):
             if statement.op.name != '=':
                 if (statement.op.name not in ('+=', '-=', '*=')
-                        or not self.__is_initial_signed_arithmetic(statement.rvalue)):
+                        or not self.__is_initial_signed_arithmetic(statement.rvalue, allow_array_reads=True)):
                     raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
                 previous_kind = self.__expression_kind
                 previous_used = self.__used_temporary_variables.copy()
