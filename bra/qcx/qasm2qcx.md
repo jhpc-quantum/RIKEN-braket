@@ -1056,7 +1056,14 @@ int result = a + a;       // 254
 int[8] narrowed = a + a; // -2
 ```
 
-The existing arithmetic lowering evaluates the right operand before the left.
+Ordinary binary `+`, `-`, `*`, `/`, and `%` lowering and ordinary scalar
+comparison lowering evaluate the left operand before the right. Specialized
+comparison and angle paths use separate lowering. OpenQASM 3.0 explicitly
+states left-to-right expression evaluation, while 3.1 describes precedence and
+associativity. The numerical checks in
+`bra/test/qasm2qcx_arithmetic_evaluation_order_numerical.py` and
+`bra/test/qasm2qcx_comparison_evaluation_order_numerical.py` cover failure
+ordering and short-circuit behavior for the ordinary paths.
 The supported expression subset does not include unsigned operands, explicit
 casts, or loop iterators. Other signed operators are not
 part of this arithmetic extension.
