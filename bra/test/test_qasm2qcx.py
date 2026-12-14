@@ -27627,6 +27627,34 @@ class SizedSignedArrayElementCompoundTests(unittest.TestCase):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
+    def test_static_destination_and_native_width(self):
+        width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        for target_width in (1, 8, width):
+            for operator in ('+=', '-=', '*='):
+                with self.subTest(width=target_width, operator=operator):
+                    convert(f'OPENQASM 3.0; array[int[{target_width}],2] v={{0,0}}; '
+                            f'int[8] a=1; v[-1] {operator} a;')
+
+    def test_invalid_types_indices_and_skipped_paths(self):
+        prefix = ('OPENQASM 3.0; array[int[8],2] v={1,2}; int i=0; uint u=1; '
+                  'array[uint[8],1] w={1}; ')
+        for wrapper in ('{}', 'if(false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
+            for body in ('v[i]+=u;', 'v[i]+=w[0];', 'v[i]+=int[8](1);',
+                         'v[i]+=v[0]/1;', 'v[i]^=1;'):
+                with self.subTest(wrapper=wrapper, body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                    convert(prefix + wrapper.format(body))
+        for body in ('v[2]+=1;', 'if(false) { v[2]+=1; }'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+                convert(prefix + body)
+
+    def test_conversion_failure_releases_temporaries(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; array[int[8],2] v={1,2}; '
+                                           'int i=0; v[i]+=v[2]+1;')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
 
 class IntegerArrayDeclarationTests(unittest.TestCase):
     def test_sized_signed_array_compounds_are_rejected_in_skipped_paths(self) -> None:
