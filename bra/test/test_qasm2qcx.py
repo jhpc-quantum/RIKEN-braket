@@ -17495,6 +17495,29 @@ class SizedSignedArrayCompoundRhsTests(unittest.TestCase):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
+    def test_static_bounds_and_empty_loop_behavior(self):
+        prefix = 'OPENQASM 3.0; array[int[8],2] v={1,2}; int[8] a=1; '
+        for body in ('a+=v[2];', 'if(false) { a+=v[2]; }'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+                convert(prefix + body)
+        convert(prefix + 'for int j in [1:0] { a+=v[2]; }')
+
+    def test_runtime_and_expanded_loops_and_shadowing(self):
+        prefix = 'OPENQASM 3.0; array[int[8],2] v={1,2}; int i=0; int[8] a=1; '
+        for loop in ('for int j in [0:1]', 'for int j in [1:0]',
+                     'int last=1; for int j in [0:last]', 'while(false)'):
+            with self.subTest(loop=loop):
+                convert(prefix + loop + ' { int i=1; a+=v[i]; }')
+
+    def test_index_types_and_unsupported_nested_values(self):
+        prefix = ('OPENQASM 3.0; array[int[8],2] v={1,2}; array[uint[8],1] u={1}; '
+                  'int[8] a=1; uint x=1; ')
+        for body in ('a+=v[true];', 'a+=(v[0]+u[0]);', 'a+=(v[0]+x);',
+                     'a+=int[8](v[0]);', 'a>>=v[0];', 'v[0]+=v[1];'):
+            with self.subTest(body=body), self.assertRaises(
+                    (qasm2qcx.UnsupportedOpenQASMError, qasm2qcx.InvalidArrayOperandException)):
+                convert(prefix + body)
+
 
 class SizedSignedArrayArithmeticTests(unittest.TestCase):
     def test_array_reads_with_signed_scalars_and_sized_destinations(self):
