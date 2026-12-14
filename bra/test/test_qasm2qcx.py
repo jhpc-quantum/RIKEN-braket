@@ -27660,6 +27660,27 @@ class SizedSignedCompoundDivisionRemainderTests(unittest.TestCase):
         self.assertIn('LET A1 /= 3', lines)
 
 
+class ArithmeticEvaluationOrderTests(unittest.TestCase):
+    def test_left_operand_instructions_precede_right(self):
+        prefix = 'OPENQASM 3.0; array[int,1] v={1}; int i=2; int z=0; '
+        for expression, left_first in (('(1/z)+v[i]', True), ('v[i]+(1/z)', False)):
+            with self.subTest(expression=expression):
+                lines = convert(prefix + 'int x=' + expression + ';')
+                division = next(i for i, line in enumerate(lines) if ' /= Z1' in line)
+                bounds = next(i for i, line in enumerate(lines) if line.startswith('ASSERT '))
+                self.assertEqual(division < bounds, left_first)
+
+    def test_constant_failures_and_temporary_cleanup(self):
+        with self.assertRaisesRegex(qasm2qcx.ZeroDivisorException, r'Constant / expression'):
+            convert('OPENQASM 3.0; const int A=(1/0)+(2%0);')
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; int a=1; '
+                                           'array[int,1] v={1}; int x=(a+1)+v[2];')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+
 class SizedSignedDivisionRemainderExpressionTests(unittest.TestCase):
     def test_signed_expressions_and_compound_rhs(self):
         prefix = ('OPENQASM 3.0; array[int[8],2] v={-7,3}; int i=0; '

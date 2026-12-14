@@ -2374,19 +2374,19 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if value_type == ValueType.ANGLE:
                 self.__visit_angle_arithmetic(expression)
                 return
-        self.visit(expression.rhs)
-        if self.__value is None or self.__value_type is None or self.__value_kind is None:
-            raise UninitializedValueException
-        rhs_value_type = self.__value_type
-        rhs_value_kind = self.__value_kind
-        rhs_value = self.__value
-
         self.visit(expression.lhs)
         if self.__value is None or self.__value_type is None or self.__value_kind is None:
             raise UninitializedValueException
         lhs_value_type = self.__value_type
         lhs_value_kind = self.__value_kind
         lhs_value = self.__value
+
+        self.visit(expression.rhs)
+        if self.__value is None or self.__value_type is None or self.__value_kind is None:
+            raise UninitializedValueException
+        rhs_value_type = self.__value_type
+        rhs_value_kind = self.__value_kind
+        rhs_value = self.__value
 
         is_remainder = expression.op == ast.BinaryOperator['%']
         if is_remainder:
