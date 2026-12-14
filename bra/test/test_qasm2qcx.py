@@ -17250,7 +17250,7 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
         self.assertEqual(c._QASM2QCXConverter__temporary_signed_types, {})
 
     def test_unimplemented_signed_arithmetic_fails_even_in_empty_paths(self) -> None:
-        for body in ('a += 1;', 'out = int[8](1) + 1;'):
+        for body in ('a /= 1;', 'out = int[8](1) + 1;'):
             for wrapper in ('{}', 'if (false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; int[8] a = 1; int out; ' + wrapper.format(body))
@@ -17373,6 +17373,47 @@ class SignedUnsignedSameWidthCastTests(unittest.TestCase):
                     convert(prefix + wrapper.format(expression))
 
 
+class SizedSignedScalarCompoundArithmeticTests(unittest.TestCase):
+    def test_supported_operators_snapshot_and_write_last(self):
+        for operator in ('+=', '-=', '*='):
+            with self.subTest(operator=operator):
+                lines = convert(f'OPENQASM 3.0; int[8] a=3; int[16] b=2; a {operator} a+b;')
+                snapshot = next(i for i, line in enumerate(lines) if line.startswith('LET QASM2QCX_INT_')
+                                and line.endswith(' := A1'))
+                operation = next(i for i, line in enumerate(lines) if line.startswith('LET QASM2QCX_INT_')
+                                 and f' {operator} ' in line)
+                write = next(i for i, line in enumerate(lines) if line.startswith('LET A1 := QASM2QCX_INT_'))
+                self.assertLess(snapshot, operation)
+                self.assertLess(operation, write)
+
+    def test_validation_in_skipped_paths(self):
+        prefix = 'OPENQASM 3.0; int[8] a=1; uint u=1; array[int[8],1] v={1}; '
+        for wrapper in ('{}', 'if(false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
+            with self.subTest(wrapper=wrapper):
+                convert(prefix + wrapper.format('a += a+1;'))
+                for body in ('a /= 1;', 'a += u;', 'a += v[0];', 'a += int[8](1);'):
+                    with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                        convert(prefix + wrapper.format(body))
+
+    def test_unsupported_targets_and_nested_operands(self):
+        prefix = 'OPENQASM 3.0; int[8] a=1; uint u=1; array[int[8],1] v={1}; '
+        for body in ('a += (a+1)+u;', 'a *= (a+1)+v[0];',
+                     'a -= (a+1)/2;', 'a &= 1;', 'v[0] += 1;'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert(prefix + body)
+        with self.assertRaises(qasm2qcx.InvalidDeclarationException):
+            convert('OPENQASM 3.0; if(true) { const int a=1; a+=1; }')
+
+    def test_loop_and_scope_validation(self):
+        for loop in ('for int i in [0:1]', 'for int i in [1:0]',
+                     'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(loop=loop):
+                convert('OPENQASM 3.0; int[8] a=1; ' + loop +
+                        ' { int b=2; a += b; { int a=3; a *= b; } }')
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3.0; int[8] a=1; for int i in [0:1] { a += i; }')
+
+
 class InitialSizedSignedScalarArithmeticTests(unittest.TestCase):
     def test_signed_scalar_arithmetic_and_complete_rhs_conversion(self):
         lines = convert('OPENQASM 3.0; int[8] a=127; int r=a+a; int[8] small=a+a; '
@@ -17398,7 +17439,7 @@ class InitialSizedSignedScalarArithmeticTests(unittest.TestCase):
                 convert('OPENQASM 3.0; int[8] a=1; uint u=1; array[int[8],1] values={1}; '
                         'int result=' + expression + ';')
         with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
-            convert('OPENQASM 3.0; int[8] a=1; a+=1;')
+            convert('OPENQASM 3.0; int[8] a=1; a/=1;')
 
     def test_runtime_error_is_deferred_and_target_write_is_last(self):
         maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
