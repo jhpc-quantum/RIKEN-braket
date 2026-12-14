@@ -1056,10 +1056,22 @@ int[8] narrowed = a + a; // -2
 
 The existing arithmetic lowering evaluates the right operand before the left.
 The supported expression subset does not include unsigned operands, signed
-array reads, explicit casts, or loop iterators. Other signed operators and
-compound assignments are not part of this arithmetic extension.
+array reads, explicit casts, or loop iterators. Other signed operators are not
+part of this arithmetic extension.
 `bra/test/qasm2qcx_sized_signed_arithmetic_numerical.py` checks constant and
 runtime results, destination narrowing, and native overflow with bra.
+
+Non-native-width sized signed scalars also support `+=`, `-=`, and `*=` when
+the right-hand side belongs to the signed scalar expression subset above. The
+target is captured before evaluating the right-hand side. The operation uses a
+checked native INT temporary; its result is converted to the target width and
+written only after evaluation and overflow checks succeed. For example,
+`int[8] a = 127; a += 1;` stores `-128`. Self-referencing right-hand sides
+use the original target value. Other narrow signed compound operators remain
+unsupported, as do unsigned, array-read, cast, and iterator operands for this
+subset. Existing native-width compound behavior is unchanged.
+`bra/test/qasm2qcx_sized_signed_compound_numerical.py` checks arithmetic,
+narrowing, overflow, self-reference, and skipped paths with bra.
 
 Explicit `int[n](uint[n] value)` and `uint[n](int[n] value)` preserve the
 matching-width bit pattern, including at width 1 and native `INT_MIN`.
@@ -1111,8 +1123,8 @@ signed array elements are rejected, including at native width.
 casts, width conversion, runtime indices, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_read_initializers_numerical.py` checks direct
 and cast array reads in initializer lists across supported widths with bra.
-Other non-native signed scalar arithmetic and compound assignments, narrow
-signed `for` iterators, and general mixed-width signed promotions remain
+Other non-native signed scalar arithmetic and compound operators, narrow signed
+`for` iterators, and general mixed-width signed promotions remain
 unsupported; some previously accepted forms are now rejected rather than using
 native-width semantics. Native-width sized scalar compound operations with UINT operands are
 also rejected, except shifts whose UINT operand is a count. These restrictions
