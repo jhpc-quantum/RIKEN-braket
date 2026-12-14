@@ -17250,10 +17250,13 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
         self.assertEqual(c._QASM2QCXConverter__temporary_signed_types, {})
 
     def test_unimplemented_signed_arithmetic_fails_even_in_empty_paths(self) -> None:
-        for body in ('a += 1;', 'out = a + 1;', 'out = int[8](1) + 1;'):
+        for body in ('a += 1;', 'out = int[8](1) + 1;'):
             for wrapper in ('{}', 'if (false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; int[8] a = 1; int out; ' + wrapper.format(body))
+        for wrapper in ('{}', 'if (false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
+            with self.subTest(wrapper=wrapper):
+                convert('OPENQASM 3.0; int[8] a = 1; int out; ' + wrapper.format('out = a + 1;'))
 
     def test_runtime_real_and_complex_sources_fail_without_unsafe_conversion(self) -> None:
         for body in ('a = f;', 'a = z;'):
@@ -17368,6 +17371,34 @@ class SignedUnsignedSameWidthCastTests(unittest.TestCase):
                 with self.subTest(expression=expression, wrapper=wrapper), self.assertRaisesRegex(
                         qasm2qcx.UnsupportedOpenQASMError, 'matching explicit widths'):
                     convert(prefix + wrapper.format(expression))
+
+
+class InitialSizedSignedScalarArithmeticTests(unittest.TestCase):
+    def test_signed_scalar_arithmetic_and_complete_rhs_conversion(self):
+        lines = convert('OPENQASM 3.0; int[8] a=127; int r=a+a; int[8] small=a+a; '
+                        'int[16] b=-1; int nested=(a+b)*2;')
+        self.assertTrue(any(line.startswith('LET QASM2QCX_INT_') and line.endswith(' += A1') for line in lines))
+        self.assertTrue(any('QASM2QCX_SIGNED_CONVERSION_' in line for line in lines))
+        self.assertTrue(any(line.startswith('LET QASM2QCX_INT_') and line.endswith(' *= 2') for line in lines))
+        constant = convert('OPENQASM 3.0; const int[8] A=127; const int R=A+A; '
+                           'const int[8] SMALL=A+A; int r=R; int small=SMALL;')
+        self.assertIn('LET R1 := 254', constant)
+        self.assertIn('LET SMALL31 := -2', constant)
+
+    def test_skipped_and_loop_validation(self):
+        convert('OPENQASM 3.0; int[8] a=1; if(false) { int x=a+1; } '
+                'for int i in [1:0] { int y=a+1; }')
+        with self.assertRaises(qasm2qcx.InvalidIntegerArithmeticException):
+            convert(f'OPENQASM 3.0; const int[8] A=1; const int R=A+{qasm2qcx.QASM2QCXConverter.QCX_INT_MAX};')
+
+    def test_deferred_operations_remain_rejected(self):
+        for expression in ('a/u', 'a+u', 'a&1', 'a<<1', 'a**2', '(a+1)/2',
+                           'int(a)+1', 'a+values[0]'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3.0; int[8] a=1; uint u=1; array[int[8],1] values={1}; '
+                        'int result=' + expression + ';')
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3.0; int[8] a=1; a+=1;')
 
 
 class SignedIntegerDeclarationWidthTests(unittest.TestCase):

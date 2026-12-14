@@ -1385,7 +1385,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def visit(self, node: ast.QASMNode, context=None):
         if (isinstance(node, ast.BinaryExpression)
                 and node.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
-                and self.__mentions_sized_signed_scalar(node.lhs if node.op.name in ('<<', '>>') else node)):
+                and self.__mentions_sized_signed_scalar(node.lhs if node.op.name in ('<<', '>>') else node)
+                and not self.__is_initial_signed_arithmetic(node)):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         inside_loop = self.__inside_expanded_loop()
         if inside_loop and isinstance(node, ast.Statement):
@@ -1518,6 +1519,27 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if identifier in self.__source_identifiers:
             raise DuplicateIdentifierException(identifier)
         self.__source_identifiers.add(identifier)
+
+    def __is_initial_signed_arithmetic(
+            self, node: ast.QASMNode, iterators: set[str] | dict[str, ValueType] | None = None) -> bool:
+        """Recognize the signed scalar arithmetic subset without evaluating it."""
+        if isinstance(node, ast.BinaryExpression):
+            return (node.op.name in ('+', '-', '*')
+                    and self.__is_initial_signed_arithmetic(node.lhs, iterators)
+                    and self.__is_initial_signed_arithmetic(node.rhs, iterators))
+        if isinstance(node, ast.IntegerLiteral):
+            return self.QCX_INT_MIN <= node.value <= self.QCX_INT_MAX
+        if (isinstance(node, ast.UnaryExpression) and node.op.name == '-'
+                and isinstance(node.expression, ast.IntegerLiteral)):
+            return self.QCX_INT_MIN <= -node.expression.value <= self.QCX_INT_MAX
+        if isinstance(node, ast.Identifier):
+            if ((iterators is not None and node.name in iterators)
+                    or any(node.name in scope for scope in self.__loop_bindings)):
+                return False
+            source = self.__classical_source_types.get(node.name) or self.__constant_source_types.get(node.name)
+            return (isinstance(source, ast.IntType)
+                    and (source.size is None or node.name in self.__signed_declaration_types))
+        return False
 
     def __mentions_sized_signed_scalar(
             self, node: ast.QASMNode | list,
@@ -6533,7 +6555,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (isinstance(expression, ast.BinaryExpression)
                 and expression.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
                 and self.__mentions_sized_signed_scalar(
-                    expression.lhs if expression.op.name in ('<<', '>>') else expression, iterators)):
+                    expression.lhs if expression.op.name in ('<<', '>>') else expression, iterators)
+                and not self.__is_initial_signed_arithmetic(expression, iterators)):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         selection = self.__angle_bit_selection(expression, iterators)
         if selection is not None:
@@ -7653,7 +7676,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (isinstance(node, ast.BinaryExpression)
                 and node.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
                 and self.__mentions_sized_signed_scalar(
-                    node.lhs if node.op.name in ('<<', '>>') else node, iterators)):
+                    node.lhs if node.op.name in ('<<', '>>') else node, iterators)
+                and not self.__is_initial_signed_arithmetic(node, iterators)):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         # Nested for bodies need their own typed iterator scope and are checked
         # by __validate_loop_body. Never invent values for an empty loop.
