@@ -17250,7 +17250,7 @@ class SizedSignedScalarAssignmentTests(unittest.TestCase):
         self.assertEqual(c._QASM2QCXConverter__temporary_signed_types, {})
 
     def test_unimplemented_signed_arithmetic_fails_even_in_empty_paths(self) -> None:
-        for body in ('a /= 1;', 'out = int[8](1) + 1;'):
+        for body in ('a **= 1;', 'out = int[8](1) + 1;'):
             for wrapper in ('{}', 'if (false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                     convert('OPENQASM 3.0; int[8] a = 1; int out; ' + wrapper.format(body))
@@ -17390,14 +17390,14 @@ class SizedSignedScalarCompoundArithmeticTests(unittest.TestCase):
         for wrapper in ('{}', 'if(false) {{ {} }}', 'for int i in [1:0] {{ {} }}'):
             with self.subTest(wrapper=wrapper):
                 convert(prefix + wrapper.format('a += a+1;'))
-                for body in ('a /= 1;', 'a += u;', 'a += v[0]**1;', 'a += int[8](1);'):
+                for body in ('a **= 1;', 'a += u;', 'a += v[0]**1;', 'a += int[8](1);'):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
     def test_unsupported_targets_and_nested_operands(self):
         prefix = 'OPENQASM 3.0; int[8] a=1; uint u=1; array[int[8],1] v={1}; '
         for body in ('a += (a+1)+u;', 'a *= (a+1)+(v[0]**1);',
-                     'a -= (a+1)**2;', 'a &= 1;', 'v[0] /= 1;'):
+                     'a -= (a+1)**2;', 'a &= 1;', 'v[0] **= 1;'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert(prefix + body)
         with self.assertRaises(qasm2qcx.InvalidDeclarationException):
@@ -17438,7 +17438,7 @@ class InitialSizedSignedScalarArithmeticTests(unittest.TestCase):
                 convert('OPENQASM 3.0; int[8] a=1; uint u=1; array[int[8],1] values={1}; '
                         'int result=' + expression + ';')
         with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
-            convert('OPENQASM 3.0; int[8] a=1; a/=1;')
+            convert('OPENQASM 3.0; int[8] a=1; a**=1;')
 
     def test_runtime_error_is_deferred_and_target_write_is_last(self):
         maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
@@ -17490,7 +17490,7 @@ class SizedSignedArrayCompoundRhsTests(unittest.TestCase):
         for wrapper in ('{}', 'if(false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
             with self.subTest(wrapper=wrapper):
                 convert(prefix + wrapper.format('a += v[i]+a;'))
-                for body in ('a += v[i]+u;', 'a += v[i]**1;', 'a /= v[i];', 'v[0] /= v[i];'):
+                for body in ('a += v[i]+u;', 'a += v[i]**1;', 'a **= v[i];', 'v[0] **= v[i];'):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
@@ -17512,7 +17512,7 @@ class SizedSignedArrayCompoundRhsTests(unittest.TestCase):
         prefix = ('OPENQASM 3.0; array[int[8],2] v={1,2}; array[uint[8],1] u={1}; '
                   'int[8] a=1; uint x=1; ')
         for body in ('a+=v[true];', 'a+=(v[0]+u[0]);', 'a+=(v[0]+x);',
-                     'a+=int[8](v[0]);', 'a>>=v[0];', 'v[0]/=v[1];'):
+                     'a+=int[8](v[0]);', 'a>>=v[0];', 'v[0]**=v[1];'):
             with self.subTest(body=body), self.assertRaises(
                     (qasm2qcx.UnsupportedOpenQASMError, qasm2qcx.InvalidArrayOperandException)):
                 convert(prefix + body)
@@ -27602,6 +27602,64 @@ class SizedSignedArrayReadInitializerCharacterizationTests(unittest.TestCase):
                         f'array[int[16], 1] b = {{{expression}}};')
 
 
+class SizedSignedCompoundDivisionRemainderTests(unittest.TestCase):
+    def test_scalar_and_array_snapshot_before_operation(self):
+        prefix = ('OPENQASM 3.0; array[int[8],2] v={-7,3}; int i=0; '
+                  'int[8] a=-7; int[8] b=3; ')
+        for target in ('a', 'v[i]'):
+            for operator in ('/=', '%='):
+                with self.subTest(target=target, operator=operator):
+                    lines = convert(prefix + f'{target}{operator}v[i]+b;')
+                    snapshot = next(i for i, line in enumerate(lines)
+                                    if line.startswith('LET QASM2QCX_INT_')
+                                    and (' := A1' in line if target == 'a' else ' := V1:QASM2QCX_INT_' in line))
+                    name = lines[snapshot].split()[1]
+                    operation = next(i for i, line in enumerate(lines)
+                                     if line.startswith(f'LET {name} {operator} '))
+                    self.assertTrue(any(line.startswith('ASSERT ') for line in lines[snapshot+1:operation]))
+                    self.assertTrue(any(line.startswith('LET A1 := QASM2QCX_INT_' if target == 'a'
+                                                       else 'LET V1:QASM2QCX_INT_')
+                                        for line in lines[operation+1:]))
+
+    def test_skipped_and_empty_loop_validation(self):
+        prefix = ('OPENQASM 3.0; array[int[8],2] v={-7,3}; int i=0; '
+                  'int[8] a=-7; uint u=1; ')
+        for wrapper in ('{}', 'if(false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
+            with self.subTest(wrapper=wrapper):
+                convert(prefix + wrapper.format('a/=v[i]; v[i]%=a;'))
+                for body in ('a/=u;', 'v[i]%=u;', 'a**=1;', 'v[i]**=1;'):
+                    with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                        convert(prefix + wrapper.format(body))
+
+    def test_widths_loops_and_nested_rhs(self):
+        width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        for target_width in (1, 8, width):
+            prefix = (f'OPENQASM 3.0; array[int[{target_width}],2] v={{0,0}}; '
+                      'array[int[8],2] w={1,2}; int i=0; int[8] a=1; ')
+            for body in ('v[-1]/=w[0]+a;', 'v[i]%=w[i]+a;',
+                         'if(false) {v[i]/=w[i]+a;}',
+                         'for int j in [1:0] {v[i]%=w[i]+a;}',
+                         'int last=1; for int j in [0:last] {v[i]/=w[i]+a;}'):
+                with self.subTest(width=target_width, body=body):
+                    convert(prefix + body)
+
+    def test_static_bounds_and_temporary_cleanup(self):
+        prefix = 'OPENQASM 3.0; array[int[8],2] v={1,2}; int i=0; '
+        for body in ('v[2]/=1;', 'if(false) {v[2]%=1;}', 'v[i]/=v[2];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+                convert(prefix + body)
+        program = qasm2qcx.openqasm3.parse(prefix + 'v[i]%=v[2];')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_native_width_scalar_path_preserved(self):
+        width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        lines = convert(f'OPENQASM 3.0; int[{width}] a=-7; a/=3;')
+        self.assertIn('LET A1 /= 3', lines)
+
+
 class SizedSignedDivisionRemainderExpressionTests(unittest.TestCase):
     def test_signed_expressions_and_compound_rhs(self):
         prefix = ('OPENQASM 3.0; array[int[8],2] v={-7,3}; int i=0; '
@@ -27617,7 +27675,7 @@ class SizedSignedDivisionRemainderExpressionTests(unittest.TestCase):
         for wrapper in ('{}', 'if(false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
             with self.subTest(wrapper=wrapper):
                 convert(prefix + wrapper.format('a+=v[i]/a;'))
-                for body in ('a/=1;', 'a%=1;', 'v[i]/=1;', 'v[i]%=1;',
+                for body in ('a**=1;', 'v[i]**=1;',
                              'a=(a/u);', 'a+=v[i]%u;', 'a=int[8](v[i]/a);'):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
@@ -27716,7 +27774,7 @@ class SizedSignedArrayElementCompoundTests(unittest.TestCase):
         for wrapper in ('{}', 'if(false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
             with self.subTest(wrapper=wrapper):
                 convert(prefix + wrapper.format('v[i]+=v[0]+1;'))
-                for body in ('v[i]+=u;', 'v[i]+=v[0]**1;', 'v[i]/=1;', 'v[i]%=1;'):
+                for body in ('v[i]+=u;', 'v[i]+=v[0]**1;', 'v[i]**=1;'):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
@@ -27751,7 +27809,7 @@ class SizedSignedArrayElementCompoundTests(unittest.TestCase):
 
 class IntegerArrayDeclarationTests(unittest.TestCase):
     def test_sized_signed_array_compounds_are_rejected_in_skipped_paths(self) -> None:
-        for operator in ('/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>='):
+        for operator in ('**=', '&=', '|=', '^=', '<<=', '>>='):
             for wrapper in ('{}', 'if (false) {{ {} }}', 'for int j in [1:0] {{ {} }}'):
                 body = wrapper.format(f'a[i] {operator} 1;')
                 with self.subTest(operator=operator, wrapper=wrapper), self.assertRaisesRegex(
