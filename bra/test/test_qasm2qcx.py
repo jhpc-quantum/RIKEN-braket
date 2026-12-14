@@ -17400,6 +17400,32 @@ class InitialSizedSignedScalarArithmeticTests(unittest.TestCase):
         with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
             convert('OPENQASM 3.0; int[8] a=1; a+=1;')
 
+    def test_runtime_error_is_deferred_and_target_write_is_last(self):
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_INT_MAX
+        lines = convert(f'OPENQASM 3.0; int[8] a=1; int b={maximum}; int[8] target=9; '
+                        'if(false) { target=a+b; }')
+        operation = next(i for i, line in enumerate(lines) if line.endswith(' += B1'))
+        write = next(i for i, line in enumerate(lines) if line.startswith('LET TARGET63 := QASM2QCX_INT_'))
+        self.assertLess(operation, write)
+        self.assertTrue(any(line.startswith('JUMP QASM2QCX_END_IF_') for line in lines[:operation]))
+        with self.assertRaises(qasm2qcx.InvalidIntegerArithmeticException):
+            convert(f'OPENQASM 3.0; const int[8] A=1; const int B={maximum}; const int R=A+B;')
+
+    def test_shadowing_and_loop_paths(self):
+        for header in ('for int i in [0:1]', 'for int i in [1:0]',
+                       'int last=1; for int i in [0:last]', 'while(false)'):
+            with self.subTest(header=header):
+                convert('OPENQASM 3.0; int[8] a=1; int[8] b=1; int result=0; ' + header +
+                        ' { int a=2; result=a+b; if(false) { result=(a+b)*2; } }')
+
+    def test_unsupported_nested_types_stay_rejected(self):
+        prefix = 'OPENQASM 3.0; int[8] a=1; uint[8] u=2; array[int[8],1] v={1}; '
+        for expression in ('(a+1)+u', 'a+(u+1)', '(a+1)+v[0]',
+                           '(a+1)&1', '(a+1)<<1', 'a+(int[8](1)+1)',
+                           '(a+1)**2', '(a+1)%2'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert(prefix + 'int result=' + expression + ';')
+
 
 class SignedIntegerDeclarationWidthTests(unittest.TestCase):
     def test_captures_scalar_constant_and_array_widths(self) -> None:
