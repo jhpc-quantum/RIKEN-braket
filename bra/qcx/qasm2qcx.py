@@ -7419,7 +7419,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(source_type, ast.ArrayType):
                     if (isinstance(source_type.base_type, ast.IntType) and signed_type is not None
                             and signed_type.is_sized and child.op.name != '='):
-                        raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
+                        if (child.op.name not in ('+=', '-=', '*=')
+                                or not self.__is_initial_signed_arithmetic(
+                                    child.rvalue, iterators, allow_array_reads=True)):
+                            raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
                     if (isinstance(source_type.base_type, ast.IntType) and signed_type is not None
                             and signed_type.is_sized and isinstance(child.lvalue, ast.IndexedIdentifier)
                             and len(child.lvalue.indices) == 1
@@ -14955,17 +14958,22 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             signed_type = self.__signed_declaration_types.get(source_name)
             if (element_type == ValueType.INT and signed_type is not None and signed_type.is_sized
                     and statement.op.name != '='):
-                raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
+                if (statement.op.name not in ('+=', '-=', '*=')
+                        or not self.__is_initial_signed_arithmetic(statement.rvalue, allow_array_reads=True)):
+                    raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
             self.__validate_array_assignment_operator(element_type, statement.op.name)
             operand, index = self.__array_access(statement.lvalue)
             previous_temporaries = self.__used_temporary_variables.copy()
             try:
                 if element_type == ValueType.ANGLE:
                     self.__emit_angle_array_assignment(statement, operand, self.__angle_array_types[variable_name])
-                elif (element_type == ValueType.INT and statement.op.name == '='
-                      and signed_type is not None and signed_type.is_sized):
-                    self.__emit_sized_signed_scalar_assignment(
-                        operand, statement.rvalue, signed_type, allow_direct_array_read=True)
+                elif element_type == ValueType.INT and signed_type is not None and signed_type.is_sized:
+                    if statement.op.name == '=':
+                        self.__emit_sized_signed_scalar_assignment(
+                            operand, statement.rvalue, signed_type, allow_direct_array_read=True)
+                    else:
+                        self.__emit_sized_signed_compound_assignment(
+                            operand, statement.rvalue, statement.op.name, signed_type)
                 else:
                     self.__emit_classical_value_assignment(
                         statement, operand, element_type, runtime_array=index is not None)
@@ -15687,6 +15695,29 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for temporary in self.__used_temporary_variables - previous_used:
                 self.__release_temporary_variable(temporary)
 
+    def __emit_sized_signed_compound_assignment(
+            self, target: str, expression: ast.Expression, operator: str,
+            signed_type: _SignedIntegerType) -> None:
+        """Update an already captured scalar or array element after checked arithmetic."""
+        previous_kind = self.__expression_kind
+        previous_used = self.__used_temporary_variables.copy()
+        try:
+            snapshot = self.__add_new_temporary_variable(ValueType.INT)
+            self.__qcx_lines.append(f'LET {snapshot} := {target}')
+            self.__expression_kind = ExpressionKind.ARITHMETIC
+            self.visit(expression)
+            if self.__value is None or self.__value_type is None or self.__value_kind is None:
+                raise UninitializedValueException
+            if self.__value_type != ValueType.INT:
+                raise UnsupportedOpenQASMError('sized signed compound assignment requires an INT operand')
+            self.__qcx_lines.append(f'LET {snapshot} {operator} {self.__value}')
+            result = self.__emit_signed_scalar_conversion(snapshot, ValueType.INT, signed_type)
+            self.__qcx_lines.append(f'LET {target} := {result}')
+        finally:
+            self.__expression_kind = previous_kind
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
+
     def __emit_classical_value_assignment(
             self, statement: ast.ClassicalAssignment, variable_name: str,
             variable_type: ValueType, *, runtime_array: bool = False) -> None:
@@ -15704,24 +15735,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if (statement.op.name not in ('+=', '-=', '*=')
                         or not self.__is_initial_signed_arithmetic(statement.rvalue, allow_array_reads=True)):
                     raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
-                previous_kind = self.__expression_kind
-                previous_used = self.__used_temporary_variables.copy()
-                try:
-                    snapshot = self.__add_new_temporary_variable(ValueType.INT)
-                    self.__qcx_lines.append(f'LET {snapshot} := {variable_name}')
-                    self.__expression_kind = ExpressionKind.ARITHMETIC
-                    self.visit(statement.rvalue)
-                    if self.__value is None or self.__value_type is None or self.__value_kind is None:
-                        raise UninitializedValueException
-                    if self.__value_type != ValueType.INT:
-                        raise UnsupportedOpenQASMError('sized signed compound assignment requires an INT operand')
-                    self.__qcx_lines.append(f'LET {snapshot} {statement.op.name} {self.__value}')
-                    result = self.__emit_signed_scalar_conversion(snapshot, ValueType.INT, signed_type)
-                    self.__qcx_lines.append(f'LET {variable_name} := {result}')
-                finally:
-                    self.__expression_kind = previous_kind
-                    for temporary in self.__used_temporary_variables - previous_used:
-                        self.__release_temporary_variable(temporary)
+                self.__emit_sized_signed_compound_assignment(
+                    variable_name, statement.rvalue, statement.op.name, signed_type)
                 return
             self.__emit_sized_signed_scalar_assignment(
                 variable_name, statement.rvalue, signed_type, allow_direct_array_read=True,
