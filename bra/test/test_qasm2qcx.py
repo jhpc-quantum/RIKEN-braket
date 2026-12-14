@@ -13050,6 +13050,27 @@ class BuiltinFunctionArgumentEvaluationOrderTests(unittest.TestCase):
             converter.visit(program)
         self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
 
+    def test_argument_captures_for_supported_overloads(self):
+        for source, expected_type in (('int a=7; int r=mod(a,3);', 'INT'),
+                                      ('uint a=7; int r=mod(a,3);', 'INT'),
+                                      ('bool a=true; int r=mod(a,3);', 'INT'),
+                                      ('float a=7.5; float r=mod(a,3);', 'REAL')):
+            with self.subTest(source=source):
+                lines = convert('OPENQASM 3.0; ' + source)
+                capture = next(i for i, line in enumerate(lines)
+                               if line.startswith(f'LET QASM2QCX_{expected_type}_')
+                               and (' := A1' in line or ' := :INT:A1' in line))
+                operation = next(i for i, line in enumerate(lines)
+                                 if ' %= ' in line or ' <- MOD ' in line)
+                self.assertLess(capture, operation)
+
+    def test_existing_unary_path_and_constant_conversion(self):
+        lines = convert('OPENQASM 3.0; float a=1.0; float r=exp(a);')
+        self.assertTrue(any(' <- EXP A1' in line for line in lines))
+        maximum = qasm2qcx.QASM2QCXConverter.QCX_UINT_MAX
+        with self.assertRaises(qasm2qcx.InvalidConstantFunctionException):
+            convert(f'OPENQASM 3.0; const uint U={maximum}; const int R=mod(U,1/0);')
+
 
 class ModRuntimeTests(unittest.TestCase):
     expression = staticmethod(BuiltinFunctionSignatureTests.expression)
