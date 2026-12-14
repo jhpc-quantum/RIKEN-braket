@@ -7429,6 +7429,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                             and isinstance(child.lvalue.indices[0], list)
                             and len(child.lvalue.indices[0]) == 1
                             and isinstance(child.lvalue.indices[0][0], ast.Expression)):
+                        if (child.op.name == '=' and self.__mentions_narrow_signed_array(child.rvalue, iterators)
+                                and not self.__sized_signed_array_read_assignment_supported(child.rvalue, iterators)
+                                and not (isinstance(child.rvalue, ast.BinaryExpression)
+                                         and self.__is_initial_signed_arithmetic(
+                                             child.rvalue, iterators, allow_array_reads=True))):
+                            raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
                         value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
                         if value_type not in (ValueType.INT, ValueType.UINT):
                             raise UnsupportedOpenQASMError('sized signed assignment requires an integer value')
@@ -14970,7 +14976,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 elif element_type == ValueType.INT and signed_type is not None and signed_type.is_sized:
                     if statement.op.name == '=':
                         self.__emit_sized_signed_scalar_assignment(
-                            operand, statement.rvalue, signed_type, allow_direct_array_read=True)
+                            operand, statement.rvalue, signed_type, allow_direct_array_read=True,
+                            allow_array_arithmetic=True)
                     else:
                         self.__emit_sized_signed_compound_assignment(
                             operand, statement.rvalue, statement.op.name, signed_type)
