@@ -1386,7 +1386,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (isinstance(node, ast.BinaryExpression)
                 and node.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
                 and self.__mentions_sized_signed_scalar(node.lhs if node.op.name in ('<<', '>>') else node)
-                and not self.__is_initial_signed_arithmetic(node)):
+                and not self.__is_initial_signed_arithmetic(node, allow_array_reads=True)):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         inside_loop = self.__inside_expanded_loop()
         if inside_loop and isinstance(node, ast.Statement):
@@ -1521,12 +1521,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__source_identifiers.add(identifier)
 
     def __is_initial_signed_arithmetic(
-            self, node: ast.QASMNode, iterators: set[str] | dict[str, ValueType] | None = None) -> bool:
+            self, node: ast.QASMNode, iterators: set[str] | dict[str, ValueType] | None = None, *,
+            allow_array_reads: bool = False) -> bool:
         """Recognize the signed scalar arithmetic subset without evaluating it."""
         if isinstance(node, ast.BinaryExpression):
             return (node.op.name in ('+', '-', '*')
-                    and self.__is_initial_signed_arithmetic(node.lhs, iterators)
-                    and self.__is_initial_signed_arithmetic(node.rhs, iterators))
+                    and self.__is_initial_signed_arithmetic(node.lhs, iterators, allow_array_reads=allow_array_reads)
+                    and self.__is_initial_signed_arithmetic(node.rhs, iterators, allow_array_reads=allow_array_reads))
+        if allow_array_reads and isinstance(node, ast.IndexExpression):
+            return self.__direct_sized_signed_array_read_type(node, iterators) is not None
         if isinstance(node, ast.IntegerLiteral):
             return self.QCX_INT_MIN <= node.value <= self.QCX_INT_MAX
         if (isinstance(node, ast.UnaryExpression) and node.op.name == '-'
@@ -6556,7 +6559,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 and expression.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
                 and self.__mentions_sized_signed_scalar(
                     expression.lhs if expression.op.name in ('<<', '>>') else expression, iterators)
-                and not self.__is_initial_signed_arithmetic(expression, iterators)):
+                and not self.__is_initial_signed_arithmetic(expression, iterators, allow_array_reads=True)):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         selection = self.__angle_bit_selection(expression, iterators)
         if selection is not None:
@@ -7403,7 +7406,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         if rhs_type == ValueType.UINT:
                             raise UnsupportedOpenQASMError('sized signed compound assignment with UINT operand')
                     if (child.op.name == '=' and self.__mentions_narrow_signed_array(child.rvalue, iterators)
-                            and not self.__sized_signed_array_read_assignment_supported(child.rvalue, iterators)):
+                            and not self.__sized_signed_array_read_assignment_supported(child.rvalue, iterators)
+                            and not (isinstance(child.rvalue, ast.BinaryExpression)
+                                     and self.__is_initial_signed_arithmetic(
+                                         child.rvalue, iterators, allow_array_reads=True))):
                         raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
                     if child.op.name == '=':
                         value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
@@ -7679,7 +7685,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 and node.op.name in ('+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>')
                 and self.__mentions_sized_signed_scalar(
                     node.lhs if node.op.name in ('<<', '>>') else node, iterators)
-                and not self.__is_initial_signed_arithmetic(node, iterators)):
+                and not self.__is_initial_signed_arithmetic(node, iterators, allow_array_reads=True)):
             raise UnsupportedOpenQASMError('arithmetic on a scalar with non-native signed width')
         # Nested for bodies need their own typed iterator scope and are checked
         # by __validate_loop_body. Never invent values for an empty loop.
@@ -14781,7 +14787,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if not isinstance(statement.init_expression, ast.Expression):
                 raise UnsupportedOpenQASMError('sized signed initializer other than an expression')
             self.__emit_sized_signed_scalar_assignment(
-                variable_name, statement.init_expression, signed_type, allow_direct_array_read=True)
+                variable_name, statement.init_expression, signed_type, allow_direct_array_read=True,
+                allow_array_arithmetic=True)
             return
 
         match statement.init_expression:
@@ -15652,10 +15659,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __emit_sized_signed_scalar_assignment(
             self, target: str, expression: ast.Expression, signed_type: _SignedIntegerType, *,
-            allow_direct_array_read: bool = False) -> None:
+            allow_direct_array_read: bool = False, allow_array_arithmetic: bool = False) -> None:
         direct_array_read = (allow_direct_array_read
                              and self.__sized_signed_array_read_assignment_supported(expression))
-        if self.__mentions_narrow_signed_array(expression) and not direct_array_read:
+        arithmetic = (allow_array_arithmetic and isinstance(expression, ast.BinaryExpression)
+                      and self.__is_initial_signed_arithmetic(expression, allow_array_reads=True))
+        if self.__mentions_narrow_signed_array(expression) and not direct_array_read and not arithmetic:
             raise UnsupportedOpenQASMError('sized signed scalar assignment from sized signed array')
         previous_kind = self.__expression_kind
         previous_used = self.__used_temporary_variables.copy()
@@ -15714,7 +15723,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         self.__release_temporary_variable(temporary)
                 return
             self.__emit_sized_signed_scalar_assignment(
-                variable_name, statement.rvalue, signed_type, allow_direct_array_read=True)
+                variable_name, statement.rvalue, signed_type, allow_direct_array_read=True,
+                allow_array_arithmetic=True)
             return
         if statement.op.name == '**=':
             self.__emit_power_assignment(statement, variable_name, variable_type)
