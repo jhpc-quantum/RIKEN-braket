@@ -33,6 +33,16 @@ def main():
                   (), [], diagnostic='UINT to INT conversion out of range')
     check_program(bra, f'uint u={maximum}; int z=0; bool b=(1/z)<int(u);',
                   (), [], diagnostic='integer division by zero')
+    angle_prefix = 'array[int,1] v={1}; int i=2; uint[8] z=0; angle[8] a=pi; '
+    check_program(bra, angle_prefix + 'bool b=(a/z)<(a/uint[8](v[i]));',
+                  (), [], diagnostic='integer division by zero')
+    check_program(bra, angle_prefix + 'bool b=(a/uint[8](v[i]))<(a/z);',
+                  (), [], diagnostic='assertion failed in ASSERT')
+    register_prefix = 'bit[4] b="1010"; int i=5; int z=0; '
+    check_program(bra, register_prefix + 'bool r=b[1/z:1]==b[i:3];',
+                  (), [], diagnostic='integer division by zero')
+    check_program(bra, register_prefix + 'bool r=b[i:3]==b[1/z:1];',
+                  (), [], diagnostic='assertion failed in ASSERT')
     print('Scalar comparison evaluation-order numerical checks passed')
 
 
