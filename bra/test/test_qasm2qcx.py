@@ -27680,6 +27680,23 @@ class ArithmeticEvaluationOrderTests(unittest.TestCase):
             converter.visit(program)
         self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
 
+    def test_nested_operands_keep_left_temporary_live(self):
+        lines = convert('OPENQASM 3.0; array[int,2] v={10,3}; int i=0; int j=1; '
+                        'int r=(v[i]+1)-(v[j]+2);')
+        lhs_bounds = [i for i, line in enumerate(lines) if line.startswith('ASSERT ')]
+        self.assertEqual(len(lhs_bounds), 4)
+        left_read = next(i for i, line in enumerate(lines) if ' := V1:QASM2QCX_INT_' in line)
+        self.assertLess(lhs_bounds[0], left_read)
+        self.assertLess(left_read, lhs_bounds[2])
+
+    def test_left_failure_does_not_leak_temporaries(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; int a=1; '
+                                           'array[int,1] v={1}; int x=v[2]+(a+1);')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
 
 class SizedSignedDivisionRemainderExpressionTests(unittest.TestCase):
     def test_signed_expressions_and_compound_rhs(self):
