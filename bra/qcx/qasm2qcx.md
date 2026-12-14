@@ -1041,7 +1041,7 @@ This documented conversion policy is a converter choice; it does not define
 signed arithmetic overflow for OpenQASM generally. Unsized `int` keeps its
 existing native conversion behavior.
 
-Signed scalar expressions using binary `+`, `-`, and `*` support unsized and
+Signed scalar expressions using binary `+`, `-`, `*`, `/`, and `%` support unsized and
 sized signed scalar operands of different widths, integer literals, and nested
 expressions made from those operands. Direct scalar reads of one-dimensional
 sized signed integer arrays are also supported within this expression subset.
@@ -1062,6 +1062,16 @@ casts, or loop iterators. Other signed operators are not
 part of this arithmetic extension.
 `bra/test/qasm2qcx_sized_signed_arithmetic_numerical.py` checks constant and
 runtime results, destination narrowing, and native overflow with bra.
+
+For signed integer `/` and `%`, the converter uses truncation toward zero and
+a remainder with the dividend's sign: `-7 / 3` is `-2`, and `-7 % 3` is `-1`.
+This is the converter's policy; the OpenQASM integer-operator text does not
+explicitly specify negative-operand rounding or remainder sign. A reached
+zero divisor fails. Native `INT_MIN / -1` fails as an overflow, while
+`INT_MIN % -1` yields zero. Constant evaluation and runtime execution follow
+the same value and error policy; skipped runtime operations do not execute.
+`bra/test/qasm2qcx_sized_signed_division_remainder_numerical.py` checks signed
+division, remainder, array reads, errors, and destination narrowing with bra.
 
 Non-native-width sized signed scalars also support `+=`, `-=`, and `*=` when
 the right-hand side belongs to the signed arithmetic expression subset above,
@@ -1121,7 +1131,7 @@ int[8] b = int[8](values[i]);  // 127
 array[int[16], 2] copy = {values[0], values[i]}; // {-128, 127}
 ```
 
-The supported `+`, `-`, and `*` expressions can combine direct reads with
+The supported `+`, `-`, `*`, `/`, and `%` expressions can combine direct reads with
 signed scalars and can initialize or be assigned to sized signed scalars or
 be assigned to sized signed array elements. For an array element destination,
 the index is captured and checked before evaluating the RHS; the completed
