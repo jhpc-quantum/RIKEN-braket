@@ -1043,7 +1043,9 @@ existing native conversion behavior.
 
 Signed scalar expressions using binary `+`, `-`, and `*` support unsized and
 sized signed scalar operands of different widths, integer literals, and nested
-expressions made from those operands. Intermediate results use native QCX `INT`
+expressions made from those operands. Direct scalar reads of one-dimensional
+sized signed integer arrays are also supported within this expression subset.
+Intermediate results use native QCX `INT`
 and are checked for native overflow. A sized destination is converted only
 after the complete expression is evaluated; its width does not narrow each
 intermediate result. Constant and runtime expressions follow the same policy:
@@ -1055,15 +1057,16 @@ int[8] narrowed = a + a; // -2
 ```
 
 The existing arithmetic lowering evaluates the right operand before the left.
-The supported expression subset does not include unsigned operands, signed
-array reads, explicit casts, or loop iterators. Other signed operators are not
+The supported expression subset does not include unsigned operands, explicit
+casts, or loop iterators. Other signed operators are not
 part of this arithmetic extension.
 `bra/test/qasm2qcx_sized_signed_arithmetic_numerical.py` checks constant and
 runtime results, destination narrowing, and native overflow with bra.
 
 Non-native-width sized signed scalars also support `+=`, `-=`, and `*=` when
-the right-hand side belongs to the signed scalar expression subset above. The
-target is captured before evaluating the right-hand side. The operation uses a
+the right-hand side belongs to the signed scalar expression subset above and
+does not contain array reads. The target is captured before evaluating the
+right-hand side. The operation uses a
 checked native INT temporary; its result is converted to the target width and
 written only after evaluation and overflow checks succeed. For example,
 `int[8] a = 127; a += 1;` stores `-128`. Self-referencing right-hand sides
@@ -1116,9 +1119,23 @@ int[8] b = int[8](values[i]);  // 127
 array[int[16], 2] copy = {values[0], values[i]}; // {-128, 127}
 ```
 
-General expressions containing narrow signed-array reads remain restricted
+The supported `+`, `-`, and `*` expressions can combine direct reads with
+signed scalars and can initialize or be assigned to sized signed scalars.
+Each runtime array index is checked when the read executes; static indices are
+validated during conversion. For example:
+
+```qasm
+array[int[8], 2] values = {127, -128};
+int i = 0;
+int[8] a = 1;
+int[8] result = values[i] + a; // -128 after destination conversion
+```
+
+Other expressions containing narrow signed-array reads remain restricted
 where signed-width promotion is not supported. Compound assignments to sized
 signed array elements are rejected, including at native width.
+`bra/test/qasm2qcx_signed_array_arithmetic_numerical.py` checks supported
+arithmetic, runtime indices, bounds, overflow, and destination conversion.
 `bra/test/qasm2qcx_signed_array_scalar_reads_numerical.py` checks direct reads,
 casts, width conversion, runtime indices, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_read_initializers_numerical.py` checks direct
