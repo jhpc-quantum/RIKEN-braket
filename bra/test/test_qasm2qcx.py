@@ -17395,6 +17395,24 @@ class SizedSignedScalarCompoundArithmeticTests(unittest.TestCase):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
+    def test_unsupported_targets_and_nested_operands(self):
+        prefix = 'OPENQASM 3.0; int[8] a=1; uint u=1; array[int[8],1] v={1}; '
+        for body in ('a += (a+1)+u;', 'a *= (a+1)+v[0];',
+                     'a -= (a+1)/2;', 'a &= 1;', 'v[0] += 1;'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert(prefix + body)
+        with self.assertRaises(qasm2qcx.InvalidDeclarationException):
+            convert('OPENQASM 3.0; if(true) { const int a=1; a+=1; }')
+
+    def test_loop_and_scope_validation(self):
+        for loop in ('for int i in [0:1]', 'for int i in [1:0]',
+                     'int last=2; for int i in [0:last]', 'while(false)'):
+            with self.subTest(loop=loop):
+                convert('OPENQASM 3.0; int[8] a=1; ' + loop +
+                        ' { int b=2; a += b; { int a=3; a *= b; } }')
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3.0; int[8] a=1; for int i in [0:1] { a += i; }')
+
 
 class InitialSizedSignedScalarArithmeticTests(unittest.TestCase):
     def test_signed_scalar_arithmetic_and_complete_rhs_conversion(self):
