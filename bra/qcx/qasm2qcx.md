@@ -1133,9 +1133,19 @@ int[8] a = 1;
 int[8] result = values[i] + a; // -128 after destination conversion
 ```
 
+Elements of one-dimensional sized signed arrays also support `+=`, `-=`, and
+`*=` with the signed arithmetic expression subset described above. The
+destination index is captured and checked before the original element is
+snapshotted. The converter evaluates the right-hand side, checks native INT
+arithmetic, converts the result to the element width, and writes through the
+captured index. This includes self-references such as `values[i] += values[i]`.
+Other compound operators and mixed signed/unsigned operands remain outside
+this subset.
+
 Other expressions containing narrow signed-array reads remain restricted
-where signed-width promotion is not supported. Compound assignments to sized
-signed array elements are rejected, including at native width.
+where signed-width promotion is not supported.
+`bra/test/qasm2qcx_signed_array_element_compound_numerical.py` checks
+compound assignments, index bounds, narrowing, overflow, and self-reference.
 `bra/test/qasm2qcx_signed_array_arithmetic_numerical.py` checks supported
 arithmetic, runtime indices, bounds, overflow, and destination conversion.
 `bra/test/qasm2qcx_signed_array_scalar_reads_numerical.py` checks direct reads,
