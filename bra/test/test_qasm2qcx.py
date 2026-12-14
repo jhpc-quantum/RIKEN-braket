@@ -17491,6 +17491,28 @@ class SizedSignedArrayArithmeticTests(unittest.TestCase):
         with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
             convert(prefix + 'r=v[2]+a;')
 
+    def test_runtime_index_capture_and_target_write_order(self):
+        lines = convert('OPENQASM 3.0; array[int[8],2] v={1,2}; int i=0; int j=1; '
+                        'int[8] a=1; a=(v[i]+v[j])+a;')
+        assertions = [i for i, line in enumerate(lines) if line.startswith('ASSERT QASM2QCX_INT_')]
+        write = next(i for i, line in enumerate(lines) if line.startswith('LET A1 := QASM2QCX_INT_'))
+        self.assertEqual(len(assertions), 4)
+        self.assertTrue(all(i < write for i in assertions))
+
+    def test_unsupported_nested_operands_and_array_initializers(self):
+        prefix = 'OPENQASM 3.0; array[int[8],2] v={1,2}; int[8] a=1; uint u=1; '
+        for body in ('int[8] r=(v[0]+a)+u;', 'int[8] r=(v[0]+a)/2;',
+                     'int[8] r=int[8](v[0]+a);',
+                     'array[int[8],1] w={v[0]+a};', 'a+=(v[0]+1);'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert(prefix + body)
+
+    def test_static_invalid_indices_in_skipped_paths(self):
+        prefix = 'OPENQASM 3.0; array[int[8],2] v={1,2}; int[8] a=1; int[8] r=0; '
+        for body in ('r=v[2]+a;', 'if(false) { r=v[2]+a; }'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+                convert(prefix + body)
+
 
 class SignedIntegerDeclarationWidthTests(unittest.TestCase):
     def test_captures_scalar_constant_and_array_widths(self) -> None:
