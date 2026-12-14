@@ -1122,7 +1122,11 @@ array[int[16], 2] copy = {values[0], values[i]}; // {-128, 127}
 ```
 
 The supported `+`, `-`, and `*` expressions can combine direct reads with
-signed scalars and can initialize or be assigned to sized signed scalars.
+signed scalars and can initialize or be assigned to sized signed scalars or
+be assigned to sized signed array elements. For an array element destination,
+the index is captured and checked before evaluating the RHS; the completed
+result is converted to the element width and written through the captured
+index. Array initializer expressions retain their separate restrictions.
 Each runtime array index is checked when the read executes; static indices are
 validated during conversion. For example:
 
@@ -1131,6 +1135,7 @@ array[int[8], 2] values = {127, -128};
 int i = 0;
 int[8] a = 1;
 int[8] result = values[i] + a; // -128 after destination conversion
+values[i] = values[i] + a;    // -128 after element conversion
 ```
 
 Elements of one-dimensional sized signed arrays also support `+=`, `-=`, and
@@ -1148,6 +1153,8 @@ where signed-width promotion is not supported.
 compound assignments, index bounds, narrowing, overflow, and self-reference.
 `bra/test/qasm2qcx_signed_array_arithmetic_numerical.py` checks supported
 arithmetic, runtime indices, bounds, overflow, and destination conversion.
+`bra/test/qasm2qcx_signed_array_element_arithmetic_numerical.py` checks
+arithmetic assignments to array elements, including aliasing and bounds.
 `bra/test/qasm2qcx_signed_array_scalar_reads_numerical.py` checks direct reads,
 casts, width conversion, runtime indices, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_read_initializers_numerical.py` checks direct
