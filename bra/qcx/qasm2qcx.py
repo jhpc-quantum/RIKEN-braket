@@ -6006,10 +6006,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__emit_angle_comparison_condition(
                     condition, angle_info, operators[condition.op], true_label, false_label)
                 return
-        rhs_value, rhs_type, rhs_kind = self.__condition_operand(
-            condition.rhs)
         lhs_value, lhs_type, lhs_kind = self.__condition_operand(
             condition.lhs)
+        rhs_value, rhs_type, rhs_kind = self.__condition_operand(
+            condition.rhs)
 
         numeric_lhs_type, numeric_rhs_type, result_type = self.__comparison_types(
             lhs_type, rhs_type, condition.op)
