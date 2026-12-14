@@ -27631,6 +27631,34 @@ class SizedSignedCompoundDivisionRemainderTests(unittest.TestCase):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
 
+    def test_widths_loops_and_nested_rhs(self):
+        width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        for target_width in (1, 8, width):
+            prefix = (f'OPENQASM 3.0; array[int[{target_width}],2] v={{0,0}}; '
+                      'array[int[8],2] w={1,2}; int i=0; int[8] a=1; ')
+            for body in ('v[-1]/=w[0]+a;', 'v[i]%=w[i]+a;',
+                         'if(false) {v[i]/=w[i]+a;}',
+                         'for int j in [1:0] {v[i]%=w[i]+a;}',
+                         'int last=1; for int j in [0:last] {v[i]/=w[i]+a;}'):
+                with self.subTest(width=target_width, body=body):
+                    convert(prefix + body)
+
+    def test_static_bounds_and_temporary_cleanup(self):
+        prefix = 'OPENQASM 3.0; array[int[8],2] v={1,2}; int i=0; '
+        for body in ('v[2]/=1;', 'if(false) {v[2]%=1;}', 'v[i]/=v[2];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+                convert(prefix + body)
+        program = qasm2qcx.openqasm3.parse(prefix + 'v[i]%=v[2];')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_native_width_scalar_path_preserved(self):
+        width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+        lines = convert(f'OPENQASM 3.0; int[{width}] a=-7; a/=3;')
+        self.assertIn('LET A1 /= 3', lines)
+
 
 class SizedSignedDivisionRemainderExpressionTests(unittest.TestCase):
     def test_signed_expressions_and_compound_rhs(self):
