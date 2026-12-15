@@ -1535,6 +1535,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (isinstance(node, ast.UnaryExpression) and node.op.name == '-'
                 and isinstance(node.expression, ast.IntegerLiteral)):
             return self.QCX_INT_MIN <= -node.expression.value <= self.QCX_INT_MAX
+        if isinstance(node, ast.Cast) and isinstance(node.type, ast.IntType) and node.type.size is not None:
+            # Classify only the result. Cast validation and evaluation remain
+            # responsible for checking its source, width, and runtime errors.
+            return True
         if isinstance(node, ast.UnaryExpression) and node.op.name == '-':
             return self.__is_initial_signed_arithmetic(
                 node.expression, iterators, allow_array_reads=allow_array_reads)
