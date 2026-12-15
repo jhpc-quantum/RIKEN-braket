@@ -1043,9 +1043,16 @@ existing native conversion behavior.
 
 Signed scalar expressions using unary `-` and binary `+`, `-`, `*`, `/`, and
 `%` support unsized and sized signed scalar operands of different widths,
-integer literals, and nested expressions made from those operands. Direct
-scalar reads of one-dimensional sized signed integer arrays are also supported
-within this expression subset.
+integer literals, explicitly sized `int[n](...)` casts, and nested expressions
+made from those operands. Direct scalar reads of one-dimensional sized signed
+integer arrays are also supported within this expression subset. Each cast
+uses its existing source and width restrictions and completes its conversion
+before its result is used in arithmetic. For example:
+
+```qasm
+bit[8] bits = "11111111";
+int result = int[8](bits) + 1; // 0
+```
 Intermediate results use native QCX `INT`
 and are checked for native overflow. A sized destination is converted only
 after the complete expression is evaluated; its width does not narrow each
@@ -1065,11 +1072,13 @@ associativity. The numerical checks in
 `bra/test/qasm2qcx_arithmetic_evaluation_order_numerical.py` and
 `bra/test/qasm2qcx_comparison_evaluation_order_numerical.py` cover failure
 ordering and short-circuit behavior for the ordinary paths.
-The supported expression subset does not include unsigned operands, explicit
-casts, or loop iterators. Other signed operators are not
-part of this arithmetic extension.
+The supported expression subset does not include direct unsigned operands or
+loop iterators. Other signed operators and casts to types other than sized
+`int[n]` are not part of this arithmetic extension.
 `bra/test/qasm2qcx_sized_signed_arithmetic_numerical.py` checks constant and
 runtime results, destination narrowing, and native overflow with bra.
+`bra/test/qasm2qcx_signed_cast_arithmetic_numerical.py` checks cast operands,
+assignment, evaluation order, error paths, and skipped execution with bra.
 
 Unary negation uses a checked native INT intermediate. For example, if native
 INT is wider than 8 bits, `int[8] a = -128; int r = -a;` stores 128 in `r`;
@@ -1097,8 +1106,9 @@ The operation uses a checked native INT temporary; its result is converted to
 the target width and written only after evaluation and overflow checks succeed. For example,
 `int[8] a = 127; a += 1;` stores `-128`. Self-referencing right-hand sides
 use the original target value. Other narrow signed compound operators remain
-unsupported, as do unsigned, cast, and iterator operands for this
-subset. Existing native-width compound behavior is unchanged.
+unsupported, as do direct unsigned and iterator operands for this subset.
+Explicit sized signed casts are supported as described above. Existing
+native-width compound behavior is unchanged.
 `bra/test/qasm2qcx_sized_signed_compound_numerical.py` checks arithmetic,
 narrowing, overflow, self-reference, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_compound_rhs_numerical.py` checks array reads,
