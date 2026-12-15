@@ -1148,7 +1148,10 @@ be assigned to a sized signed scalar, or be used as the operand of an explicit
 `int[n]` cast. Direct reads and explicit casts of direct reads can also appear
 as elements of sized signed array initializer lists. Each resulting value is
 converted to the destination width, and initializer elements are evaluated in
-source order.
+source order. A sized signed cast can also wrap a supported signed arithmetic
+expression containing those reads. The inner expression is evaluated with
+checked native INT arithmetic before the cast applies its width conversion;
+any outer arithmetic or destination conversion occurs afterward.
 Constant and runtime indices use the existing array bounds checks. For example:
 
 ```qasm
@@ -1170,7 +1173,8 @@ the index is captured and checked before evaluating the RHS; the completed
 result is converted to the element width and written through the captured
 index. Unsupported mixed-type and other expressions retain their restrictions.
 Each runtime array index is checked when the read executes; static indices are
-validated during conversion. For example:
+validated during conversion when the read is visited. An empty expanded loop
+does not visit its body for static-index evaluation. For example:
 
 ```qasm
 array[int[8], 2] values = {127, -128};
@@ -1179,6 +1183,7 @@ int[8] a = 1;
 int[8] result = values[i] + a; // -128 after destination conversion
 values[i] = values[i] + a;    // -128 after element conversion
 array[int[8], 2] next = {values[i] + 1, -values[-1]}; // {-127, -128}
+int after_cast = int[8](values[-1] - 1) + 1; // 128
 ```
 
 Elements of one-dimensional sized signed arrays also support `+=`, `-=`,
@@ -1204,6 +1209,8 @@ casts, width conversion, runtime indices, and skipped paths with bra.
 and cast array reads in initializer lists across supported widths with bra.
 `bra/test/qasm2qcx_signed_array_initializer_arithmetic_numerical.py` checks
 initializer arithmetic, bounds, failure order, overflow, and narrowing with bra.
+`bra/test/qasm2qcx_cast_signed_array_arithmetic_numerical.py` checks casts of
+array arithmetic, nested narrowing, bounds, failure order, and skipped paths.
 Other non-native signed scalar arithmetic and compound operators, narrow signed
 `for` iterators, and general mixed-width signed promotions remain
 unsupported; some previously accepted forms are now rejected rather than using
