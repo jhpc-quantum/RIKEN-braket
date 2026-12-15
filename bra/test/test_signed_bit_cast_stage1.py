@@ -6,6 +6,20 @@ from test_qasm2qcx import convert, qasm2qcx
 
 
 class SignedBitCastBridgeTests(unittest.TestCase):
+    def test_constant_folding_and_runtime_control_flow(self):
+        for source in (
+                'const int[8] x=int[8]("10000000"); const bit[8] b=bit[8](x); bit[8] out=b;',
+                'bit[8] b="11111111"; int[8] x=0; if (false) { x=int[8](b); }',
+                'int[8] x=-1; bit[8] b="00000000"; while (false) { b=bit[8](x); }',
+                'int[8] x=-1; bit[8] b=bit[8](x); int[8] y=int[8](b);'):
+            with self.subTest(source=source):
+                self.assertTrue(convert('OPENQASM 3; ' + source))
+
+    def test_invalid_signed_cast_widths_fail_in_skipped_paths(self):
+        for statement in ('x=int[8](b);', 'b=bit[4](x);'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3; bit[4] b="1111"; int[8] x=0; if (false) { ' + statement + ' }')
+
     def test_direct_bit_cast_matches_explicit_bridge(self):
         for declaration, operand in (
                 ('int[8] x=-128;', 'x'),
