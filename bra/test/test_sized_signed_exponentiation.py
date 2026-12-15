@@ -6,6 +6,21 @@ from test_qasm2qcx import convert, qasm2qcx
 
 
 class SizedSignedPowerExpressionTests(unittest.TestCase):
+    def test_compound_invalid_exponent_releases_temporaries(self):
+        source = ('OPENQASM 3; array[int[8],1] a={2}; int i=0; '
+                  'a[i]**=int[8]("1111");')
+        program = qasm2qcx.openqasm3.parse(source)
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_empty_loop_rejects_iterator_dependent_cast_width(self):
+        source = ('OPENQASM 3; int[8] a=2; '
+                  'for int n in [1:0] {a**=int[n](2);}')
+        with self.assertRaises(qasm2qcx.InvalidDeclarationException):
+            convert(source)
+
     def test_compound_scalar_and_array_targets_release_temporaries(self):
         prefix = 'int[8] a=3; array[int[8],2] v={2,3}; int i=0; '
         for body in ('a**=5;', 'a**=a;', 'v[i]**=v[1];', 'v[i]**=v[i];',
