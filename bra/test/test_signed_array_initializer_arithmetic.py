@@ -27,6 +27,23 @@ class SignedArrayInitializerArithmeticTests(unittest.TestCase):
             with self.subTest(expression=expression), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + 'array[int[8],1] b={' + expression + '};')
 
+    def test_initializer_element_count_and_undefined_names_are_checked(self):
+        prefix = 'OPENQASM 3; array[int[8],1] a={1}; '
+        for declaration in ('array[int[8],2] b={a[0]+1};',
+                            'array[int[8],1] b={a[0]+missing};',
+                            'array[int[8],1] b={a[-2]+1};'):
+            with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + declaration)
+
+    def test_compound_initializer_failure_releases_temporaries(self):
+        program = qasm2qcx.openqasm3.parse(
+            'OPENQASM 3; array[int[8],1] a={1}; int i=0; '
+            'array[int[8],1] b={a[i]+int[8]("0001")};')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
 
 if __name__ == '__main__':
     unittest.main()
