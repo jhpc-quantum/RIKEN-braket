@@ -2,10 +2,31 @@
 
 import unittest
 
-from test_qasm2qcx import convert
+from test_qasm2qcx import convert, qasm2qcx
 
 
 class SignedCastArithmeticBaselineTests(unittest.TestCase):
+    def test_sized_casts_in_signed_arithmetic(self):
+        programs = (
+            'int x=int[8](128)+1;',
+            'float f=2.5; int x=int[8](f)+1;',
+            'uint[8] u=255; int x=int[8](u)+1;',
+            'bit[8] b="11111111"; int x=int[8](b)+1;',
+            'array[int[8],1] a={-1}; int i=0; int x=int[8](a[i])+1;',
+            'int[8] a=1; int x=-int[8](a); int y=2*(int[8](a)+1);',
+            'const int[8] a=1; const int x=int[8](a)+1;',
+            'int[8] a=1; a+=int[8](2);',
+        )
+        for source in programs:
+            with self.subTest(source=source):
+                self.assertTrue(convert('OPENQASM 3; ' + source))
+
+    def test_invalid_casts_remain_invalid_even_in_skipped_branch(self):
+        for expression in ('int[8]("1111")+1', 'int[8](unknown)+1',
+                           'int[ZERO](1)+1'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3; const int ZERO=0; int x=0; if(false) { x=' + expression + '; }')
+
     def test_separate_cast_and_arithmetic_are_accepted(self):
         programs = (
             'int[8] value=int[8](128); int result=value+1;',
