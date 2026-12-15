@@ -9279,10 +9279,14 @@ As with ranges, only `int` iterators are supported. Constant UINT elements must
 fit QCX `INT`; each value for a narrower sized signed iterator must also fit
 that iterator's declared range.
 
-For sized signed range and set iterators, this subset checks representability
-of the values; it does not yet implement a complete type-based check of every
-implicit-promotion rule for set elements. Out-of-range constant values are
-rejected during conversion, even if a transfer would skip a later iteration.
+For a narrow sized signed set iterator, explicitly sized signed scalar, cast,
+and direct array-element sources must be no wider than the iterator. UINT
+sources must be explicitly sized and strictly narrower, so all their values
+fit the signed iterator. Literals, unsized signed values, and more complex
+signed expressions retain value-based checks; this subset does not yet
+implement a complete type-based implicit-promotion table for them. Out-of-range
+constant values are rejected during conversion, even if a transfer would skip a
+later iteration.
 
 Elements are visited in the listed order, including duplicates. They are not
 sorted or deduplicated:

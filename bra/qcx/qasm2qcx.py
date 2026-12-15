@@ -7096,6 +7096,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if isinstance(statement.type, ast.IntType):
             signed_type = self.__signed_integer_type(statement.type, iterators)
             if signed_type.is_sized and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
+                if isinstance(statement.set_declaration, ast.DiscreteSet):
+                    self.__validate_sized_signed_set_types(statement.set_declaration, signed_type, iterators)
                 if not isinstance(statement.set_declaration, (ast.RangeDefinition, ast.DiscreteSet)):
                     source = statement.set_declaration
                     name = (source.name if isinstance(source, ast.Identifier) else
@@ -7122,6 +7124,32 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise UnsupportedOpenQASMError('for-loop iteration other than a constant range or integer set')
         if isinstance(bounds, ast.RangeDefinition) and (bounds.start is None or bounds.end is None):
             raise InvalidLoopRangeException('For-loop range requires both bounds')
+
+    def __validate_sized_signed_set_types(
+            self, source: ast.DiscreteSet, target: _SignedIntegerType,
+            iterators: set[str] | dict[str, ValueType] | None) -> None:
+        # Enforce the cases where source width is explicit. Untyped literals,
+        # unsized signed values, and more complex signed expressions retain the
+        # existing representability checks until their promotion rules are defined.
+        for expression in source.values:
+            value_type, unsigned, _ = self.__integer_operand_info(expression, iterators)
+            if value_type == ValueType.UINT:
+                if unsigned is None or not unsigned.is_sized or unsigned.width >= target.width:
+                    raise UnsupportedOpenQASMError('unsigned set element is not losslessly promotable to signed iterator')
+            elif value_type == ValueType.INT:
+                source_signed = None
+                if isinstance(expression, ast.Cast) and isinstance(expression.type, ast.IntType):
+                    source_signed = self.__signed_integer_type(expression.type, iterators)
+                elif isinstance(expression, ast.Identifier):
+                    if ((iterators is not None and expression.name in iterators)
+                            or any(expression.name in scope for scope in self.__loop_bindings)):
+                        source_signed = self.__iterator_signed_type(expression.name)
+                    else:
+                        source_signed = self.__signed_declaration_types.get(expression.name)
+                elif isinstance(expression, ast.IndexExpression):
+                    source_signed = self.__direct_sized_signed_array_read_type(expression, iterators)
+                if source_signed is not None and source_signed.is_sized and source_signed.width > target.width:
+                    raise UnsupportedOpenQASMError('signed set element is wider than its iterator')
 
     def __validate_loop_syntax(self, node: ast.QASMNode) -> None:
         # Structural checks never evaluate an expression. In particular, an

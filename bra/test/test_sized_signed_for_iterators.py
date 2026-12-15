@@ -6,6 +6,28 @@ from test_qasm2qcx import convert, qasm2qcx
 
 
 class SizedSignedForIteratorTests(unittest.TestCase):
+    def test_explicit_set_source_widths_must_be_losslessly_promotable(self):
+        for source in ('uint[7] u=1; for int[8] i in {u} {}',
+                       'int[4] x=-1; for int[8] i in {x} {}',
+                       'for int[8] i in {uint[7](1),int[8](-1)} {}',
+                       'int x=1; for int[8] i in {x} {}'):
+            with self.subTest(source=source):
+                convert('OPENQASM 3; ' + source)
+        for source in ('uint[8] u=1; for int[8] i in {u} {}',
+                       'uint[16] u=1; for int[8] i in {u} {}',
+                       'int[16] x=1; for int[8] i in {x} {}',
+                       'for int[8] i in {uint[16](1)} {}',
+                       'for int[8] i in {int[16](1)} {}',
+                       'array[int[16],1] a={1}; for int[8] i in {a[0]} {}',
+                       'uint u=1; for int[8] i in {u} {}'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3; ' + source)
+
+    def test_invalid_explicit_set_widths_are_checked_in_empty_outer_loops(self):
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3; int[16] x=1; '
+                    'for int outer in [1:0] {for int[8] i in {x} {}}')
+
     def test_constant_ranges_and_sets(self):
         for source in ('int r=0; for int[8] i in [-128:127] {r+=i;}',
                        'int r=0; for int[8] i in [3:-1:-3] {r+=i;}',

@@ -27,6 +27,8 @@ def main():
         for int[8] j in [start:stop] {result=j;}''', ('RESULT63',), ['7'])
     check_program(bra, '''int first=1; int second=128; int result=0;
         for int[8] j in {first,second} {result=j; break;}''', ('RESULT63',), ['1'])
+    check_program(bra, '''uint[7] u=127; int[4] n=-8; int total=0;
+        for int[8] j in {u,n} {total+=j;}''', ('TOTAL31',), ['119'])
     check_program(bra, '''bit[8] bits; int first=-128; int last=-128;
         for int[8] j in [first:last] {bits=bit[8](j);}
         uint[8] pattern=uint[8](bits);''', ('PATTERN127',), ['128'])

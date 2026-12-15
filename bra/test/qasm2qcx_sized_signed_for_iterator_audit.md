@@ -89,7 +89,10 @@ The initial array subset accepts signed array elements whose captured width is
 no greater than the sized signed iterator width. This includes equal-width
 values and lossless signed widening, for whole arrays and supported slices;
 narrowing arrays are rejected even when their current values happen to fit.
-Range and set support currently checks value representability, but does not
-implement a complete type-based implicit-promotion table. Treat that as a
-remaining limitation rather than a claim that all accepted sets conform to a
-fully classified promotion rule. Iterator mutation remains unsupported.
+Set validation also rejects explicitly sized signed scalar, cast, and direct
+array-element sources wider than a narrow signed iterator, and requires UINT
+sources to be explicitly sized and strictly narrower. Literals, unsized signed
+values, and more complex signed expressions retain value-based checks. This is
+not a complete type-based implicit-promotion table; treat the remaining cases
+as a limitation rather than claiming full classification. Iterator mutation
+remains unsupported.
