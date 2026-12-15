@@ -6727,6 +6727,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             ) -> tuple[ValueType, bool]:
         if isinstance(expression.type, ast.IntType):
             self.__signed_integer_type(expression.type, iterators)
+            bridge = self.__signed_bit_cast_bridge(expression, iterators)
+            if bridge is not None:
+                return ValueType.INT, bridge[1].runtime
             if (expression.type.size is not None and self.__mentions_narrow_signed_array(expression.argument, iterators)
                     and self.__direct_sized_signed_array_read_type(expression.argument, iterators) is None):
                 raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
@@ -9502,6 +9505,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if isinstance(expression.type, ast.IntType):
             signed_type = self.__signed_integer_type(expression.type)
             if signed_type.is_sized:
+                bridge = self.__signed_bit_cast_bridge(expression, None)
+                if bridge is not None:
+                    # Reuse the established bit packing and signed UINT
+                    # reinterpretation, including their validation and cleanup.
+                    self.visit(ast.Cast(expression.type, bridge[0]))
+                    return
                 if (self.__mentions_narrow_signed_array(expression.argument)
                         and self.__direct_sized_signed_array_read_type(expression.argument) is None):
                     raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
@@ -12487,6 +12496,20 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return None
         return self.__uint_bit_cast_info(expression, iterators, allow_runtime_angle_selections=True,
                                          allow_runtime_angle_ranges=True)
+
+    def __signed_bit_cast_bridge(
+            self, expression: ast.Cast,
+            iterators: set[str] | dict[str, ValueType] | None
+            ) -> tuple[ast.Cast, _UIntBitCastInfo] | None:
+        if not isinstance(expression.type, ast.IntType) or expression.type.size is None:
+            return None
+        if isinstance(expression.argument, ast.Cast) and isinstance(expression.argument.type, ast.UintType):
+            return None  # Already an explicit or internally generated UINT bridge.
+        unsigned_cast = ast.Cast(ast.UintType(expression.type.size), expression.argument)
+        info = self.__uint_bit_cast_info(unsigned_cast, iterators)
+        if info is None or info.result_type != ValueType.UINT:
+            return None
+        return unsigned_cast, info
 
     def __uint_bit_cast_info(
             self, expression: ast.Cast,
