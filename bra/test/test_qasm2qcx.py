@@ -27787,6 +27787,25 @@ class SizedSignedNegationTests(unittest.TestCase):
         with self.assertRaises(qasm2qcx.InvalidNegationException):
             convert(f'OPENQASM 3.0; const int A={minimum}; const int B=-A;')
 
+    def test_runtime_checks_precede_array_target_write(self):
+        lines = convert('OPENQASM 3.0; array[int[8],2] v={-7,3}; int i=0; int j=1; '
+                        'v[i]=-v[j];')
+        bounds = [i for i, line in enumerate(lines) if line.startswith('ASSERT QASM2QCX_INT_')]
+        write = next(i for i, line in enumerate(lines) if line.startswith('LET V1:QASM2QCX_INT_'))
+        self.assertGreaterEqual(len(bounds), 5)
+        self.assertTrue(all(i < write for i in bounds))
+
+    def test_cleanup_after_nested_operand_failure(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; array[int[8],1] v={1}; '
+                                           'int i=0; int r=-(v[i]+v[2]);')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.InvalidArrayOperandException):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_existing_uint_and_angle_negation_remain_supported(self):
+        convert('OPENQASM 3.0; uint[8] u=1; u=-u; angle[8] a=pi; a=-a;')
+
 
 class SizedSignedDivisionRemainderExpressionTests(unittest.TestCase):
     def test_signed_expressions_and_compound_rhs(self):
