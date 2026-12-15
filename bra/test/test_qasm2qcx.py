@@ -42320,7 +42320,9 @@ class UIntBitCastFoundationTests(unittest.TestCase):
                        'angle[4](B)', 'bit[4](a)'):
             self.assertIsNone(self.info(source))
             self.c._QASM2QCXConverter__loop_expression_info(self.expression(source))
-        for source in ('bit[1](scalar)', 'bit[4](index)', 'bit[4](real)', 'uint[4](a)', 'int[4](B)', 'bool(B)'):
+        self.assertEqual(self.c._QASM2QCXConverter__loop_expression_info(self.expression('int[4](B)'))[0],
+                         qasm2qcx.ValueType.INT)
+        for source in ('bit[1](scalar)', 'bit[4](index)', 'bit[4](real)', 'uint[4](a)', 'bool(B)'):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.c._QASM2QCXConverter__loop_expression_info(self.expression(source))
 

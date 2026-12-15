@@ -6,6 +6,23 @@ from test_qasm2qcx import convert, qasm2qcx
 
 
 class SignedBitCastBridgeTests(unittest.TestCase):
+    def test_direct_bit_cast_matches_explicit_bridge(self):
+        for declaration, operand in (
+                ('int[8] x=-128;', 'x'),
+                ('const int[8] x=-1;', 'x'),
+                ('int[8] x=-1;', 'int[8](x)'),
+                ('array[int[8], 2] a={-1, 1}; int i=0;', 'a[i]')):
+            with self.subTest(operand=operand, declaration=declaration):
+                prefix = 'OPENQASM 3; ' + declaration
+                direct = convert(prefix + f' bit[8] b=bit[8]({operand});')
+                bridge = convert(prefix + f' bit[8] b=bit[8](uint[8]({operand}));')
+                self.assertEqual(direct, bridge)
+
+    def test_direct_bit_cast_rejects_mismatched_and_unsized_int(self):
+        for declaration in ('int[4] x=-1;', 'int x=-1;'):
+            with self.subTest(declaration=declaration), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3; ' + declaration + ' bit[8] b=bit[8](x);')
+
     def test_direct_signed_cast_matches_explicit_bridge(self):
         for declaration, operand in (
                 ('bit[8] b="10000000";', 'b'),
