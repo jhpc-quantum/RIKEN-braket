@@ -17598,9 +17598,10 @@ class SizedSignedArrayArithmeticTests(unittest.TestCase):
 
     def test_unsupported_nested_operands_and_array_initializers(self):
         prefix = 'OPENQASM 3.0; array[int[8],2] v={1,2}; int[8] a=1; uint u=1; '
+        convert(prefix + 'array[int[8],1] w={v[0]+a};')
         for body in ('int[8] r=(v[0]+a)+u;', 'int[8] r=(v[0]+a)**2;',
                      'int[8] r=int[8](v[0]+a);',
-                     'array[int[8],1] w={v[0]+a};', 'a+=(v[0]+u);'):
+                     'a+=(v[0]+u);'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert(prefix + body)
 
@@ -27641,7 +27642,9 @@ class SizedSignedArrayReadInitializerCharacterizationTests(unittest.TestCase):
                          qasm2qcx._SignedIntegerType(8, True))
         self.assertEqual(converter._QASM2QCXConverter__signed_declaration_types['b'],
                          qasm2qcx._SignedIntegerType(16, True))
-        for expression in ('a[0] + 1', 'int[16](a[0] + 1)'):
+        convert('OPENQASM 3.0; array[int[8], 1] a = {1}; '
+                'array[int[16], 1] b = {a[0] + 1};')
+        for expression in ('int[16](a[0] + 1)',):
             with self.subTest(expression=expression), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3.0; array[int[8], 1] a = {1}; '
                         f'array[int[16], 1] b = {{{expression}}};')
@@ -27873,8 +27876,7 @@ class SizedSignedArrayElementArithmeticAssignmentTests(unittest.TestCase):
                 for body in ('v[i]=v[i]+u;', 'v[i]=v[i]**1;', 'v[i]=int[8](v[i]+a);'):
                     with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                         convert(prefix + wrapper.format(body))
-        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
-            convert(prefix + 'array[int[8],1] w={v[i]+a};')
+        convert(prefix + 'array[int[8],1] w={v[i]+a};')
 
     def test_widths_and_loop_paths(self):
         width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
