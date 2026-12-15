@@ -1625,7 +1625,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return True
         return (isinstance(expression, ast.Cast) and isinstance(expression.type, ast.IntType)
                 and expression.type.size is not None
-                and self.__direct_sized_signed_array_read_type(expression.argument, iterators) is not None)
+                and self.__signed_array_cast_operand_supported(expression.argument, iterators))
+
+    def __signed_array_cast_operand_supported(
+            self, expression: ast.Expression,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> bool:
+        if self.__sized_signed_array_read_assignment_supported(expression, iterators):
+            return True
+        return (isinstance(expression, (ast.BinaryExpression, ast.UnaryExpression))
+                and self.__is_initial_signed_arithmetic(expression, iterators, allow_array_reads=True))
 
     def __add_new_temporary_variable(
             self, value_type: ValueType,
@@ -6735,7 +6743,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if bridge is not None:
                 return ValueType.INT, bridge[1].runtime
             if (expression.type.size is not None and self.__mentions_narrow_signed_array(expression.argument, iterators)
-                    and self.__direct_sized_signed_array_read_type(expression.argument, iterators) is None):
+                    and not self.__signed_array_cast_operand_supported(expression.argument, iterators)):
                 raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
         uint_info = self.__uint_bit_cast_info(expression, iterators)
         if uint_info is not None:
@@ -9516,7 +9524,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.visit(ast.Cast(expression.type, bridge[0]))
                     return
                 if (self.__mentions_narrow_signed_array(expression.argument)
-                        and self.__direct_sized_signed_array_read_type(expression.argument) is None):
+                        and not self.__signed_array_cast_operand_supported(expression.argument)):
                     raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
                 previous_used = self.__used_temporary_variables.copy()
                 try:
