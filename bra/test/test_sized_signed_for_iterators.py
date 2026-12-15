@@ -22,10 +22,8 @@ class SizedSignedForIteratorTests(unittest.TestCase):
                     qasm2qcx.InvalidLoopRangeException, 'outside the sized signed iterator range'):
                 convert(f'OPENQASM 3; int r=0; for int[{width}] i in {values} {{r+=i;}}')
 
-    def test_runtime_and_collection_sources_remain_unsupported(self):
-        programs = ('int a=0; for int[8] i in [a:3] {}',
-                    'int a=1; for int[8] i in {0,a} {}',
-                    'array[int[8],1] a={1}; for int[8] i in a {}')
+    def test_collection_sources_remain_unsupported(self):
+        programs = ('array[int[8],1] a={1}; for int[8] i in a {}',)
         for source in programs:
             with self.subTest(source=source), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3; ' + source)
@@ -41,6 +39,30 @@ class SizedSignedForIteratorTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3; uint[8] u=1; int r=0; for int[8] i in [0:1] {' + body + '}')
         convert('OPENQASM 3; int r=0; for int[8] i in [0:1] {r=i**2;}')
+
+    def test_empty_loops_validate_narrow_restrictions(self):
+        for body in ('r=i<<1;', 'r=i+u;'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert('OPENQASM 3; uint[8] u=1; int r=0; for int[8] i in [1:0] {' + body + '}')
+
+    def test_nested_iterator_width_shadowing(self):
+        convert('OPENQASM 3; uint[8] u=1; int r=0; '
+                'for int[8] i in [0:1] {for int i in [0:1] {r=i+u;}}')
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3; uint[8] u=1; int r=0; '
+                    'for int i in [0:1] {for int[8] i in [1:0] {r=i+u;}}')
+
+    def test_runtime_range_set_and_width_sensitive_cast(self):
+        for source in ('int start=0; int r=0; for int[8] i in [start:3] {r+=i;}',
+                       'int a=1; int r=0; for int[8] i in {0,a} {r+=i;}',
+                       'int a=1; bit[8] b; for int[8] i in [a:3] {b=bit[8](i);}',
+                       'bit[8] b; for int[8] i in [0:1] {b=bit[8](i);}',
+                       'int[8] r=0; for int[8] i in [0:3] {r+=i;}'):
+            with self.subTest(source=source):
+                program = qasm2qcx.openqasm3.parse('OPENQASM 3; ' + source)
+                converter = qasm2qcx.QASM2QCXConverter(program)
+                converter.visit(program)
+                self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
 
 
 if __name__ == '__main__':

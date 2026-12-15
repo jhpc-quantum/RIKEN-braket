@@ -19,6 +19,21 @@ def main():
         for int[1] k in {-1,0} {total+=k;}
         for int[8] x in [5:3] {total+=x;}''',
         ('I1', 'TOTAL31', 'COUNT31'), ['7', '2', '3'])
+    check_program(bra, '''int start=125; int stop=127; int total=0; int[8] sum=0;
+        for int[8] j in [start:stop] {total+=j; sum+=j;}
+        int a=-128; int b=127; for int[8] k in {a,b} {total+=k;}''',
+        ('TOTAL31', 'SUM7'), ['377', '122'])
+    check_program(bra, '''int start=130; int stop=129; int result=7;
+        for int[8] j in [start:stop] {result=j;}''', ('RESULT63',), ['7'])
+    check_program(bra, '''int first=1; int second=128; int result=0;
+        for int[8] j in {first,second} {result=j; break;}''', ('RESULT63',), ['1'])
+    check_program(bra, '''bit[8] bits; int first=-128; int last=-128;
+        for int[8] j in [first:last] {bits=bit[8](j);}
+        uint[8] pattern=uint[8](bits);''', ('PATTERN127',), ['128'])
+    check_program(bra, '''int first=127; int last=128; int result=0;
+        for int[8] j in [first:last] {result+=j;}''', (), [], diagnostic='assertion failed in ASSERT')
+    check_program(bra, '''int first=1; int second=128;
+        for int[8] j in {first,second} {}''', (), [], diagnostic='assertion failed in ASSERT')
     print('Constant sized signed iterator numerical checks passed')
 
 
