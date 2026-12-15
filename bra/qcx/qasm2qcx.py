@@ -869,6 +869,15 @@ class _RuntimeIteratorBinding:
             raise ValueError('ANGLE iterator bindings require width metadata; other types must not have it')
 
 
+class _SizedSignedIteratorValue(int):
+    """An expanded iterator value with its declared signed width."""
+
+    def __new__(cls, value: int, width: int):
+        result = super().__new__(cls, value)
+        result.width = width
+        return result
+
+
 @dataclasses.dataclass(frozen=True)
 class _RuntimeGateExponent:
     expression: ast.Expression
@@ -1543,9 +1552,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return self.__is_initial_signed_arithmetic(
                 node.expression, iterators, allow_array_reads=allow_array_reads)
         if isinstance(node, ast.Identifier):
-            if ((iterators is not None and node.name in iterators)
-                    or any(node.name in scope for scope in self.__loop_bindings)):
+            if iterators is not None and node.name in iterators:
                 return False
+            for scope in reversed(self.__loop_bindings):
+                if node.name in scope:
+                    return isinstance(scope[node.name], _SizedSignedIteratorValue)
             source = self.__classical_source_types.get(node.name) or self.__constant_source_types.get(node.name)
             return (isinstance(source, ast.IntType)
                     and (source.size is None or node.name in self.__signed_declaration_types))
@@ -1558,9 +1569,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return any(self.__mentions_sized_signed_scalar(value, iterators) for value in node
                        if isinstance(value, (ast.QASMNode, list)))
         if isinstance(node, ast.Identifier):
-            if (iterators is not None and node.name in iterators) or any(
-                    node.name in scope for scope in self.__loop_bindings):
+            if iterators is not None and node.name in iterators:
                 return False
+            for scope in reversed(self.__loop_bindings):
+                if node.name in scope:
+                    return isinstance(scope[node.name], _SizedSignedIteratorValue)
             source = self.__classical_source_types.get(node.name) or self.__constant_source_types.get(node.name)
             info = self.__signed_declaration_types.get(node.name)
             return (isinstance(source, ast.IntType) and info is not None and info.is_sized
@@ -2201,8 +2214,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         source_type = None
         if isinstance(expression, (ast.Identifier, ast.IndexedIdentifier)):
             name = self.__operand_name(expression)
-            if (iterators is not None and name in iterators) or any(name in scope for scope in self.__loop_bindings):
+            if iterators is not None and name in iterators:
                 return True
+            for scope in reversed(self.__loop_bindings):
+                if name in scope:
+                    binding = scope[name]
+                    return (not isinstance(binding, _SizedSignedIteratorValue)
+                            or binding.width == ctypes.sizeof(ctypes.c_int) * 8)
             source_type = self.__classical_source_types.get(name) or self.__constant_source_types.get(name)
         elif isinstance(expression, ast.IndexExpression) and isinstance(expression.collection, ast.Identifier):
             source_type = self.__classical_source_types.get(expression.collection.name)
@@ -7073,7 +7091,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if isinstance(statement.type, ast.IntType):
             signed_type = self.__signed_integer_type(statement.type, iterators)
             if signed_type.is_sized and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
-                raise UnsupportedOpenQASMError('sized signed for-loop iterator')
+                if not isinstance(statement.set_declaration, (ast.RangeDefinition, ast.DiscreteSet)):
+                    raise UnsupportedOpenQASMError('sized signed iterator requires a constant range or set')
         if self.__runtime_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
             return
         if self.__static_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
@@ -7926,6 +7945,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def visit_ForInLoop(self, statement: ast.ForInLoop) -> None:
         self.__validate_loop_header(statement)
         source = statement.set_declaration
+        signed_iterator = (self.__signed_integer_type(statement.type)
+                           if isinstance(statement.type, ast.IntType) else None)
+        narrow_iterator = (signed_iterator is not None and signed_iterator.is_sized
+                           and signed_iterator.width < ctypes.sizeof(ctypes.c_int) * 8)
         if isinstance(source, ast.IndexExpression):
             array_slice = (self.__runtime_array_slice_loop_info(source, statement.type)
                            or self.__static_array_slice_loop_info(source, statement.type))
@@ -7940,10 +7963,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__visit_collection_for(statement)
             return
         if isinstance(source, ast.DiscreteSet) and self.__set_has_runtime_elements(source):
+            if narrow_iterator:
+                raise UnsupportedOpenQASMError('runtime set with sized signed iterator')
             self.__visit_runtime_set(statement)
             return
         step = self.__runtime_range_step(statement)
         if step is not None:
+            if narrow_iterator:
+                raise UnsupportedOpenQASMError('runtime range with sized signed iterator')
             self.__visit_runtime_for(statement, step)
             return
         values = self.__loop_values(statement)
@@ -7955,6 +7982,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if count > self.MAX_LOOP_ITERATIONS - self.__loop_iterations:
             raise InvalidLoopRangeException(
                 f'For-loop expansion exceeds {self.MAX_LOOP_ITERATIONS} iterations')
+        if narrow_iterator:
+            minimum = -(1 << (signed_iterator.width - 1))
+            maximum = (1 << (signed_iterator.width - 1)) - 1
+            if any(not minimum <= value <= maximum for value in values):
+                raise InvalidLoopRangeException('For-loop value is outside the sized signed iterator range')
         self.__loop_iterations += count
         # Allocate one exit target per expanded loop instance and a distinct
         # continuation target per iteration. Ordinary loops do not emit these
@@ -7965,6 +7997,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         emit_control_labels = count > 0 and self.__loop_has_control(statement.block)
         previous_temporaries = self.__declared_temporary_variables.copy()
         for iteration, value in enumerate(values):
+            if narrow_iterator:
+                value = _SizedSignedIteratorValue(value, signed_iterator.width)
             with self.__iterator_binding(statement.identifier.name, value):
                 with self.__loop_context(
                         break_label, f'QASM2QCX_LOOP_{loop_index}_NEXT_{iteration}') as frame:
