@@ -1041,8 +1041,8 @@ This documented conversion policy is a converter choice; it does not define
 signed arithmetic overflow for OpenQASM generally. Unsized `int` keeps its
 existing native conversion behavior.
 
-Signed scalar expressions using unary `-` and binary `+`, `-`, `*`, `/`, and
-`%` support unsized and sized signed scalar operands of different widths,
+Signed scalar expressions using unary `-` and binary `+`, `-`, `*`, `/`,
+`%`, and `**` support unsized and sized signed scalar operands of different widths,
 integer literals, explicitly sized `int[n](...)` casts, and nested expressions
 made from those operands. Direct scalar reads of one-dimensional sized signed
 integer arrays are also supported within this expression subset. Each cast
@@ -1099,7 +1099,7 @@ the same value and error policy; skipped runtime operations do not execute.
 division, remainder, array reads, errors, and destination narrowing with bra.
 
 Non-native-width sized signed scalars also support `+=`, `-=`, `*=`, `/=`,
-and `%=` when the right-hand side belongs to the signed arithmetic expression subset above,
+`%=`, and `**=` when the right-hand side belongs to the signed arithmetic expression subset above,
 including direct reads from sized signed arrays. The target is captured before
 evaluating the right-hand side. Runtime array indices are checked when reached.
 The operation uses a checked native INT temporary; its result is converted to
@@ -1108,7 +1108,7 @@ the target width and written only after evaluation and overflow checks succeed. 
 use the original target value. Other narrow signed compound operators remain
 unsupported, as do direct unsigned and iterator operands for this subset.
 Explicit sized signed casts are supported as described above. Existing
-native-width compound behavior is unchanged.
+native-width compound assignments also accept supported sized signed exponents.
 `bra/test/qasm2qcx_sized_signed_compound_numerical.py` checks arithmetic,
 narrowing, overflow, self-reference, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_compound_rhs_numerical.py` checks array reads,
@@ -1162,7 +1162,7 @@ int[8] b = int[8](values[i]);  // 127
 array[int[16], 2] copy = {values[0], values[i]}; // {-128, 127}
 ```
 
-The supported unary `-` and binary `+`, `-`, `*`, `/`, and `%` expressions
+The supported unary `-` and binary `+`, `-`, `*`, `/`, `%`, and `**` expressions
 can combine direct reads with signed scalars and supported explicit sized
 signed casts. These expressions can initialize or be assigned to sized signed
 scalars, initialize elements in sized signed-array initializer lists, or be
@@ -1187,7 +1187,7 @@ int after_cast = int[8](values[-1] - 1) + 1; // 128
 ```
 
 Elements of one-dimensional sized signed arrays also support `+=`, `-=`,
-`*=`, `/=`, and `%=` with the signed arithmetic expression subset described
+`*=`, `/=`, `%=`, and `**=` with the signed arithmetic expression subset described
 above. The destination index is captured and checked before the original element is
 snapshotted. The converter evaluates the right-hand side, checks native INT
 arithmetic, converts the result to the element width, and writes through the
@@ -6855,12 +6855,14 @@ and indexed integer-array targets. Both integrate with supported expressions,
 casts, comparisons, conditions, and loops. An integer result needs a comparison
 or `bool(...)` cast to become a condition. The integer subset follows these rules:
 
-- Operands must be scalar `int` or `uint`. Signed operands must have native QCX
-  width; non-native signed widths, Boolean/bit values, registers, floating-point,
-  and complex operands require a different feature or an explicit supported cast.
+- Operands must be scalar `int` or `uint`. Supported sized signed operands,
+  including direct array reads, use the signed arithmetic subset described
+  above. Boolean/bit values, registers, floating-point, and complex operands
+  require an explicit supported cast.
 - Result types use the converter's existing integer promotion rules. Two UINT
   operands use the wider width. Native INT mixed with a narrower UINT produces
-  INT; mixing with a native-width UINT produces native UINT.
+  INT; mixing with a native-width UINT produces native UINT. Mixing a
+  non-native-width signed operand with UINT remains unsupported.
 - Exponents must be nonnegative. A negative signed exponent is rejected before
   promotion to UINT; it is not interpreted as a large unsigned exponent.
 - An exponent of zero produces one, including `0 ** 0`. A positive exponent of
@@ -6891,6 +6893,8 @@ int promoted = u ** n;                // INT result: 27
 array[int, 2] values = {2, 3};
 int i = 0;
 values[i] **= values[i + 1];           // values[0] becomes 8
+int[8] small = 3;
+small **= 5;                           // 243 converted to int[8]: -13
 if (signed_power < 0 && bool(u ** e)) { a **= 2; }
 ```
 
@@ -6913,8 +6917,8 @@ does not fail because `a ** 2` would overflow. No new bra instruction is require
 Negative exponents and signed-result overflow on reached runtime paths fail
 through `ASSERT`; the bra CLI reports the failed assertion and exits nonzero.
 Surrounding logical short-circuiting and skipped branches/loops skip these
-runtime checks. Invalid operand types, non-native signed widths, and
-iterator-dependent cast widths remain conversion errors even on skipped paths.
+runtime checks. Invalid operand types, unsupported mixed signed/unsigned
+operands, and iterator-dependent cast widths remain conversion errors even on skipped paths.
 Already declared widths retain their declaration-scope meaning when a loop
 iterator shadows a constant used in the declaration. Iterators remain read-only.
 

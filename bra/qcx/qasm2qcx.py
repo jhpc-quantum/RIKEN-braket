@@ -1525,7 +1525,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             allow_array_reads: bool = False) -> bool:
         """Recognize the signed scalar arithmetic subset without evaluating it."""
         if isinstance(node, ast.BinaryExpression):
-            return (node.op.name in ('+', '-', '*', '/', '%')
+            return (node.op.name in ('+', '-', '*', '/', '%', '**')
                     and self.__is_initial_signed_arithmetic(node.lhs, iterators, allow_array_reads=allow_array_reads)
                     and self.__is_initial_signed_arithmetic(node.rhs, iterators, allow_array_reads=allow_array_reads))
         if allow_array_reads and isinstance(node, ast.IndexExpression):
@@ -2522,7 +2522,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise UnsupportedOpenQASMError('integer exponentiation requires scalar int or uint operands')
         for operand, value_type in ((expression.lhs, lhs_type), (expression.rhs, rhs_type)):
             if value_type == ValueType.INT and not self.__native_signed_operand(operand, iterators):
-                raise UnsupportedOpenQASMError('integer exponentiation with a non-native signed width')
+                if (lhs_type != ValueType.INT or rhs_type != ValueType.INT
+                        or not self.__is_initial_signed_arithmetic(
+                            operand, iterators, allow_array_reads=True)):
+                    raise UnsupportedOpenQASMError('integer exponentiation with a non-native signed width')
 
     def __power_expression_info(
             self, expression: ast.BinaryExpression,
@@ -7420,7 +7423,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 signed_type = self.__signed_declaration_types.get(self.__operand_name(child.lvalue))
                 if isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
                     if child.op.name != '=' and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
-                        if (child.op.name not in ('+=', '-=', '*=', '/=', '%=')
+                        if (child.op.name not in ('+=', '-=', '*=', '/=', '%=', '**=')
                                 or not self.__is_initial_signed_arithmetic(
                                     child.rvalue, iterators, allow_array_reads=True)):
                             raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
@@ -7441,7 +7444,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if isinstance(source_type, ast.ArrayType):
                     if (isinstance(source_type.base_type, ast.IntType) and signed_type is not None
                             and signed_type.is_sized and child.op.name != '='):
-                        if (child.op.name not in ('+=', '-=', '*=', '/=', '%=')
+                        if (child.op.name not in ('+=', '-=', '*=', '/=', '%=', '**=')
                                 or not self.__is_initial_signed_arithmetic(
                                     child.rvalue, iterators, allow_array_reads=True)):
                             raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
@@ -15046,7 +15049,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             signed_type = self.__signed_declaration_types.get(source_name)
             if (element_type == ValueType.INT and signed_type is not None and signed_type.is_sized
                     and statement.op.name != '='):
-                if (statement.op.name not in ('+=', '-=', '*=', '/=', '%=')
+                if (statement.op.name not in ('+=', '-=', '*=', '/=', '%=', '**=')
                         or not self.__is_initial_signed_arithmetic(statement.rvalue, allow_array_reads=True)):
                     raise UnsupportedOpenQASMError('compound assignment to sized signed array element')
             self.__validate_array_assignment_operator(element_type, statement.op.name)
@@ -15060,6 +15063,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         self.__emit_sized_signed_scalar_assignment(
                             operand, statement.rvalue, signed_type, allow_direct_array_read=True,
                             allow_array_arithmetic=True)
+                    elif statement.op.name == '**=':
+                        self.__emit_power_assignment(statement, operand, element_type, signed_type)
                     else:
                         self.__emit_sized_signed_compound_assignment(
                             operand, statement.rvalue, statement.op.name, signed_type)
@@ -15821,9 +15826,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized
                 and (statement.op.name == '=' or signed_type.width < ctypes.sizeof(ctypes.c_int) * 8)):
             if statement.op.name != '=':
-                if (statement.op.name not in ('+=', '-=', '*=', '/=', '%=')
+                if (statement.op.name not in ('+=', '-=', '*=', '/=', '%=', '**=')
                         or not self.__is_initial_signed_arithmetic(statement.rvalue, allow_array_reads=True)):
                     raise UnsupportedOpenQASMError('compound assignment to sized signed scalar')
+                if statement.op.name == '**=':
+                    self.__emit_power_assignment(statement, variable_name, variable_type, signed_type)
+                    return
                 self.__emit_sized_signed_compound_assignment(
                     variable_name, statement.rvalue, statement.op.name, signed_type)
                 return
@@ -15832,7 +15840,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 allow_array_arithmetic=True)
             return
         if statement.op.name == '**=':
-            self.__emit_power_assignment(statement, variable_name, variable_type)
+            self.__emit_power_assignment(statement, variable_name, variable_type, signed_type)
             return
         if statement.op.name in ('<<=', '>>='):
             self.__emit_shift_assignment(statement, variable_name, variable_type)
@@ -15944,12 +15952,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __emit_power_assignment(
             self, statement: ast.ClassicalAssignment, target: str,
-            target_type: ValueType) -> None:
+            target_type: ValueType, signed_type: _SignedIntegerType | None = None) -> None:
         lhs = (ast.IndexExpression(statement.lvalue.name, statement.lvalue.indices[0])
                if isinstance(statement.lvalue, ast.IndexedIdentifier) else statement.lvalue)
         expression = ast.BinaryExpression(ast.BinaryOperator['**'], lhs, statement.rvalue)
         result_type, uint_type, _ = self.__power_expression_info(expression)
         source_uint = self.__uint_variable_types.get(target.split(':')[0]) if target_type == ValueType.UINT else None
+        previous_used = self.__used_temporary_variables.copy()
         snapshot = self.__add_new_temporary_variable(target_type, source_uint)
         operand = None
         try:
@@ -15960,12 +15969,15 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__emit_power_expression(
                 [(snapshot, target_type, ValueKind.TEMPORARY), operand], result_type, uint_type)
             # Apply assignment conversion/masking only to the completed result.
-            self.__emit_assignment(target, ':=', target_type, self.__value,
-                                   self.__value_type, self.__value_kind, uint_type)
+            if signed_type is not None and signed_type.is_sized:
+                converted = self.__emit_signed_scalar_conversion(str(self.__value), ValueType.INT, signed_type)
+                self.__qcx_lines.append(f'LET {target} := {converted}')
+            else:
+                self.__emit_assignment(target, ':=', target_type, self.__value,
+                                       self.__value_type, self.__value_kind, uint_type)
         finally:
-            self.__release_temporary_variable(snapshot)
-            if operand is not None and operand[2] == ValueKind.TEMPORARY:
-                self.__release_temporary_variable(str(operand[0]))
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
 
     def __emit_shift_assignment(
             self, statement: ast.ClassicalAssignment, target: str,
