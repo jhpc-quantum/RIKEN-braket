@@ -1041,10 +1041,11 @@ This documented conversion policy is a converter choice; it does not define
 signed arithmetic overflow for OpenQASM generally. Unsized `int` keeps its
 existing native conversion behavior.
 
-Signed scalar expressions using binary `+`, `-`, `*`, `/`, and `%` support unsized and
-sized signed scalar operands of different widths, integer literals, and nested
-expressions made from those operands. Direct scalar reads of one-dimensional
-sized signed integer arrays are also supported within this expression subset.
+Signed scalar expressions using unary `-` and binary `+`, `-`, `*`, `/`, and
+`%` support unsized and sized signed scalar operands of different widths,
+integer literals, and nested expressions made from those operands. Direct
+scalar reads of one-dimensional sized signed integer arrays are also supported
+within this expression subset.
 Intermediate results use native QCX `INT`
 and are checked for native overflow. A sized destination is converted only
 after the complete expression is evaluated; its width does not narrow each
@@ -1069,6 +1070,14 @@ casts, or loop iterators. Other signed operators are not
 part of this arithmetic extension.
 `bra/test/qasm2qcx_sized_signed_arithmetic_numerical.py` checks constant and
 runtime results, destination narrowing, and native overflow with bra.
+
+Unary negation uses a checked native INT intermediate. For example, if native
+INT is wider than 8 bits, `int[8] a = -128; int r = -a;` stores 128 in `r`;
+an `int[8]` destination instead stores -128 after conversion. Negating a native
+INT_MIN value fails when reached. The literal spelling of INT_MIN remains
+valid. These promotion and conversion rules are the converter's policy.
+`bra/test/qasm2qcx_sized_signed_negation_numerical.py` checks signed negation,
+array reads, bounds, overflow, and skipped paths with bra.
 
 For signed integer `/` and `%`, the converter uses truncation toward zero and
 a remainder with the dividend's sign: `-7 / 3` is `-2`, and `-7 % 3` is `-1`.
