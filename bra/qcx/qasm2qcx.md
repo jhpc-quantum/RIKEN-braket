@@ -1159,12 +1159,16 @@ int[8] b = int[8](values[i]);  // 127
 array[int[16], 2] copy = {values[0], values[i]}; // {-128, 127}
 ```
 
-The supported `+`, `-`, `*`, `/`, and `%` expressions can combine direct reads with
-signed scalars and can initialize or be assigned to sized signed scalars or
-be assigned to sized signed array elements. For an array element destination,
+The supported unary `-` and binary `+`, `-`, `*`, `/`, and `%` expressions
+can combine direct reads with signed scalars and supported explicit sized
+signed casts. These expressions can initialize or be assigned to sized signed
+scalars, initialize elements in sized signed-array initializer lists, or be
+assigned to sized signed array elements. Initializer elements are evaluated in
+source order, with each checked result converted to the destination width. For
+an array element destination,
 the index is captured and checked before evaluating the RHS; the completed
 result is converted to the element width and written through the captured
-index. Array initializer expressions retain their separate restrictions.
+index. Unsupported mixed-type and other expressions retain their restrictions.
 Each runtime array index is checked when the read executes; static indices are
 validated during conversion. For example:
 
@@ -1174,6 +1178,7 @@ int i = 0;
 int[8] a = 1;
 int[8] result = values[i] + a; // -128 after destination conversion
 values[i] = values[i] + a;    // -128 after element conversion
+array[int[8], 2] next = {values[i] + 1, -values[-1]}; // {-127, -128}
 ```
 
 Elements of one-dimensional sized signed arrays also support `+=`, `-=`,
@@ -1197,6 +1202,8 @@ arithmetic assignments to array elements, including aliasing and bounds.
 casts, width conversion, runtime indices, and skipped paths with bra.
 `bra/test/qasm2qcx_signed_array_read_initializers_numerical.py` checks direct
 and cast array reads in initializer lists across supported widths with bra.
+`bra/test/qasm2qcx_signed_array_initializer_arithmetic_numerical.py` checks
+initializer arithmetic, bounds, failure order, overflow, and narrowing with bra.
 Other non-native signed scalar arithmetic and compound operators, narrow signed
 `for` iterators, and general mixed-width signed promotions remain
 unsupported; some previously accepted forms are now rejected rather than using
