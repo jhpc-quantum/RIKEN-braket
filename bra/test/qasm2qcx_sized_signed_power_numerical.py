@@ -23,6 +23,17 @@ def main():
                   (), [], diagnostic='assertion failed in ASSERT')
     check_program(bra, 'int[8] a=2; int[8] e=-1; int r=7; if(false) {r=a**e;}',
                   ('R1',), ['7'])
+    check_program(bra, '''int[8] a=3; a**=5; int[8] s=3; s**=s;
+        array[int[8],2] v={3,5}; int i=0; v[i]**=v[1];''',
+        ('A1', 'S1', 'V1:0', 'V1:1', 'I1'), ['-13', '27', '-13', '5', '0'])
+    check_program(bra, 'int[8] a=2; int[8] e=-1; a**=e;',
+                  (), [], diagnostic='assertion failed in ASSERT')
+    check_program(bra, 'int[8] a=2; int[8] e=31; a**=e;',
+                  (), [], diagnostic='assertion failed in ASSERT')
+    check_program(bra, 'array[int[8],1] v={2}; int i=1; v[i]**=2;',
+                  (), [], diagnostic='assertion failed in ASSERT')
+    check_program(bra, 'int[8] a=2; int[8] e=-1; if(false) {a**=e;}',
+                  ('A1',), ['2'])
     print('Sized signed power expression numerical checks passed')
 
 
