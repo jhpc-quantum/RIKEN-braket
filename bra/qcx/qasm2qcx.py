@@ -7150,7 +7150,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     else:
                         source_signed = self.__signed_declaration_types.get(expression.name)
                 elif isinstance(expression, ast.IndexExpression):
-                    source_signed = self.__direct_sized_signed_array_read_type(expression, iterators)
+                    # The source's captured width is independent of the
+                    # index expression. The direct-read helper intentionally
+                    # excludes some nested indices, so it cannot establish
+                    # the source width for set-promotion validation.
+                    if isinstance(expression.collection, ast.Identifier):
+                        source_signed = self.__signed_declaration_types.get(expression.collection.name)
                 elif not self.__is_literal_signed_set_expression(expression):
                     raise UnsupportedOpenQASMError(
                         'signed set expression requires an explicit sized signed cast')

@@ -9282,11 +9282,23 @@ that iterator's declared range.
 For a narrow sized signed set iterator, explicitly sized signed scalar, cast,
 and direct array-element sources must be no wider than the iterator. UINT
 sources must be explicitly sized and strictly narrower, so all their values
-fit the signed iterator. Literals, unsized signed values, and more complex
-signed expressions retain value-based checks; this subset does not yet
-implement a complete type-based implicit-promotion table for them. Out-of-range
-constant values are rejected during conversion, even if a transfer would skip a
-later iteration.
+fit the signed iterator. Integer literals, literal-only signed arithmetic,
+and direct unsized signed identifiers and array reads retain value-based
+checks. Other signed arithmetic requires an explicit sized `int[m](...)`
+cast with `m` no greater than the iterator width; an unsized `int(...)` cast
+is not accepted for this purpose. For example:
+
+```qasm
+int[16] wide = 1;
+for int[8] i in {int[8](wide + 0), 1 + 2} { }
+```
+
+The direct unsized signed and literal cases are a converter compatibility
+policy, not a claim that every such source is a lossless OpenQASM implicit
+promotion. The same type checks apply to constant and runtime sets and in
+skipped paths. Out-of-range constant values are rejected during conversion,
+even if a transfer would skip a later iteration; out-of-range runtime values
+fail when their iteration is reached.
 
 Elements are visited in the listed order, including duplicates. They are not
 sorted or deduplicated:

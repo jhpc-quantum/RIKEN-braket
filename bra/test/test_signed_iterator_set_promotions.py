@@ -22,6 +22,14 @@ class SignedIteratorSetPromotionTests(unittest.TestCase):
             convert('OPENQASM 3; int total=0; '
                     'for int[16] i in [0:1] {for int[8] j in {i} {total+=j;}}')
 
+    def test_nested_array_index_does_not_hide_source_width(self):
+        prefix = 'OPENQASM 3; array[int[8],1] idx={0}; '
+        convert(prefix + 'array[int[8],1] a={1}; for int[8] i in {a[idx[0]]} {}')
+        for wrapper in ('{}', 'if(false) {{ {} }}', 'for int outer in [1:0] {{ {} }}'):
+            with self.subTest(wrapper=wrapper), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                convert(prefix + 'array[int[16],1] a={1}; '
+                        + wrapper.format('for int[8] i in {a[idx[0]]} {}'))
+
     def test_validation_failure_releases_temporaries(self):
         program = qasm2qcx.openqasm3.parse(
             'OPENQASM 3; int[8] a=1; int[8] b=2; '
