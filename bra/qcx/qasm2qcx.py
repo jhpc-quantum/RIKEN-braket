@@ -7128,9 +7128,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_sized_signed_set_types(
             self, source: ast.DiscreteSet, target: _SignedIntegerType,
             iterators: set[str] | dict[str, ValueType] | None) -> None:
-        # Enforce the cases where source width is explicit. Untyped literals,
-        # unsized signed values, and more complex signed expressions retain the
-        # existing representability checks until their promotion rules are defined.
+        # Classify the expression result without evaluating runtime values.
+        # Direct unsized signed values and literal-only arithmetic retain the
+        # documented compatibility policy; general signed arithmetic uses a
+        # native INT intermediate and requires explicit narrowing.
         for expression in source.values:
             value_type, unsigned, _ = self.__integer_operand_info(expression, iterators)
             if value_type == ValueType.UINT:
@@ -7140,6 +7141,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 source_signed = None
                 if isinstance(expression, ast.Cast) and isinstance(expression.type, ast.IntType):
                     source_signed = self.__signed_integer_type(expression.type, iterators)
+                    if not source_signed.is_sized:
+                        raise UnsupportedOpenQASMError('unsized signed cast in sized signed iterator set')
                 elif isinstance(expression, ast.Identifier):
                     if ((iterators is not None and expression.name in iterators)
                             or any(expression.name in scope for scope in self.__loop_bindings)):
@@ -7147,9 +7150,28 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     else:
                         source_signed = self.__signed_declaration_types.get(expression.name)
                 elif isinstance(expression, ast.IndexExpression):
-                    source_signed = self.__direct_sized_signed_array_read_type(expression, iterators)
+                    # The source's captured width is independent of the
+                    # index expression. The direct-read helper intentionally
+                    # excludes some nested indices, so it cannot establish
+                    # the source width for set-promotion validation.
+                    if isinstance(expression.collection, ast.Identifier):
+                        source_signed = self.__signed_declaration_types.get(expression.collection.name)
+                elif not self.__is_literal_signed_set_expression(expression):
+                    raise UnsupportedOpenQASMError(
+                        'signed set expression requires an explicit sized signed cast')
                 if source_signed is not None and source_signed.is_sized and source_signed.width > target.width:
                     raise UnsupportedOpenQASMError('signed set element is wider than its iterator')
+
+    @staticmethod
+    def __is_literal_signed_set_expression(expression: ast.Expression) -> bool:
+        if isinstance(expression, ast.IntegerLiteral):
+            return True
+        if isinstance(expression, ast.UnaryExpression) and expression.op.name == '-':
+            return QASM2QCXConverter.__is_literal_signed_set_expression(expression.expression)
+        if isinstance(expression, ast.BinaryExpression) and expression.op.name in ('+', '-', '*', '/', '%', '**'):
+            return (QASM2QCXConverter.__is_literal_signed_set_expression(expression.lhs)
+                    and QASM2QCXConverter.__is_literal_signed_set_expression(expression.rhs))
+        return False
 
     def __validate_loop_syntax(self, node: ast.QASMNode) -> None:
         # Structural checks never evaluate an expression. In particular, an
