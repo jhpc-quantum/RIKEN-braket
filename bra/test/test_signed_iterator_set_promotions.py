@@ -6,6 +6,33 @@ from test_qasm2qcx import convert, qasm2qcx
 
 
 class SignedIteratorSetPromotionTests(unittest.TestCase):
+    def test_width_boundaries_and_literal_constant_errors(self):
+        convert('OPENQASM 3; for int[1] i in {-1,0,int[1](-1)} {}')
+        with self.assertRaises(qasm2qcx.InvalidLoopRangeException):
+            convert('OPENQASM 3; for int[1] i in {1} {}')
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3; uint[1] u=0; for int[1] i in {u} {}')
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            convert('OPENQASM 3; for int[8] i in {1/0} {}')
+
+    def test_iterator_shadowing_uses_captured_width(self):
+        convert('OPENQASM 3; int[16] i=1; int total=0; '
+                'for int[8] i in [0:1] {for int[8] j in {i} {total+=j;}}')
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            convert('OPENQASM 3; int total=0; '
+                    'for int[16] i in [0:1] {for int[8] j in {i} {total+=j;}}')
+
+    def test_validation_failure_releases_temporaries(self):
+        program = qasm2qcx.openqasm3.parse(
+            'OPENQASM 3; int[8] a=1; int[8] b=2; '
+            'for int[8] i in {int[8](a),int[8](a+b)} {}')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        loop = program.statements[-1]
+        loop.set_declaration.values[1] = loop.set_declaration.values[1].argument
+        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
     def test_admitted_literal_direct_and_explicit_cast_forms(self):
         prefix = ('OPENQASM 3; int[16] wide=1; int raw=1; int[8] small=1; '
                   'uint[7] u=1; array[int,1] values={1}; int total=0; ')
