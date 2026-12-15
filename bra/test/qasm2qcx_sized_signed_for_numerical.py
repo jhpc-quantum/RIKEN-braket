@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute constant sized signed for iterators through bra (#822)."""
+"""Execute sized signed for iterators through bra (#822)."""
 
 import argparse
 import pathlib
@@ -30,11 +30,17 @@ def main():
     check_program(bra, '''bit[8] bits; int first=-128; int last=-128;
         for int[8] j in [first:last] {bits=bit[8](j);}
         uint[8] pattern=uint[8](bits);''', ('PATTERN127',), ['128'])
+    check_program(bra, '''array[int[4],3] values={-8,2,7}; int total=0; int first=1;
+        for int[8] j in values {total+=j;}
+        for int[8] j in values[0:1] {total+=j;}
+        for int[8] j in values[first:2] {total+=j;}''', ('TOTAL31',), ['4'])
+    check_program(bra, '''array[int[8],2] values={1,2}; int total=0;
+        for int[8] j in values {total+=j; values[1]=5;}''', ('TOTAL31',), ['6'])
     check_program(bra, '''int first=127; int last=128; int result=0;
         for int[8] j in [first:last] {result+=j;}''', (), [], diagnostic='assertion failed in ASSERT')
     check_program(bra, '''int first=1; int second=128;
         for int[8] j in {first,second} {}''', (), [], diagnostic='assertion failed in ASSERT')
-    print('Constant sized signed iterator numerical checks passed')
+    print('Sized signed iterator numerical checks passed')
 
 
 if __name__ == '__main__':

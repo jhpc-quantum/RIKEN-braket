@@ -22,8 +22,11 @@ class SizedSignedForIteratorTests(unittest.TestCase):
                     qasm2qcx.InvalidLoopRangeException, 'outside the sized signed iterator range'):
                 convert(f'OPENQASM 3; int r=0; for int[{width}] i in {values} {{r+=i;}}')
 
-    def test_collection_sources_remain_unsupported(self):
-        programs = ('array[int[8],1] a={1}; for int[8] i in a {}',)
+    def test_narrowing_collection_sources_remain_unsupported(self):
+        programs = ('array[int[16],1] a={1}; for int[8] i in a {}',
+                    'array[int,1] a={1}; for int[8] i in a {}',
+                    'array[int[16],2] a={1,2}; for int[8] i in a[0:1] {}',
+                    'array[int[16],2] a={1,2}; int j=0; for int[8] i in a[j:1] {}')
         for source in programs:
             with self.subTest(source=source), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3; ' + source)
@@ -58,6 +61,18 @@ class SizedSignedForIteratorTests(unittest.TestCase):
                        'int a=1; bit[8] b; for int[8] i in [a:3] {b=bit[8](i);}',
                        'bit[8] b; for int[8] i in [0:1] {b=bit[8](i);}',
                        'int[8] r=0; for int[8] i in [0:3] {r+=i;}'):
+            with self.subTest(source=source):
+                program = qasm2qcx.openqasm3.parse('OPENQASM 3; ' + source)
+                converter = qasm2qcx.QASM2QCXConverter(program)
+                converter.visit(program)
+                self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_signed_array_and_slice_iteration(self):
+        for source in ('array[int[8],2] a={-1,2}; int r=0; for int[8] i in a {r+=i;}',
+                       'array[int[4],2] a={-1,2}; int r=0; for int[8] i in a {r+=i;}',
+                       'array[int[8],2] a={-1,2}; int r=0; for int[8] i in a[0:1] {r+=i;}',
+                       'array[int[8],2] a={-1,2}; int r=0; int j=0; '
+                       'for int[8] i in a[j:1] {r+=i;}'):
             with self.subTest(source=source):
                 program = qasm2qcx.openqasm3.parse('OPENQASM 3; ' + source)
                 converter = qasm2qcx.QASM2QCXConverter(program)

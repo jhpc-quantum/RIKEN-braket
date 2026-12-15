@@ -17687,7 +17687,7 @@ class SignedIntegerCastAndLoopWidthTests(unittest.TestCase):
                     if expression == str(width):
                         convert(program)
                     elif source == 'a':
-                        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'constant range or set'):
+                        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'at least as wide'):
                             convert(program)
                     elif expression == '1':
                         with self.assertRaisesRegex(qasm2qcx.InvalidLoopRangeException, 'outside the sized signed'):

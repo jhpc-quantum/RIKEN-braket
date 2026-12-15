@@ -76,3 +76,20 @@ shadowing, `break` and `continue`, and runtime source capture. Check the
 chosen policy independently for constant and runtime range/set/array forms;
 defer unsupported iterable forms explicitly. Test conversion and arithmetic
 uses of the iterator, invalid widths, and native INT progression boundaries.
+
+## Stage 4: collection and conversion assessment
+
+The specification expressly requires set and array element types to be
+implicitly promotable to the loop-variable type. Its cited C99-like promotion
+language does not provide a complete, unambiguous decision table here for
+OpenQASM arbitrary widths and literal/set expressions. Representability of a
+particular value alone does not establish that its type is promotable.
+
+The initial array subset accepts signed array elements whose captured width is
+no greater than the sized signed iterator width. This includes equal-width
+values and lossless signed widening, for whole arrays and supported slices;
+narrowing arrays are rejected even when their current values happen to fit.
+Range and set support currently checks value representability, but does not
+implement a complete type-based implicit-promotion table. Treat that as a
+remaining limitation rather than a claim that all accepted sets conform to a
+fully classified promotion rule. Iterator mutation remains unsupported.

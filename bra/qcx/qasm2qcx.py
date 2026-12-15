@@ -7097,7 +7097,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             signed_type = self.__signed_integer_type(statement.type, iterators)
             if signed_type.is_sized and signed_type.width < ctypes.sizeof(ctypes.c_int) * 8:
                 if not isinstance(statement.set_declaration, (ast.RangeDefinition, ast.DiscreteSet)):
-                    raise UnsupportedOpenQASMError('sized signed iterator requires a constant range or set')
+                    source = statement.set_declaration
+                    name = (source.name if isinstance(source, ast.Identifier) else
+                            source.collection.name if isinstance(source, ast.IndexExpression)
+                            and isinstance(source.collection, ast.Identifier) else None)
+                    if not isinstance(self.__classical_source_types.get(name), ast.ArrayType):
+                        raise UnsupportedOpenQASMError('sized signed iterator requires an integer range, set, or array')
         if self.__runtime_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
             return
         if self.__static_array_slice_loop_info(statement.set_declaration, statement.type, iterators) is not None:
@@ -9004,6 +9009,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             value_type = self.__source_value_type(variable_type.base_type)
             if self.__source_value_type(iteration_type) != value_type:
                 raise UnsupportedOpenQASMError('array iteration requires matching element and iterator types')
+            if value_type == ValueType.INT:
+                target_signed = self.__signed_integer_type(iteration_type, iterators)
+                if target_signed.is_sized and target_signed.width < ctypes.sizeof(ctypes.c_int) * 8:
+                    source_signed = self.__signed_declaration_types.get(name)
+                    if source_signed is None or source_signed.width > target_signed.width:
+                        raise UnsupportedOpenQASMError(
+                            'signed array iteration requires an iterator at least as wide as its elements')
             uint_type = None
             if value_type == ValueType.UINT:
                 uint_type = self.__unsigned_integer_type(iteration_type, iterators)
@@ -9036,7 +9048,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             source, size, value_type, uint_type = (array_slice.source, array_slice.source_size,
                                                    array_slice.value_type, array_slice.uint_type)
         angle_type = self.__angle_type(statement.type) if value_type == ValueType.ANGLE else None
-        binding = _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{self.__loop_index}_ITERATOR', value_type, uint_type, angle_type)
+        signed = self.__signed_integer_type(statement.type) if value_type == ValueType.INT else None
+        signed = signed if signed and signed.is_sized and signed.width < ctypes.sizeof(ctypes.c_int) * 8 else None
+        binding = _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{self.__loop_index}_ITERATOR', value_type, uint_type,
+                                          angle_type, signed)
         with self.__iterator_binding(statement.identifier.name, binding):
             self.__validate_loop_body(statement.block, self.__loop_iterator_types())
         self.__validate_loop_syntax(statement)
