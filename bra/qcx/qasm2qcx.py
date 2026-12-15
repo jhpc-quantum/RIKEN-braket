@@ -1525,7 +1525,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             allow_array_reads: bool = False) -> bool:
         """Recognize the signed scalar arithmetic subset without evaluating it."""
         if isinstance(node, ast.BinaryExpression):
-            return (node.op.name in ('+', '-', '*', '/', '%')
+            return (node.op.name in ('+', '-', '*', '/', '%', '**')
                     and self.__is_initial_signed_arithmetic(node.lhs, iterators, allow_array_reads=allow_array_reads)
                     and self.__is_initial_signed_arithmetic(node.rhs, iterators, allow_array_reads=allow_array_reads))
         if allow_array_reads and isinstance(node, ast.IndexExpression):
@@ -2522,7 +2522,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise UnsupportedOpenQASMError('integer exponentiation requires scalar int or uint operands')
         for operand, value_type in ((expression.lhs, lhs_type), (expression.rhs, rhs_type)):
             if value_type == ValueType.INT and not self.__native_signed_operand(operand, iterators):
-                raise UnsupportedOpenQASMError('integer exponentiation with a non-native signed width')
+                if (lhs_type != ValueType.INT or rhs_type != ValueType.INT
+                        or not self.__is_initial_signed_arithmetic(
+                            operand, iterators, allow_array_reads=True)):
+                    raise UnsupportedOpenQASMError('integer exponentiation with a non-native signed width')
 
     def __power_expression_info(
             self, expression: ast.BinaryExpression,
