@@ -6727,6 +6727,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             ) -> tuple[ValueType, bool]:
         if isinstance(expression.type, ast.IntType):
             self.__signed_integer_type(expression.type, iterators)
+            bridge = self.__signed_bit_cast_bridge(expression, iterators)
+            if bridge is not None:
+                return ValueType.INT, bridge[1].runtime
             if (expression.type.size is not None and self.__mentions_narrow_signed_array(expression.argument, iterators)
                     and self.__direct_sized_signed_array_read_type(expression.argument, iterators) is None):
                 raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
@@ -9502,6 +9505,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if isinstance(expression.type, ast.IntType):
             signed_type = self.__signed_integer_type(expression.type)
             if signed_type.is_sized:
+                bridge = self.__signed_bit_cast_bridge(expression, None)
+                if bridge is not None:
+                    # Reuse the established bit packing and signed UINT
+                    # reinterpretation, including their validation and cleanup.
+                    self.visit(ast.Cast(expression.type, bridge[0]))
+                    return
                 if (self.__mentions_narrow_signed_array(expression.argument)
                         and self.__direct_sized_signed_array_read_type(expression.argument) is None):
                     raise UnsupportedOpenQASMError('sized signed scalar cast from sized signed array')
@@ -12488,6 +12497,20 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         return self.__uint_bit_cast_info(expression, iterators, allow_runtime_angle_selections=True,
                                          allow_runtime_angle_ranges=True)
 
+    def __signed_bit_cast_bridge(
+            self, expression: ast.Cast,
+            iterators: set[str] | dict[str, ValueType] | None
+            ) -> tuple[ast.Cast, _UIntBitCastInfo] | None:
+        if not isinstance(expression.type, ast.IntType) or expression.type.size is None:
+            return None
+        if isinstance(expression.argument, ast.Cast) and isinstance(expression.argument.type, ast.UintType):
+            return None  # Already an explicit or internally generated UINT bridge.
+        unsigned_cast = ast.Cast(ast.UintType(expression.type.size), expression.argument)
+        info = self.__uint_bit_cast_info(unsigned_cast, iterators)
+        if info is None or info.result_type != ValueType.UINT:
+            return None
+        return unsigned_cast, info
+
     def __uint_bit_cast_info(
             self, expression: ast.Cast,
             iterators: set[str] | dict[str, ValueType] | None = None, *,
@@ -12537,6 +12560,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             result_type = ValueType.UINT
         elif isinstance(expression.type, ast.BitType) and expression.type.size is not None:
             source_type, uint_type, runtime = self.__integer_operand_info(expression.argument, iterators)
+            if source_type == ValueType.INT:
+                if not isinstance(expression.argument, (ast.Identifier, ast.Cast, ast.IndexExpression)):
+                    return None
+                signed_bridge = self.__signed_to_bit_uint_bridge(expression, iterators)
+                return self.__uint_bit_cast_info(ast.Cast(expression.type, signed_bridge), iterators)
             if source_type != ValueType.UINT:
                 return None
             source_width = uint_type.width
@@ -12559,6 +12587,25 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 elif name in self.__classical_source_types:
                     self.__type_of(self.__capitalize_variable_name(name))
         return _UIntBitCastInfo(result_type, uint_type, runtime, range_selection, range_operations, range_tree)
+
+    def __signed_to_bit_uint_bridge(
+            self, expression: ast.Cast,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> ast.Cast:
+        argument = expression.argument
+        signed_type = None
+        if isinstance(argument, ast.Cast) and isinstance(argument.type, ast.IntType):
+            signed_type = self.__signed_integer_type(argument.type, iterators)
+        elif isinstance(argument, ast.Identifier):
+            if ((iterators is not None and argument.name in iterators)
+                    or any(argument.name in scope for scope in self.__loop_bindings)):
+                raise UnsupportedOpenQASMError('signed bit cast requires an explicitly sized operand')
+            signed_type = self.__signed_declaration_types.get(argument.name)
+        elif isinstance(argument, ast.IndexExpression):
+            signed_type = self.__direct_sized_signed_array_read_type(argument, iterators)
+        target = self.__unsigned_integer_type(ast.UintType(expression.type.size), iterators)
+        if signed_type is None or not signed_type.is_sized or signed_type.width != target.width:
+            raise UnsupportedOpenQASMError('signed bit cast requires matching explicit widths')
+        return ast.Cast(ast.UintType(expression.type.size), argument)
 
     def __validate_uint_bit_register_source(
             self, expression: ast.Expression,
@@ -12619,7 +12666,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if info.result_type == ValueType.UINT:
                 value = self.__constant_bit_register_value(expression.argument, info.width)
             else:
-                self.visit(expression.argument)
+                argument = expression.argument
+                if (isinstance(expression.type, ast.BitType)
+                        and self.__integer_operand_info(argument, None)[0] == ValueType.INT):
+                    argument = self.__signed_to_bit_uint_bridge(expression)
+                self.visit(argument)
                 if self.__value_kind != ValueKind.LITERAL or self.__value_type != ValueType.UINT:
                     raise NoConstantExpressionException
                 value = int(self.__value)
@@ -12702,7 +12753,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         owned = None
         try:
             self.__expression_kind = ExpressionKind.ARITHMETIC
-            self.visit(expression.argument)
+            argument = expression.argument
+            if self.__integer_operand_info(argument, None)[0] == ValueType.INT:
+                argument = self.__signed_to_bit_uint_bridge(expression)
+            self.visit(argument)
             if self.__value_type != ValueType.UINT or self.__value_kind not in (
                     ValueKind.LITERAL, ValueKind.LVALUE, ValueKind.TEMPORARY):
                 raise UninitializedValueException

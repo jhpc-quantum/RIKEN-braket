@@ -4188,6 +4188,24 @@ steps require signed values: unsigned negation wraps, rather than producing a
 negative value. `for uint` is supported for UINT arrays with matching or wider iterators, not
 for integer ranges or discrete sets.
 
+### Casts between INT values and bit registers
+
+Explicit `int[n](bits)` and `bit[n](value)` reinterpret matching-width
+register and sized signed-integer values using little-endian two's-complement
+representation. For example, `int[8]("11111111")` is -1 and converting that
+`int[8]` value back to `bit[8]` preserves the same bit pattern. Widths must be
+positive compile-time constants, match exactly, and fit both native QCX INT
+and UINT storage. Scalar `bit` remains distinct from the register type
+`bit[1]`.
+
+`int[n](bits)` uses the supported bit-register operands and runtime selection
+checks of the UINT conversion described below. `bit[n](value)` accepts a
+matching explicitly sized signed scalar or constant, a direct signed-array
+element read, or an explicit `int[n](...)` cast. Signed expressions and
+unsized or differently sized signed values require an explicit `int[n](...)`
+conversion first. Runtime operands and selection indices are evaluated through
+the existing checked conversion paths.
+
 ### Casts between UINT values and bit registers
 
 `uint[n](bits)` and `bit[n](number)` explicitly reinterpret a pattern between a
