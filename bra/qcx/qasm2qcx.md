@@ -1211,8 +1211,8 @@ and cast array reads in initializer lists across supported widths with bra.
 initializer arithmetic, bounds, failure order, overflow, and narrowing with bra.
 `bra/test/qasm2qcx_cast_signed_array_arithmetic_numerical.py` checks casts of
 array arithmetic, nested narrowing, bounds, failure order, and skipped paths.
-Other non-native signed scalar arithmetic and compound operators, narrow signed
-`for` iterators, and general mixed-width signed promotions remain
+Other non-native signed scalar arithmetic and compound operators, some sized signed
+`for` iterator conversions, and general mixed-width signed promotions remain
 unsupported; some previously accepted forms are now rejected rather than using
 native-width semantics. Native-width sized scalar compound operations with UINT operands are
 also rejected, except shifts whose UINT operand is a count. These restrictions
@@ -9242,8 +9242,10 @@ such ranges use the runtime lowering described below instead of unrolling.
 Only `int` iteration variables are supported. UINT bounds and steps are accepted
 when their evaluated values fit QCX `INT`; an unrepresentable constant UINT
 operand is rejected during conversion, including for an empty range.
-Explicitly sized signed iterators narrower than native `INT` are rejected;
-unsized and explicitly native-width signed iterators are supported.
+Explicitly sized signed iterators are supported within native `INT` width.
+For a narrower iterator, every expanded value must be representable in its
+declared signed range; otherwise conversion fails before expansion. Iterator
+values are not wrapped.
 
 Following the [OpenQASM range-loop rules](https://openqasm.com/versions/3.0/language/classical.html#for-loops),
 the step defaults to one and the stop is inclusive when reached. Negative steps
@@ -9274,8 +9276,13 @@ single-statement or braced body. Each element must evaluate to an integer during
 conversion. Integer literals, previously declared constants, supported constant
 expressions, explicit integer casts, and outer iteration values are accepted.
 As with ranges, only `int` iterators are supported. Constant UINT elements must
-fit QCX `INT`. Explicitly sized signed iterators narrower than native `INT`
-are rejected; unsized and explicitly native-width signed iterators are supported.
+fit QCX `INT`; each value for a narrower sized signed iterator must also fit
+that iterator's declared range.
+
+For sized signed range and set iterators, this subset checks representability
+of the values; it does not yet implement a complete type-based check of every
+implicit-promotion rule for set elements. Out-of-range constant values are
+rejected during conversion, even if a transfer would skip a later iteration.
 
 Elements are visited in the listed order, including duplicates. They are not
 sorted or deduplicated:
@@ -9461,6 +9468,13 @@ arithmetic, and explicit integer casts are accepted. Floating-point, Boolean,
 and scalar bit operands require an explicit integer cast; statically or
 runtime-indexed bit-register elements are also accepted through a cast. Whole bit registers
 are not integer range operands. These typing rules apply to start, step, and stop.
+
+An explicitly sized signed iterator may be narrower than native `INT`. The
+range progresses in separate native INT storage; before each reached body,
+the current value is checked against the iterator's signed range and copied
+to its body-visible binding. An out-of-range reached value fails an `ASSERT`;
+an empty or skipped loop does not perform that check. The iterator remains
+read-only. Matching-width bit-register casts of the iterator are supported.
 
 An omitted step is `1`. Positive and negative integer steps are supported,
 including nonunit steps. Named constants, supported arithmetic and integer
@@ -9714,8 +9728,10 @@ Every generated body copy consumes the expansion budgets described above,
 whether or not it executes. Nested generated statements and instructions also
 count, even when their iterator is runtime-valued or shadows an outer iterator.
 Runtime reentry into an already generated loop does not charge additional
-conversion-time iterations. Narrow signed iterators are rejected; unsigned expressions
-follow the normalization and promotion rules above. Signed/unsigned integer-array,
+conversion-time iterations. Narrow sized signed iterators check each reached
+captured value against their range before executing its body. All set elements
+are still captured at entry; `break` can skip the range check of a later
+element. Unsigned expressions follow the normalization and promotion rules above. Signed/unsigned integer-array,
 floating-point-array, Boolean-array, complex-array, angle-array, and bit-register
 iteration are described below; alias iteration remains unsupported.
 The parser still rejects
@@ -9740,7 +9756,10 @@ are still validated in bodies that execution skips.
 
 The converter supports `for int name in values` when `values` is a previously
 declared one-dimensional integer array. Elements are visited in increasing
-index order, including repeated values. Only `int` iterators are supported.
+index order, including repeated values. Signed iterators may be explicitly
+sized; a narrow iterator must be at least as wide as the signed array element
+type. This also applies to supported static and runtime array slices. Narrowing
+array iteration is rejected even if the current values would fit.
 
 ```qasm
 OPENQASM 3.0;
@@ -11191,9 +11210,9 @@ The current prototype does not reliably support:
 
 Integer limitations additionally include `uint[n]` widths above native `UINT`,
 UINT range/set iterators, narrowing UINT array iterators, mismatched-width or
-unsized UINT sources for fixed-width signed casts, sized signed bit-register
-casts, mixed signed/unsigned expressions with non-native signed widths, other
-narrow signed scalar arithmetic and loop iterators, and remaining sized signed array
+unsized UINT sources for fixed-width signed casts, remaining sized signed bit-register
+cast forms, mixed signed/unsigned expressions with non-native signed widths, other
+narrow signed scalar arithmetic and iterator conversions, and remaining sized signed array
 expression and compound assignment semantics.
 
 The characterization tests in `bra/test/test_qasm2qcx.py` define the working
