@@ -17686,9 +17686,14 @@ class SignedIntegerCastAndLoopWidthTests(unittest.TestCase):
                     program = prefix + f'for int[{expression}] item in {source} {{ }}'
                     if expression == str(width):
                         convert(program)
-                    else:
-                        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'sized signed for-loop'):
+                    elif source == 'a':
+                        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'at least as wide'):
                             convert(program)
+                    elif expression == '1':
+                        with self.assertRaisesRegex(qasm2qcx.InvalidLoopRangeException, 'outside the sized signed'):
+                            convert(program)
+                    else:
+                        convert(program)
         for expression in ('runtime', 'true', str(width + 1)):
             for body in (f'for int[{expression}] item in [0:1] {{ }}',
                          f'for int[{expression}] item in a {{ }}',
@@ -17699,8 +17704,7 @@ class SignedIntegerCastAndLoopWidthTests(unittest.TestCase):
     def test_iterator_shadowing_in_widths(self) -> None:
         prefix = 'OPENQASM 3.0; const int N = 8; int out; '
         # A loop's own type is resolved before that iterator is introduced.
-        with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'sized signed for-loop'):
-            convert(prefix + 'for int[N] N in [0:1] { out = N; }')
+        convert(prefix + 'for int[N] N in [0:1] { out = N; }')
         for body in ('for int N in [0:1] { out = int[N](1); }',
                      'for int N in [1:0] { out = int[N](1); }',
                      'for int N in [1:0] { for int[N] i in [0:1] { } }'):
