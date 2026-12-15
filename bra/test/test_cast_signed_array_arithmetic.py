@@ -6,6 +6,22 @@ from test_qasm2qcx import convert, qasm2qcx
 
 
 class CastSignedArrayArithmeticTests(unittest.TestCase):
+    def test_invalid_inner_cast_releases_temporaries(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[int[8],1] a={1}; '
+            'int i=0; int x=int[8](a[i]+int[8]("1111"));')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_cast_width_validation_and_captured_array_width(self):
+        convert('OPENQASM 3; const int N=8; array[int[N],1] a={1}; int x=0; '
+                'for int N in [1:0] {x=int[8](a[0]+1);}')
+        for body in ('x=int[N](a[0]+1);', 'x=int[ZERO](a[0]+1);'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3; const int ZERO=0; array[int[8],1] a={1}; int x=0; '
+                        'for int N in [1:0] {' + body + '}')
+
     def test_supported_contexts_release_temporaries(self):
         prefix = 'array[int[8],2] a={127,-1}; int i=0; int[8] x=0; '
         for body in ('x=int[8](a[i]+1);', 'x=int[8](int[8](a[i]+1));',
