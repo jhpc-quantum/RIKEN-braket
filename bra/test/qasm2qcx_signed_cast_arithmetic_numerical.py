@@ -27,6 +27,21 @@ def main():
                   (), [], diagnostic='assertion failed in ASSERT')
     check_program(bra, 'array[int[8],1] a={1}; int i=2; int r=7; '
                   'if(false) {r=int[8](a[i])+1;}', ('R1',), ['7'])
+    check_program(bra, '''array[int[8],2] a={127,-2}; int i=0; int j=1;
+        a[i]=int[8](a[i])+int[8](a[j]); a[j]+=int[8](a[i]);
+        int[8] s=127; s+=int[8](s); int nested=2*(int[8](s)+1);''',
+                  ('A1:0', 'A1:1', 'S1', 'NESTED63'), ['125', '123', '-2', '-2'])
+    check_program(bra, '''float bad=1e100; int r=7;
+        if(false) {r=int[8](bad)+1;}
+        bool a=false && (int[8](bad)+1>0);
+        bool b=true || (int[8](bad)+1>0);''', ('R1', 'A1', 'B1'), ['7', '0', '1'])
+    prefix = 'array[int[8],1] a={1}; int i=2; float bad=1e100; '
+    for left, right, diagnostic in (
+            ('int[8](bad)', 'int[8](a[i])', 'REAL to INT conversion out of range'),
+            ('int[8](a[i])', 'int[8](bad)', 'assertion failed in ASSERT')):
+        check_program(bra, prefix + f'int r={left}+{right};', (), [], diagnostic=diagnostic)
+    check_program(bra, 'int z=0; int r=int[8](1)/int[8](z);',
+                  (), [], diagnostic='integer division by zero')
     print('Signed cast arithmetic numerical checks passed')
 
 

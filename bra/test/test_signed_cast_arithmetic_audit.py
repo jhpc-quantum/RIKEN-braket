@@ -6,6 +6,21 @@ from test_qasm2qcx import convert, qasm2qcx
 
 
 class SignedCastArithmeticBaselineTests(unittest.TestCase):
+    def test_cast_arithmetic_releases_all_temporaries(self):
+        source = '''OPENQASM 3; bit[8] b="11111111"; array[int[8],2] a={-1,2};
+            int i=0; int[8] x=int[8](b)+int[8](a[i]);
+            a[i]+=int[8](x)*int[8](a[i]);'''
+        program = qasm2qcx.openqasm3.parse(source)
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_unknown_names_and_invalid_widths_rejected_in_empty_loop(self):
+        for expression in ('int[8](missing)+1', 'int[ZERO](1)+1', 'int[8]("1111")+1'):
+            with self.subTest(expression=expression), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3; const int ZERO=0; int r=0; '
+                        'for int i in [1:0] { r=' + expression + '; }')
+
     def test_sized_casts_in_signed_arithmetic(self):
         programs = (
             'int x=int[8](128)+1;',
