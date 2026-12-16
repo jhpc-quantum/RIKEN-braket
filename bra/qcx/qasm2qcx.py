@@ -7500,7 +7500,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
                         and isinstance(child, ast.ClassicalAssignment) and isinstance(target, ast.Identifier)):
                     raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
-                value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
+                value_type, runtime_value = self.__loop_expression_info(child.rvalue, iterators)
                 if binding.value_type == ValueType.UINT:
                     if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%=', '**=',
                                              '&=', '|=', '^=', '<<=', '>>='):
@@ -7513,6 +7513,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         result_type, _ = self.__loop_expression_info(expression, iterators)
                         if result_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
                             raise NoImplicitCastException
+                elif binding.value_type == ValueType.FLOAT:
+                    if child.op.name != '=':
+                        raise UnsupportedOpenQASMError('mutable float iterator assignment operator')
+                    if (value_type not in (ValueType.INT, ValueType.UINT, ValueType.FLOAT, ValueType.BOOL)
+                            and not (value_type == ValueType.BIT and not runtime_value)):
+                        raise NoImplicitCastException
                 else:
                     if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%='):
                         raise UnsupportedOpenQASMError('mutable iterator assignment operator')
@@ -7672,7 +7678,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 signed_type = self.__signed_integer_type(child.type, iterators) if isinstance(child.type, ast.IntType) else None
                 binding = _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', value_type, uint_type, angle_type,
                                                   signed_type if signed_type and signed_type.is_sized else None,
-                                                  self.__has_mutable_integer_iterator(child))
+                                                  self.__has_mutable_numeric_iterator(child))
                 nested_runtime_ints = runtime_ints - {child.identifier.name}
                 if runtime and value_type == ValueType.INT:
                     nested_runtime_ints.add(child.identifier.name)
@@ -8040,8 +8046,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 return True
         return False
 
-    def __has_mutable_integer_iterator(self, statement: ast.ForInLoop) -> bool:
-        if not isinstance(statement.type, (ast.IntType, ast.UintType)):
+    def __has_mutable_numeric_iterator(self, statement: ast.ForInLoop) -> bool:
+        if not isinstance(statement.type, (ast.IntType, ast.UintType, ast.FloatType)):
             return False
         name = statement.identifier.name
         def writes(statements: list[ast.Statement]) -> bool:
@@ -8094,7 +8100,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__visit_runtime_for(statement, step)
             return
         values = self.__loop_values(statement)
-        mutable = self.__has_mutable_integer_iterator(statement)
+        mutable = self.__has_mutable_numeric_iterator(statement)
         metadata = signed_iterator if narrow_iterator else None
         validation_value = (_RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata, mutable=True)
                             if mutable else
@@ -9166,7 +9172,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         angle_type = self.__angle_type(statement.type) if value_type == ValueType.ANGLE else None
         signed = self.__signed_integer_type(statement.type) if value_type == ValueType.INT else None
         signed = signed if signed and signed.is_sized and signed.width < ctypes.sizeof(ctypes.c_int) * 8 else None
-        mutable = self.__has_mutable_integer_iterator(statement)
+        mutable = self.__has_mutable_numeric_iterator(statement)
         binding = _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{self.__loop_index}_ITERATOR', value_type, uint_type,
                                           angle_type, signed, mutable)
         with self.__iterator_binding(statement.identifier.name, binding):
@@ -9300,7 +9306,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         signed = self.__signed_integer_type(statement.type)
         narrow = signed.is_sized and signed.width < ctypes.sizeof(ctypes.c_int) * 8
         metadata = signed if narrow else None
-        mutable = self.__has_mutable_integer_iterator(statement)
+        mutable = self.__has_mutable_numeric_iterator(statement)
         with self.__iterator_binding(statement.identifier.name,
                                      _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata,
                                                              mutable=mutable)):
@@ -9364,7 +9370,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         signed = self.__signed_integer_type(statement.type)
         narrow = signed.is_sized and signed.width < ctypes.sizeof(ctypes.c_int) * 8
         metadata = signed if narrow else None
-        mutable = self.__has_mutable_integer_iterator(statement)
+        mutable = self.__has_mutable_numeric_iterator(statement)
         with self.__iterator_binding(statement.identifier.name,
                                      _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata,
                                                              mutable=mutable)):
@@ -15147,6 +15153,18 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             name = statement.lvalue.name
             binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
             if isinstance(binding, _RuntimeIteratorBinding) and binding.mutable:
+                if binding.value_type == ValueType.FLOAT:
+                    if statement.op.name != '=':
+                        raise UnsupportedOpenQASMError('mutable float iterator assignment operator')
+                    value, value_type, value_kind = self.__condition_operand(statement.rvalue)
+                    try:
+                        self.__emit_assignment(binding.storage, ':=', ValueType.FLOAT,
+                                               value, value_type, value_kind)
+                    except Exception:
+                        if value_kind == ValueKind.TEMPORARY:
+                            self.__release_temporary_variable(str(value))
+                        raise
+                    return
                 if binding.value_type == ValueType.UINT:
                     if statement.op.name not in ('=', '+=', '-=', '*=', '/=', '%=', '**=',
                                                  '&=', '|=', '^=', '<<=', '>>='):

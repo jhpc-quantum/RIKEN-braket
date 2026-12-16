@@ -31099,9 +31099,8 @@ class FloatArrayLoopValidationTests(unittest.TestCase):
                 convert('OPENQASM 3; array[float, 2] values; float scalar; '
                     f'for int outer in [1:0] {{ for float value in {source} {{}} }}')
 
-    def test_float_iterator_is_read_only_even_in_empty_enclosing_loop(self) -> None:
-        for body in ('value = 1;', 'value += 1;', 'value[0] = 1;',
-                     'while (false) { value = 1; }', 'value = measure q;'):
+    def test_invalid_float_iterator_writes_in_empty_enclosing_loop(self) -> None:
+        for body in ('value += 1;', 'value[0] = 1;', 'value = measure q;'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3; qubit q; array[float, 2] values; '
                     f'for int outer in [1:0] {{ for float value in values {{ {body} }} }}')
@@ -31299,8 +31298,8 @@ class FloatArrayLoopIntegrationTests(unittest.TestCase):
             'for float position in positions { values[int(position)] += 0.25; '
             'total += values[int(position)]; }')
 
-    def test_read_only_iterator_and_integer_operator_rejections(self) -> None:
-        for body in ('value = 0;', 'value += 1;', 'if (false) { value = 1; }',
+    def test_unsupported_iterator_and_integer_operator_rejections(self) -> None:
+        for body in ('value += 1;',
                      'total = value % 2;', 'total = value ** 2;', 'if (value) {}',
                      'total = values[value];', 'for int n in [0:value] {}'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -31324,7 +31323,7 @@ class FloatArrayLoopIntegrationTests(unittest.TestCase):
                 self.assertEqual(converter._QASM2QCXConverter__loop_contexts, [])
 
     def test_cli_rejection_does_not_print_partial_output(self) -> None:
-        source = 'OPENQASM 3; array[float, 2] values; for float value in values { value = 0; }'
+        source = 'OPENQASM 3; qubit q; array[float, 2] values; for float value in values { value = measure q; }'
         with patch('builtins.open', mock_open(read_data=source)), patch('builtins.print') as output:
             with self.assertRaisesRegex(SystemExit, 'assignment to a for-loop iterator'):
                 qasm2qcx.main(['float-loop.qasm'])

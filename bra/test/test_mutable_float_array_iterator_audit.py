@@ -26,10 +26,10 @@ class MutableFloatArrayIteratorAuditTests(unittest.TestCase):
                 with self.subTest(source=source, iterator=iterator):
                     convert(prefix + f'for {iterator} value in {source} {{total+=value;}}')
 
-    def test_iterator_writes_currently_rejected(self):
+    def test_iterator_compound_writes_currently_rejected(self):
         prefix = 'OPENQASM 3; array[float,3] values={1.0,2.0,3.0}; int first=0; '
         for source in ('values', 'values[0:1]', 'values[first:1]'):
-            for body in ('value=1.0;', 'value+=1.0;', 'if(false) {value=1.0;}'):
+            for body in ('value+=1.0;', 'if(false) {value+=1.0;}'):
                 with self.subTest(source=source, body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert(prefix + f'for float value in {source} {{{body}}}')
 
