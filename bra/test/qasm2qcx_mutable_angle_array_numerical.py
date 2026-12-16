@@ -40,6 +40,10 @@ def main():
         ('TOTAL31', 'A1:0', 'A1:1'), ['96', '1', '2'])
     check_program(bra, '''array[angle[4],1] a={0.0}; angle[8] wide=angle[8]("10100101"); angle[4] total=0.0;
         for angle[4] value in a {value=wide; total+=value;}''', ('TOTAL31',), ['10'])
+    native_width = qasm2qcx.QASM2QCXConverter.QCX_UINT_WIDTH
+    check_program(bra, '''array[angle[4],1] a={angle[4]("0001")}; angle total=0.0;
+        for angle value in a {value=angle[4]("0011"); total=value;}''',
+        ('TOTAL31', 'A1:0'), [str(3 << (native_width - 4)), '1'])
     check_program(bra, '''array[angle[4],3] a={angle[4]("0001"),angle[4]("0010"),angle[4]("0011")};
         int first=1; angle[4] total=0.0;
         for angle[4] value in a[first:2] {total+=value; value=angle[4]("0101"); total+=value;}''',
