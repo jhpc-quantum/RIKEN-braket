@@ -7530,6 +7530,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         raise UnsupportedOpenQASMError('mutable Boolean iterator assignment operator')
                     self.__validate_loop_bool_initializer(child.rvalue, value_type, runtime_value,
                                                           iterators, runtime_ints)
+                elif binding.value_type == ValueType.ANGLE:
+                    if child.op.name != '=':
+                        raise UnsupportedOpenQASMError('mutable angle iterator assignment operator')
+                    if value_type not in (ValueType.FLOAT, ValueType.ANGLE):
+                        raise UnsupportedOpenQASMError('angle conversion requires float or angle input')
                 else:
                     if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%='):
                         raise UnsupportedOpenQASMError('mutable iterator assignment operator')
@@ -8058,7 +8063,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         return False
 
     def __has_mutable_scalar_iterator(self, statement: ast.ForInLoop) -> bool:
-        if not isinstance(statement.type, (ast.IntType, ast.UintType, ast.FloatType, ast.ComplexType, ast.BoolType)):
+        if not isinstance(statement.type, (ast.IntType, ast.UintType, ast.FloatType, ast.ComplexType,
+                                           ast.BoolType, ast.AngleType)):
             return False
         name = statement.identifier.name
         def writes(statements: list[ast.Statement]) -> bool:
@@ -15164,6 +15170,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             name = statement.lvalue.name
             binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
             if isinstance(binding, _RuntimeIteratorBinding) and binding.mutable:
+                if binding.value_type == ValueType.ANGLE:
+                    if statement.op.name != '=':
+                        raise UnsupportedOpenQASMError('mutable angle iterator assignment operator')
+                    self.__emit_angle_copy(binding.storage, binding.angle_type, statement.rvalue)
+                    return
                 if binding.value_type == ValueType.BOOL:
                     if statement.op.name != '=':
                         raise UnsupportedOpenQASMError('mutable Boolean iterator assignment operator')
