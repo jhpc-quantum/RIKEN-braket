@@ -28596,14 +28596,14 @@ class AngleArrayLoopValidationTests(unittest.TestCase):
             self.assertEqual(converter._QASM2QCXConverter__angle_operand_info(qasm2qcx.ast.Identifier('fresh')),
                              (qasm2qcx.ValueType.ANGLE, qasm2qcx._AngleType(4, True), True))
 
-    def test_empty_enclosing_loop_validates_angle_expressions_and_readonly_iterator(self):
+    def test_empty_enclosing_loop_validates_angle_expressions_and_unsupported_writes(self):
         prefix = 'include "stdgates.inc"; qubit q; angle[4] result; float f; int count; bit[4] bits; array[angle[4], 2] phases; '
         body = ('result = phase + phase; result = ~phase; result = phase << 1; '
                 'f = sin(phase); count = popcount(phase); bits = bit[4](phase); '
                 'if (phase == result) { p(phase) q; }')
         converter = self.converter(prefix + 'for int outer in [1:0] { for angle[4] phase in phases {' + body + '}}')
         self.assertFalse(any(line.startswith('@QASM2QCX_LOOP') for line in converter))
-        for body in ('phase = result;', 'phase += result;', 'phase <<= 1;', 'phase = measure q;',
+        for body in ('phase += result;', 'phase <<= 1;', 'phase = measure q;',
                      'result = phase + 1;', 'f = phase;', 'count = phase[0];'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(prefix + 'for int outer in [1:0] { for angle[4] phase in phases {' + body + '}}')
@@ -28759,7 +28759,7 @@ class AngleArrayLoopIntegrationTests(unittest.TestCase):
     def test_forbidden_iterator_uses_are_rejected_in_skipped_bodies(self):
         prefix = ('include "stdgates.inc"; qubit q; array[angle[4], 2] phases; '
                   'angle[4] result; uint number; bool flag; bit[4] bits; ')
-        bodies = ('value = result;', 'value += result;', 'value <<= 1;', 'value = measure q;',
+        bodies = ('value += result;', 'value <<= 1;', 'value = measure q;',
                   'if (value) {}', 'while (value) {}', 'number = uint(value);',
                   'result = value * value;', 'result = value + uint[4](1);',
                   'bits = bit[3](value);', 'number = value[0];',
@@ -28783,9 +28783,9 @@ class AngleArrayLoopIntegrationTests(unittest.TestCase):
                                'for angle[4] value in phases {} }')
 
     def test_cli_rejection_does_not_print_partial_output(self):
-        source = 'OPENQASM 3; array[angle[4], 2] phases; for angle[4] value in phases { value = pi; }'
+        source = 'OPENQASM 3; qubit q; array[angle[4], 2] phases; for angle[4] value in phases { value = measure q; }'
         with patch('builtins.open', mock_open(read_data=source)), patch('builtins.print') as output:
-            with self.assertRaisesRegex(SystemExit, 'assignment to a for-loop iterator'):
+            with self.assertRaisesRegex(SystemExit, 'measurement target'):
                 qasm2qcx.main(['angle-loop.qasm'])
             output.assert_not_called()
 

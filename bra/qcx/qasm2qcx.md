@@ -1515,7 +1515,7 @@ bits change. The destination array index is evaluated and checked once and
 remains captured throughout RHS evaluation. Explicit RHS accesses evaluate
 their own indices. The complete result is built in private UINT storage before
 one destination write, so overlapping copies use the original source bits.
-Constants and angle iterators remain read-only. Plain and bitwise
+Constants remain read-only, and selected-bit writes to angle iterators remain unsupported. Plain and bitwise
 assignments to even a single-bit target require a register RHS such as `"1"`;
 accepting scalar `bit`, Boolean, or integer values for these RHS operands is
 outside this converter subset. Shift assignments use integer counts instead.
@@ -1693,7 +1693,8 @@ Writable angles and array elements support `=`, `&=`, `|=`, `^=`, `<<=`, and
 all destination positions, a native UINT bitmap rejects duplicate normalized
 positions before evaluating the RHS. For example, if `i == -1` for `angle[4] a`,
 `a[{i, 3}] = "11"` fails when reached. Repeated positions remain valid for reads
-and iteration. Constants and active angle iterators remain read-only.
+and iteration. Constants remain read-only, and writes to selected bits of active
+angle iterators remain unsupported.
 
 Compound assignments snapshot the original selected bits before RHS evaluation.
 All RHS bits and calculations complete before one destination write; unselected
@@ -9375,7 +9376,7 @@ constant, or iterator, and the outer binding is restored afterward. Bounds and
 set elements are evaluated before binding the new iterator, so a shadowing
 inner loop can use the outer value in its bounds or elements. These rules follow
 [OpenQASM scoping](https://openqasm.com/versions/3.0/language/scope.html).
-Signed integer iterators and UINT, float, Boolean, and complex array iterators support the
+Signed integer iterators and UINT, float, Boolean, complex, and angle array iterators support the
 assignments described below. Measurements into iterators and assignment to
 other iterator types remain unsupported.
 Supported array and bit-register iteration are described below.
@@ -9903,7 +9904,7 @@ source element more than once. Selection order is preserved. Existing
 array-iterator type and width rules, including UINT and angle widening, apply.
 
 Each visit reads the current source element and copies it into the scoped
-iterator. Supported signed, UINT, float, Boolean, and complex iterator assignments do not change
+iterator. Supported signed, UINT, float, Boolean, complex, and angle iterator assignments do not change
 the source array; other iterator types remain read-only. Changes to future or
 repeated source positions affect later visits. This is the converter's chosen
 interpretation: the OpenQASM slice and
@@ -10354,12 +10355,28 @@ for angle[8] phase in phases {
 ```
 
 Nested supported range, set, array, bit-register, and `while` loops are accepted.
-`break` exits the nearest loop; `continue` advances to its next iteration. Assignments
-and measurements into active angle iterators are rejected, including in skipped
-bodies. Read-only angle iterators are a converter
-restriction: OpenQASM permits modifying the local loop variable without changing
-the source element. Source visibility, types, widths, index syntax, and read-only
-bindings are validated even in empty enclosing loops; skipped paths do not
+`break` exits the nearest loop; `continue` advances to its next iteration. Whole-array
+loops and supported static and runtime slice loops accept plain `=` assignment to
+the angle iterator, including inside supported branches and nested loops. The
+assignment changes only the copied iterator value; later iterations read their own
+source elements. It follows the scalar angle conversion rules: a floating-point
+source is interpreted in radians, and an angle source is resized to the iterator's
+width. This assignment conversion may narrow a wider angle even though iteration
+itself requires an iterator at least as wide as the source array element.
+
+```qasm
+array[angle[4], 2] phases = {angle[4]("0001"), angle[4]("0010")};
+angle[8] total = 0.0;
+for angle[8] phase in phases {
+    phase = angle[4]("0011"); // The iterator stores "00110000".
+    total += phase;
+}
+// total has stored bits "01100000"; phases is unchanged.
+```
+
+Compound assignments, writes to selected iterator bits, and measurements into
+angle iterators remain unsupported. Source visibility, types, widths, index
+syntax, and assignments are validated even in empty enclosing loops; skipped paths do not
 execute runtime arithmetic, index checks, or operand domain checks.
 
 The body is generated once using existing QCX instructions, with a private INT
@@ -11376,7 +11393,7 @@ Integration cases include trigonometric functions, dependent integer loops,
 mixed iterator types, reached/skipped errors, phase gates, modifiers, and fusion.
 The complete angle-array-loop example above is executed normally and with fusion.
 Unit tests additionally cover width/type restrictions, source visibility,
-read-only iterators in skipped bodies, expansion budgets, CLI failure output,
+iterator validation in skipped bodies, expansion budgets, CLI failure output,
 and cleanup. Run with `--bra /path/to/bra`, including a UBSan build.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
