@@ -1,6 +1,7 @@
 """Plain assignment to Boolean array loop iterators (#834)."""
 
 import unittest
+from unittest.mock import patch
 
 from test_qasm2qcx import convert, qasm2qcx
 
@@ -44,6 +45,34 @@ class MutableBoolArrayIteratorTests(unittest.TestCase):
         for expression in ('false && bool(missing)', 'true || bool(missing)'):
             with self.subTest(expression=expression), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + f'for bool value in a {{value={expression};}}')
+
+    def test_nested_control_and_shadowed_iterators(self):
+        bodies = ('if(value) {value=false;} else {value=true;}',
+                  'while(value) {value=false;}',
+                  'for int j in [0:1] {value=!value;}',
+                  'for bool value in a {value=!value;} value=false;',
+                  '{value=!value;}',
+                  'switch (int(value)) {case 0 {value=true;} default {value=false;}}')
+        for source in ('a', 'a[0:1]', 'a[first:1]'):
+            for body in bodies:
+                with self.subTest(source=source, body=body):
+                    convert('OPENQASM 3.1; array[bool,2] a={true,false}; int first=0; '
+                            f'for bool value in {source} {{{body}}}')
+
+    def test_failed_emission_preserves_caller_storage(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[bool,2] a={true,false};')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        caller = converter._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        loop = qasm2qcx.openqasm3.parse(
+            'OPENQASM 3; for bool value in a {value=!value;}').statements[0]
+        with patch.object(converter, '_QASM2QCXConverter__emit_assignment',
+                          side_effect=RuntimeError('assignment emission failed')):
+            with self.assertRaisesRegex(RuntimeError, 'assignment emission failed'):
+                converter.visit(loop)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {caller})
+        self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
+        self.assertEqual(converter._QASM2QCXConverter__loop_contexts, [])
 
     def test_failed_body_restores_caller_storage_and_bindings(self):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[bool,2] a={true,false};')

@@ -28,6 +28,20 @@ def main():
     check_program(bra, '''array[bool,2] a={true,false}; int zero=0; int count=0;
         for bool value in a {value=false && bool(1/zero); count+=int(value);
             value=true || bool(1/zero); count+=int(value);}''', ('COUNT31',), ['2'])
+    check_program(bra, '''array[bool,2] a={true,false}; int count=0;
+        for bool value in a {
+            for bool value in a {value=!value; count+=int(value);}
+            count+=int(value);
+        }''', ('COUNT31', 'A1:0', 'A1:1'), ['3', '1', '0'])
+    check_program(bra, '''array[bool,3] a={true,false,true}; int count=0;
+        for bool value in a {value=!value; if(value) {continue;} count+=1;}''',
+        ('COUNT31', 'A1:0', 'A1:1', 'A1:2'), ['2', '1', '0', '1'])
+    check_program(bra, '''array[bool,2] a={true,false}; int count=0;
+        for bool value in a {value=!value; if(!value) {break;} count+=1;}''',
+        ('COUNT31', 'A1:0', 'A1:1'), ['0', '1', '0'])
+    check_program(bra, '''array[bool,3] a={true,false,true}; int count=0;
+        for bool value in a {while(value) {value=false; count+=1;}}''',
+        ('COUNT31', 'A1:0', 'A1:1', 'A1:2'), ['2', '1', '0', '1'])
     print('Mutable Boolean array iterator numerical checks passed')
 
 
