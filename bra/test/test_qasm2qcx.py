@@ -30703,9 +30703,8 @@ class ComplexArrayLoopTests(unittest.TestCase):
         self.assertEqual(converter._QASM2QCXConverter__loop_expression_info(
             expression, {'z': qasm2qcx.ValueType.COMPLEX}), (qasm2qcx.ValueType.COMPLEX, True))
 
-    def test_readonly_iterators_rejected_including_empty_outer_loops(self) -> None:
-        for body in ('z = 1;', 'z += 1;', 'z[0] = 1;', 'z = measure q;',
-                     'if (false) { z = 1; }', 'while (false) { z = 1; }'):
+    def test_unsupported_iterator_writes_rejected_including_empty_outer_loops(self) -> None:
+        for body in ('z += 1;', 'z[0] = 1;', 'z = measure q;'):
             for wrapper in ('{}', 'for int outer in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert('OPENQASM 3; qubit q; array[complex, 2] a; '

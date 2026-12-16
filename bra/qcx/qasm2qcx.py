@@ -7519,6 +7519,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     if (value_type not in (ValueType.INT, ValueType.UINT, ValueType.FLOAT, ValueType.BOOL)
                             and not (value_type == ValueType.BIT and not runtime_value)):
                         raise NoImplicitCastException
+                elif binding.value_type == ValueType.COMPLEX:
+                    if child.op.name != '=':
+                        raise UnsupportedOpenQASMError('mutable complex iterator assignment operator')
+                    if value_type not in (ValueType.INT, ValueType.UINT, ValueType.FLOAT,
+                                          ValueType.COMPLEX, ValueType.BOOL, ValueType.BIT):
+                        raise NoImplicitCastException
                 else:
                     if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%='):
                         raise UnsupportedOpenQASMError('mutable iterator assignment operator')
@@ -8047,7 +8053,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         return False
 
     def __has_mutable_numeric_iterator(self, statement: ast.ForInLoop) -> bool:
-        if not isinstance(statement.type, (ast.IntType, ast.UintType, ast.FloatType)):
+        if not isinstance(statement.type, (ast.IntType, ast.UintType, ast.FloatType, ast.ComplexType)):
             return False
         name = statement.identifier.name
         def writes(statements: list[ast.Statement]) -> bool:
@@ -15153,6 +15159,18 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             name = statement.lvalue.name
             binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
             if isinstance(binding, _RuntimeIteratorBinding) and binding.mutable:
+                if binding.value_type == ValueType.COMPLEX:
+                    if statement.op.name != '=':
+                        raise UnsupportedOpenQASMError('mutable complex iterator assignment operator')
+                    value, value_type, value_kind = self.__condition_operand(statement.rvalue)
+                    try:
+                        self.__emit_assignment(binding.storage, ':=', ValueType.COMPLEX,
+                                               value, value_type, value_kind)
+                    except Exception:
+                        if value_kind == ValueKind.TEMPORARY:
+                            self.__release_temporary_variable(str(value))
+                        raise
+                    return
                 if binding.value_type == ValueType.FLOAT:
                     if statement.op.name not in ('=', '+=', '-=', '*=', '/='):
                         raise UnsupportedOpenQASMError('mutable float iterator assignment operator')
