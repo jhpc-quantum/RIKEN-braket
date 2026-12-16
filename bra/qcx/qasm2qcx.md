@@ -9375,9 +9375,9 @@ constant, or iterator, and the outer binding is restored afterward. Bounds and
 set elements are evaluated before binding the new iterator, so a shadowing
 inner loop can use the outer value in its bounds or elements. These rules follow
 [OpenQASM scoping](https://openqasm.com/versions/3.0/language/scope.html).
-Signed integer iterators and UINT array iterators support the assignments
-described below. Measurements into iterators and assignment to other iterator
-types remain unsupported.
+Signed integer iterators and UINT and float array iterators support the
+assignments described below. Measurements into iterators and assignment to
+other iterator types remain unsupported.
 Supported array and bit-register iteration are described below.
 Runtime `while` loops may also appear inside a `for` body, as described below.
 
@@ -9903,9 +9903,10 @@ source element more than once. Selection order is preserved. Existing
 array-iterator type and width rules, including UINT and angle widening, apply.
 
 Each visit reads the current source element and copies it into the scoped
-iterator. Supported signed and UINT iterator assignments do not change the source
-array; other iterator types remain read-only. Changes to future or repeated source positions affect later
-visits. This is the converter's chosen interpretation: the OpenQASM slice and
+iterator. Supported signed, UINT, and float iterator assignments do not change
+the source array; other iterator types remain read-only. Changes to future or
+repeated source positions affect later visits. This is the converter's chosen
+interpretation: the OpenQASM slice and
 loop sections do not explicitly settle whether a slice iterable is snapshotted.
 An empty static range performs no iterations, while the body is still checked;
 the specification's empty-array-slice treatment is not explicit here. Static
@@ -10099,10 +10100,27 @@ Writes to future elements affect their later visits; writes to the current
 element do not change its copied iterator value. Reentering the loop starts
 at index zero and reads the array's then-current contents.
 
-The iterator is scoped and read-only. It can shadow a variable, constant, source
+The iterator is scoped and mutable. It can shadow a variable, constant, source
 array, or outer iterator, whose binding is restored afterward. The source is
 resolved before binding the iterator, so `for float values in values` is accepted.
-Assignments and measurements into active iterators are rejected. Arithmetic,
+Assignments to the iterator use the existing scalar-float conversion and
+native-`REAL` precision rules. Whole-array loops and supported static and runtime
+slice loops accept `=`, `+=`, `-=`, `*=`, and `/=`, including in supported
+branches and nested loops. The assignment changes only the local copy; the next
+iteration reads its own source element. Float `**=` and `%=` and measurements into
+iterators remain unsupported.
+
+```qasm
+array[float, 2] values = {0.5, 1.0};
+float total = 0.0;
+for float value in values {
+    value += 0.5;
+    total += value;
+}
+// total is 2.5, and values still contains 0.5 and 1.0.
+```
+
+Arithmetic,
 negation, comparisons, casts, gate parameters, and `gphase` arguments use the
 same rules as scalar floats. Direct floating-point conditions require a
 comparison or an explicit `bool(...)` cast. Integer indices, range bounds,
@@ -10125,7 +10143,7 @@ enclosing expanded loops retain their existing accounting.
 Computations stay on their original execution paths, while temporary
 declarations may move before control flow. Skipped bodies and short-circuit
 operands skip their runtime arithmetic and access checks. Iterator types,
-conditions, read-only bindings, and supported syntax are validated even inside
+conditions, assignments, and supported syntax are validated even inside
 empty enclosing loops. Failed loop lowering releases loop-owned temporaries without releasing
 storage reserved by enclosing callers.
 
@@ -12608,7 +12626,7 @@ position-based transfers against Python reference loops, repeated entry after
 `break`, nested typed shadowing, and mixed loop nesting. It also covers casts,
 comparisons, gate parameters, source-angle preservation, skipped runtime
 checks, and executed access/division errors. Unit tests additionally verify
-matching iterator types, read-only bindings, empty enclosing loops, temporary
+matching iterator types, scoped bindings, empty enclosing loops, temporary
 hoisting, cleanup after failed body lowering, and CLI rejection without partial
 output.
 

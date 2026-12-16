@@ -34,6 +34,11 @@ def main():
     check_program(bra, '''int[8] value=7; array[float,2] a={0.5,1}; float total=0;
         for float value in a {value+=value; value*=value; total+=value;}''',
         ('TOTAL31', 'VALUE31', 'A1:0', 'A1:1'), ['5', '7', '0.5', '1'])
+    check_program(bra, '''array[float,2] a={0.5,1}; float total=0;
+        for float value in a {
+            for float value in a {value=2.5; total+=value;}
+            total+=value;
+        }''', ('TOTAL31', 'A1:0', 'A1:1'), ['11.5', '0.5', '1'])
     print('Mutable float array iterator numerical checks passed')
 
 
