@@ -30,10 +30,18 @@ class MutableComplexArrayIteratorTests(unittest.TestCase):
                 'for complex value in a {value=3.0im;} value=2.0im;} value=1;')
 
     def test_invalid_assignments_rejected_even_in_empty_outer_loop(self):
-        for body in ('value=missing;', 'value+=1.0im;', 'value=measure q;', 'value=phase;'):
+        for body in ('value=missing;', 'value**=2.0;', 'value%=2.0;', 'value+=phase;',
+                     'value=measure q;', 'value=phase;'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3; qubit q; angle[4] phase; array[complex,2] a; '
                         'for int i in [1:0] {for complex value in a {' + body + '}}')
+
+    def test_compound_operators_on_all_array_paths(self):
+        prefix = 'OPENQASM 3; array[complex,3] a={1.0im,2.0im,3.0im}; int first=0; '
+        for source in ('a', 'a[0:1]', 'a[first:1]'):
+            for op in ('+=', '-=', '*=', '/='):
+                with self.subTest(source=source, op=op):
+                    convert(prefix + f'for complex value in {source} {{value {op} (1.0+1.0im);}}')
 
     def test_failed_body_restores_caller_storage_and_bindings(self):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[complex,2] a={1.0im,2.0im};')
