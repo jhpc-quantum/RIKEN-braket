@@ -36,10 +36,10 @@ class MutableBoolArrayIteratorAuditTests(unittest.TestCase):
             with self.subTest(source=source):
                 convert(prefix + f'for bool value in {source} {{if(value) {{count+=1;}}}}')
 
-    def test_iterator_writes_currently_rejected(self):
+    def test_iterator_compound_writes_remain_rejected(self):
         prefix = 'OPENQASM 3; array[bool,3] values={true,false,true}; int first=0; '
         for source in ('values', 'values[0:1]', 'values[first:1]'):
-            for body in ('value=false;', 'value=!value;', 'if(false) {value=true;}'):
+            for body in ('value+=1;', 'if(false) {value^=1;}'):
                 with self.subTest(source=source, body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert(prefix + f'for bool value in {source} {{{body}}}')
 

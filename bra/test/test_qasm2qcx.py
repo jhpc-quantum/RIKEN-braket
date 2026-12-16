@@ -3853,7 +3853,7 @@ class ConstantScalarBitControlFlowTests(unittest.TestCase):
                     with self.assertRaises(qasm2qcx.NoVariableNameException):
                         self.converter('qubit q; ' + wrapper.format(operation) + 'const bit FLAG = true;')
 
-    def test_iterators_shadow_constants_but_remain_read_only(self):
+    def test_iterators_shadow_constants_with_type_specific_writes(self):
         sources = ('for int FLAG in [0:1] { out += FLAG; }',
                    'int stop = 1; for int FLAG in [0:stop] { out += FLAG; }',
                    'int value = 1; for int FLAG in {0, value} { out += FLAG; }',
@@ -3870,6 +3870,10 @@ class ConstantScalarBitControlFlowTests(unittest.TestCase):
                      'for bit FLAG in flags', 'for bool FLAG in bools'):
             for operation in ('FLAG = false;', 'FLAG = measure q;'):
                 with self.subTest(loop=loop, operation=operation):
+                    if loop == 'for bool FLAG in bools' and operation == 'FLAG = false;':
+                        self.converter(self.prefix + 'bit[2] flags; array[bool, 2] bools; '
+                                       + loop + ' { ' + operation + ' }')
+                        continue
                     with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'iterator'):
                         self.converter(self.prefix + 'bit[2] flags; array[bool, 2] bools; '
                                        + loop + ' { ' + operation + ' }')
@@ -28342,9 +28346,8 @@ class BooleanArrayLoopTests(unittest.TestCase):
             'for uint[4] flag in values { count += int(flag); } '
             'for bit flag in bits { ready = flag; } ready = flag; }')
 
-    def test_read_only_boolean_iterators_rejected_even_in_empty_outer_loop(self) -> None:
-        for body in ('flag = true;', 'flag += 1;', 'flag[0] = false;', 'flag = measure q;',
-                     'if (false) { flag = true; }', 'while (false) { flag = false; }'):
+    def test_unsupported_boolean_iterator_writes_rejected_even_in_empty_outer_loop(self) -> None:
+        for body in ('flag += 1;', 'flag[0] = false;', 'flag = measure q;'):
             for wrapper in ('{}', 'for int outer in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert('OPENQASM 3; qubit q; array[bool, 2] flags; '
