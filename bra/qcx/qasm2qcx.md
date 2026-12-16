@@ -9375,7 +9375,7 @@ constant, or iterator, and the outer binding is restored afterward. Bounds and
 set elements are evaluated before binding the new iterator, so a shadowing
 inner loop can use the outer value in its bounds or elements. These rules follow
 [OpenQASM scoping](https://openqasm.com/versions/3.0/language/scope.html).
-Signed integer iterators and UINT and float array iterators support the
+Signed integer iterators and UINT, float, and complex array iterators support the
 assignments described below. Measurements into iterators and assignment to
 other iterator types remain unsupported.
 Supported array and bit-register iteration are described below.
@@ -9903,7 +9903,7 @@ source element more than once. Selection order is preserved. Existing
 array-iterator type and width rules, including UINT and angle widening, apply.
 
 Each visit reads the current source element and copies it into the scoped
-iterator. Supported signed, UINT, and float iterator assignments do not change
+iterator. Supported signed, UINT, float, and complex iterator assignments do not change
 the source array; other iterator types remain read-only. Changes to future or
 repeated source positions affect later visits. This is the converter's chosen
 interpretation: the OpenQASM slice and
@@ -10223,10 +10223,27 @@ elements affect later visits, while writes to the current element do not change
 its copied iterator value. Reentering the loop starts at element zero and reads
 the array's then-current contents.
 
-The iterator is scoped and read-only. It may shadow a variable, constant, array,
+The iterator is scoped and mutable. It may shadow a variable, constant, array,
 or outer iterator, whose binding is restored afterward. The source is resolved
 before binding the iterator, so `for complex values in values` is accepted.
-Assignments and measurements into active iterators are rejected. Arithmetic,
+Whole-array loops and supported static and runtime slice loops accept `=`,
+`+=`, `-=`, `*=`, and `/=` on the iterator, including inside supported
+branches and nested loops. These use the existing scalar-complex conversion
+and native-storage rules. Assignments change only the local copy; each later
+iteration reads its own source element. Complex `**=` and `%=` and measurement
+into iterators remain unsupported.
+
+```qasm
+array[complex, 2] values = {1 + 1.0im, 2 + 2.0im};
+complex total = 0;
+for complex z in values {
+    z += 1 + 1.0im;
+    total += z;
+}
+// total is 5 + 5im, and values remains {1 + 1im, 2 + 2im}.
+```
+
+Arithmetic,
 negation, casts, and type restrictions follow the complex-element rules above.
 In particular, iterators are not direct conditions or comparison operands;
 `uint(z)` can supply supported integer indices and nested range/set values, and
@@ -10241,7 +10258,7 @@ do not consume constant-loop expansion budgets. Enclosing and nested expanded
 loops retain their existing accounting.
 
 Runtime arithmetic and access checks stay on their execution paths, including
-skipped bodies and short-circuit operands. Iterator types, read-only bindings,
+skipped bodies and short-circuit operands. Iterator types, assignments,
 conditions, and unsupported operators are validated even inside empty enclosing
 loops, without executing skipped arithmetic. Failed lowering releases loop-owned
 temporaries while preserving caller-owned storage. Slices outside supported loops and assignments, multidimensional
@@ -12659,7 +12676,7 @@ mutation, copied iterator values, and loop transfers against Python reference
 loops. It also checks repeated entry after `break`, scoped mixed-type shadowing,
 source-array shadowing, mixed loop nesting, casts, gate parameters, skipped
 checks, and executed failures. Unit tests verify matching complex base types,
-the native precision policy, singleton indexing and endpoint guards, read-only
+the native precision policy, singleton indexing and endpoint guards, scoped
 bindings, empty enclosing loops, hoisted temporary declarations, resolved labels,
 and cleanup preserving caller-owned storage.
 
