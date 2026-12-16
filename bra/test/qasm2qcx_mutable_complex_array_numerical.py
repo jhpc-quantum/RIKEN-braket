@@ -39,6 +39,11 @@ def main():
     check_complex_program(bra, '''array[complex,1] a={1+1.0im}; complex total=0;
         for complex value in a {value+=1; value*=0.5; total+=value;}''',
         ('TOTAL31', 'A1:0'), [1+0.5j, 1+1j])
+    check_complex_program(bra, '''array[complex,2] a={1+1.0im,2+2.0im}; complex total=0;
+        for complex value in a {
+            for complex value in a {value=3+4.0im; total+=value;}
+            total+=value;
+        }''', ('TOTAL31', 'A1:0', 'A1:1'), [15+19j, 1+1j, 2+2j])
     print('Mutable complex array iterator numerical checks passed')
 
 
