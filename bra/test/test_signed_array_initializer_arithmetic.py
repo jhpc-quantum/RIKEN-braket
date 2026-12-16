@@ -23,9 +23,12 @@ class SignedArrayInitializerArithmeticTests(unittest.TestCase):
 
     def test_unsupported_operands_and_static_bounds_remain_rejected(self):
         prefix = 'OPENQASM 3; array[int[8],1] a={1}; uint u=1; '
-        for expression in ('a[0]+u', 'a[0]**2', 'a[1]+1', 'a[true]+1'):
+        for expression in ('a[0]+u', 'a[1]+1', 'a[true]+1'):
             with self.subTest(expression=expression), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + 'array[int[8],1] b={' + expression + '};')
+
+    def test_sized_array_exponentiation_initializer(self):
+        convert('OPENQASM 3; array[int[8],1] a={1}; array[int[8],1] b={a[0]**2};')
 
     def test_initializer_element_count_and_undefined_names_are_checked(self):
         prefix = 'OPENQASM 3; array[int[8],1] a={1}; '

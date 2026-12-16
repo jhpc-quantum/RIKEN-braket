@@ -53,11 +53,10 @@ class SizedSignedForIteratorTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3; ' + source)
 
-    def test_nested_loops_read_only_and_shadowing(self):
+    def test_nested_loops_mutation_and_shadowing(self):
         convert('OPENQASM 3; int i=7; int r=0; for int[8] i in [0:2] '
                 '{for int[8] j in [i:i] {r+=j;}} r+=i;')
-        with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
-            convert('OPENQASM 3; for int[8] i in [0:1] {i=0;}')
+        convert('OPENQASM 3; for int[8] i in [0:1] {i=0;}')
 
     def test_expanded_values_keep_narrow_signed_restrictions(self):
         for body in ('r=i<<1;', 'r=i+u;'):

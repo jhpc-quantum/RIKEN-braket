@@ -1515,7 +1515,7 @@ bits change. The destination array index is evaluated and checked once and
 remains captured throughout RHS evaluation. Explicit RHS accesses evaluate
 their own indices. The complete result is built in private UINT storage before
 one destination write, so overlapping copies use the original source bits.
-Constants and active loop iterators remain read-only. Plain and bitwise
+Constants and angle iterators remain read-only. Plain and bitwise
 assignments to even a single-bit target require a register RHS such as `"1"`;
 accepting scalar `bit`, Boolean, or integer values for these RHS operands is
 outside this converter subset. Shift assignments use integer counts instead.
@@ -4836,7 +4836,7 @@ measurement-controlled execution. Branches and loop transfers can skip their exe
 binary bitwise operators themselves remain eager. Types, names, and widths
 are checked even in skipped branches and empty loop bodies. Register sizes
 remain tied to declaration scope when iterators shadow size constants, and
-active iterators remain read-only.
+active iterators cannot be register-assignment targets.
 
 Register values are supported in `popcount`, `rotl`/`rotr`, register assignments, and the equality
 comparisons described below; they are not bare conditions. Explicit
@@ -5052,7 +5052,7 @@ measurement-controlled execution, and nested expressions. Runtime checks and
 copy loops stay on reached paths. Empty loop bodies validate types, names,
 and index syntax without evaluating count or index values; statically invalid
 indices in converted bodies retain existing conversion-time errors. Active
-iterators remain read-only, and bit-register iteration retains live element
+iterators cannot be shift-assignment targets, and bit-register iteration retains live element
 reads when a shift modifies the iterated register.
 
 Shifts on scalar bits and computed-result indexing remain unsupported. Static
@@ -5120,7 +5120,7 @@ incrementally rather than fully allocated before a bounds failure.
 Supported branches and loops may contain these assignments. Widths, types,
 selection bounds, and repeated destinations are checked on skipped paths and
 in empty loop bodies; runtime shift-count arithmetic and checks stay on reached
-paths. Active iterators remain read-only. Static selections also accept
+paths. Iterators cannot be selection-assignment targets. Static selections also accept
 [a complete runtime range RHS for bitwise compound assignments](#runtime-range-rhs-bitwise-assignments).
 Runtime-range expressions outside the supported scalar consumers,
 [whole-register assignments](#whole-register-assignments-from-runtime-range-expressions),
@@ -5384,7 +5384,8 @@ not explicitly resolve conflicting writes through repeated indices. Unselected
 destination bits are preserved. Active integer loop iterators may supply runtime
 range bounds/steps or set entries, including when they shadow constants or their
 loops are unrolled. Iterator-dependent selections remain runtime selections;
-the iterators themselves remain read-only.
+supported signed iterator assignments are described in
+[Assigning signed integer iterators](#assigning-signed-integer-iterators).
 
 When any destination set entry depends on runtime storage or an enclosing
 iterator, every entry is retained until execution, including constant entries.
@@ -5939,7 +5940,7 @@ bits, RHS bounds, scalar counts, and source bits. Scalar logical short-circuitin
 is preserved. Skipped paths and empty loop bodies validate names, visibility,
 types, known widths, and syntax without evaluating runtime-dependent domains.
 Entirely static destinations retain conversion-time bounds and duplicate checks.
-Constants and active loop iterators remain read-only. Nested array and bit
+Constants remain read-only. Nested array and bit
 accesses within indices retain their own validation rules.
 
 Storage for the original LHS is bounded by the known entry count, or by the smaller of
@@ -6222,7 +6223,7 @@ enclosing loops do not evaluate bounds, steps, or RHS arithmetic, but still
 validate names, integer operand types, RHS widths, and supported syntax without
 inventing iterator values. Bounds are recaptured on each reentry; scoped
 shadowing and live bit-register iteration retain their existing behavior.
-Constant registers and active iterators remain read-only. Entirely static
+Constant registers remain read-only. Entirely static
 destinations retain the existing static-assignment path and validation.
 
 <!-- runtime-bit-range-assignment-example -->
@@ -6367,7 +6368,7 @@ captures fresh destination bounds, RHS bounds, scalar counts, and source bits.
 Logical short-circuiting within scalar expressions is preserved. Unreached
 assignments and empty loop bodies still validate names, visibility, types,
 known widths, and syntax without evaluating runtime-dependent range domains.
-Constant registers and active iterators remain read-only, and wholly static
+Constant registers remain read-only, and wholly static
 destinations retain their existing validation.
 
 Destination position storage is bounded by the smaller of the containing
@@ -6431,7 +6432,9 @@ partially update the destination. Checks and snapshots execute only on reached
 paths; skipped branches, transfers, and empty loops still validate names, types,
 and syntax without evaluating runtime values. Each reentry captures a fresh range
 and resets its active result entries, so shorter and longer selections may share
-storage without stale results. Iterators remain scoped and read-only.
+storage without stale results. Iterators remain scoped; supported signed
+iterator assignments are described in
+[Assigning signed integer iterators](#assigning-signed-integer-iterators).
 
 For a destination width `N`, the position, original-bit, and result buffers each
 have capacity `C = min(N, MAX_RUNTIME_BIT_RANGE_POSITIONS)`, with the existing
@@ -6521,7 +6524,7 @@ require both bounds and a nonzero constant step; empty and out-of-bounds
 selections are rejected during conversion. Runtime- or iterator-dependent
 qubit selectors remain unsupported, including unrolled iterator dependencies.
 Destination indices may depend on active iterators, with normal scoped shadowing;
-constant registers and active iterators remain read-only.
+constant registers remain read-only.
 
 Runtime destination checks execute only on reached paths. Skipped branches,
 loop transfers, and empty loops do not evaluate those indices or measure qubits,
@@ -6600,7 +6603,7 @@ Skipped branches, transfers, and empty loops still validate names, types, source
 qubit selections, and supported syntax without evaluating destination operands.
 Reentry captures a fresh range and replaces every outcome before writing it.
 Scoped shadowing and live bit-register iteration retain their existing behavior;
-constant registers and active iterators remain read-only. Static destinations
+constant registers remain read-only. Static destinations
 and supported index-set measurement destinations retain their existing paths.
 
 For a static source width `k`, the private position and outcome arrays each
@@ -6920,7 +6923,8 @@ Surrounding logical short-circuiting and skipped branches/loops skip these
 runtime checks. Invalid operand types, unsupported mixed signed/unsigned
 operands, and iterator-dependent cast widths remain conversion errors even on skipped paths.
 Already declared widths retain their declaration-scope meaning when a loop
-iterator shadows a constant used in the declaration. Iterators remain read-only.
+iterator shadows a constant used in the declaration. Exponentiation assignment
+to an iterator remains unsupported.
 
 OpenQASM specifies integer power and compound assignment in its
 [classical instructions](https://openqasm.com/versions/3.0/language/classical.html#integers)
@@ -9263,7 +9267,8 @@ for int i in [0:3] {
 ```
 
 This generates `H 0`, `H 1`, `H 2`, and `H 3` after `QUBITS 4`. The converter
-unrolls loops without adding QCX loop instructions or runtime iterator storage.
+unrolls loops without adding QCX loop instructions or runtime iterator storage
+when the iterator is not assigned.
 Within a loop, static qubit and bit indices may use constant expressions such
 as `q[2 * i + j]`, including supported range and discrete-set selections.
 Runtime-dependent qubit indices remain unsupported. Single bit-register elements
@@ -9370,10 +9375,37 @@ constant, or iterator, and the outer binding is restored afterward. Bounds and
 set elements are evaluated before binding the new iterator, so a shadowing
 inner loop can use the outer value in its bounds or elements. These rules follow
 [OpenQASM scoping](https://openqasm.com/versions/3.0/language/scope.html).
-As an explicit subset restriction, assignments or measurements into any active
-iterator are rejected, although OpenQASM itself permits modifying iterators.
+Signed integer iterators support the assignments described below. Measurements
+into iterators and assignment to other iterator types remain unsupported.
 Supported array and bit-register iteration are described below.
 Runtime `while` loops may also appear inside a `for` body, as described below.
+
+### Assigning signed integer iterators
+
+The converter supports `=`, `+=`, `-=`, `*=`, `/=`, and `%=` on `int`
+iterators with an integer-valued right-hand side. This applies to expanded and
+runtime ranges and sets, integer arrays, and supported array slices. Assignments
+may occur inside supported branches and nested loops. The iterator is local to
+its body: writing it does not change the next iterable value or write back to
+an array element. A sized iterator uses the existing signed-width assignment and
+arithmetic rules. As before, each reached iterable value must be representable
+in the iterator type.
+
+```qasm
+int total = 0;
+for int i in [0:2] {
+    if (i == 1) { i = 10; }
+    total += i;
+}
+// total is 12; the final iteration still starts with i == 2.
+```
+
+Expanded loops with a written iterator use runtime storage for it throughout
+the body. Consequently, the iterator cannot be used where a compile-time
+value is required, such as a static qubit index, even before a write or when
+the write is on a skipped path. Unwritten expanded iterators retain their
+existing static-index behavior. Other assignment operators, measurement into
+an iterator, and writes to non-`int` iterators remain unsupported.
 
 ### Expanded-range for-local integers
 
@@ -9489,8 +9521,8 @@ An explicitly sized signed iterator may be narrower than native `INT`. The
 range progresses in separate native INT storage; before each reached body,
 the current value is checked against the iterator's signed range and copied
 to its body-visible binding. An out-of-range reached value fails an `ASSERT`;
-an empty or skipped loop does not perform that check. The iterator remains
-read-only. Matching-width bit-register casts of the iterator are supported.
+an empty or skipped loop does not perform that check. Matching-width
+bit-register casts of the iterator are supported.
 
 An omitted step is `1`. Positive and negative integer steps are supported,
 including nonunit steps. Named constants, supported arithmetic and integer
@@ -9720,7 +9752,7 @@ Fully constant sets continue to use the existing constant-iterator unrolling.
 
 The iterator is scoped to the body and may shadow a source variable, constant,
 or outer iterator. Element expressions use the outer binding, and that binding
-is restored after the loop. The iterator is a read-only runtime integer usable
+is restored after the loop. The iterator is a runtime integer usable
 in arithmetic, conditions, gate parameters, and runtime range bounds or steps,
 and integer-array or single-element bit-register indices, but not in static
 qubit indices.
@@ -9808,8 +9840,8 @@ then-current contents. The array's size remains fixed.
 The iterator is scoped to the body and may shadow a source variable, constant,
 array, or outer iterator. The outer binding is restored afterward. The source array is
 resolved before binding the iterator, so `for int values in values` is accepted.
-As with other supported loops, iterator writes and measurements into active
-iterators are rejected. Runtime integer iterators can index integer-array and
+Signed iterator assignments are supported as described above; measurements into
+iterators remain unsupported. Runtime integer iterators can index integer-array and
 bit-register elements, but cannot supply static qubit selections. Explicitly indexing
 with a constant outer iterator remains supported.
 
@@ -9868,13 +9900,14 @@ indices are normalized individually, so a range crossing zero can visit a
 source element more than once. Selection order is preserved. Existing
 array-iterator type and width rules, including UINT and angle widening, apply.
 
-Each visit reads the current source element and copies it into the scoped,
-read-only iterator. Changes to future or repeated source positions affect later
+Each visit reads the current source element and copies it into the scoped
+iterator. Supported signed iterator assignments do not change the source array;
+other iterator types remain read-only. Changes to future or repeated source positions affect later
 visits. This is the converter's chosen interpretation: the OpenQASM slice and
 loop sections do not explicitly settle whether a slice iterable is snapshotted.
 An empty static range performs no iterations, while the body is still checked;
 the specification's empty-array-slice treatment is not explicit here. Static
-out-of-range positions, invalid steps, types, names, and iterator writes are
+out-of-range positions, invalid steps, types, names, and unsupported iterator writes are
 rejected even inside skipped or empty enclosing loops.
 
 <!-- static-array-slice-loop-example -->
@@ -10251,9 +10284,9 @@ for angle[8] phase in phases {
 ```
 
 Nested supported range, set, array, bit-register, and `while` loops are accepted.
-`break` exits the nearest loop; `continue` advances to its next iteration. As with
-other converter loops, assignments and measurements into active iterators are
-rejected, including in skipped bodies. Read-only iterators are a converter
+`break` exits the nearest loop; `continue` advances to its next iteration. Assignments
+and measurements into active angle iterators are rejected, including in skipped
+bodies. Read-only angle iterators are a converter
 restriction: OpenQASM permits modifying the local loop variable without changing
 the source element. Source visibility, types, widths, index syntax, and read-only
 bindings are validated even in empty enclosing loops; skipped paths do not
