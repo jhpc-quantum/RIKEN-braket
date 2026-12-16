@@ -30426,8 +30426,8 @@ class UnsignedArrayLoopTests(unittest.TestCase):
             'for int outer in [1:0] { for uint[4] value in values { '
             'total = value ** uint[4](2); '
             'for int j in {1 / int(value)} { total += j; } } }')
-        for body in ('if (value) {}', 'while (value) {}', 'value = 0;',
-                     'value += 1;', 'value[0] = 1;', 'for uint[4] next in value {}'):
+        for body in ('if (value) {}', 'while (value) {}',
+                     'value[0] = 1;', 'for uint[4] next in value {}'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3; array[uint[4], 2] values; '
                         f'for int outer in [1:0] {{ for uint[4] value in values {{ {body} }} }}')
@@ -44721,7 +44721,6 @@ class RuntimeRangeBitwiseUIntCastIntegrationTests(unittest.TestCase):
                      'u = uint[4]((wide[outer:count] ^ B) << real);',
                      'for int B in [0:1] { u = uint[4](wide[outer:count] ^ B); }',
                      'for int N in [0:1] { u = uint[N](wide[outer:count] ^ B); }',
-                     'for uint[4] u in values { u = uint[4](wide[outer:count] ^ B); }',
                      'if (uint[4](wide[outer:count] ^ B)) { }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] { if (false) { ' + body +
@@ -44815,7 +44814,6 @@ class RuntimeRangeRotationUIntCastIntegrationTests(unittest.TestCase):
         for body in ('u = uint[4](rotl(wide[outer:count],real));',
                      'u = uint[3](rotr(wide[outer:count] ^ B,count));',
                      'u = uint[4](rotl(wide[outer:count],later));',
-                     'for uint[4] u in values { u = uint[4](rotl(wide[outer:count],count)); }',
                      'if (uint[4](rotl(wide[outer:count],count))) { }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] { if (false) { ' + body + ' } } int later;')
