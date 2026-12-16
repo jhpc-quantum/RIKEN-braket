@@ -30274,7 +30274,8 @@ class StaticArraySliceLoopLoweringTests(unittest.TestCase):
         self.assertFalse(any(line.startswith('@QASM2QCX_LOOP_') for line in c))
         self.converter('array[uint[4],5] values; uint total; '
                        'for int outer in [1:0] { for uint[8] value in values[0:2] { total+=value; } }')
-        for body in ('value=1;', 'total=missing;', 'for int value in values[0:0:2] {}'):
+        self.converter('array[int,5] values; for int value in values[3:1] { value=1; }')
+        for body in ('total=missing;', 'for int value in values[0:0:2] {}'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter('array[int,5] values; int total; '
                                f'for int value in values[3:1] {{ {body} }}')
@@ -31406,7 +31407,6 @@ class IntegerArrayLoopLoweringTests(unittest.TestCase):
     def test_unsupported_array_sources_and_active_iterator_writes_fail(self) -> None:
         for source in ('for int i in missing {}', 'for int i in a {} array[int, 2] a;',
                        'array[int, 2] a; for uint i in a {}', 'bit[2] a; for int i in a {}',
-                       'array[int, 2] a; for int i in a { i += 1; }',
                        'array[int, 2] a; for int i in a { int[32] local; }'):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3.0; ' + source)
@@ -31669,7 +31669,8 @@ class IntegerArrayRegressionTests(unittest.TestCase):
 
     def test_skipped_bodies_retain_read_only_and_operator_validation(self) -> None:
         prefix = 'OPENQASM 3.0; array[int, 2] a = {1, 2}; int total = 0; qubit q; '
-        for body in ('continue; i += 1;', 'break; total += 2 ** true;',
+        convert(prefix + 'for int i in a { continue; i += 1; }')
+        for body in ('break; total += 2 ** true;',
                      'if (false) { i = measure q; }', 'while (false) { int[32] local; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert(prefix + 'for int i in a { ' + body + ' }')
@@ -34755,7 +34756,7 @@ class RuntimeForLoweringTests(unittest.TestCase):
 
     def test_runtime_iterators_cannot_be_indices_or_assignment_targets(self) -> None:
         prefix = 'OPENQASM 3.0; int limit = 3; qubit[4] q; bit[4] flags; '
-        for body in ('reset q[i];', 'i = 1;', 'i = measure q[0];',
+        for body in ('reset q[i];', 'i = measure q[0];',
                      'int[32] local;'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -34943,7 +34944,8 @@ class RuntimeStepRegressionTests(unittest.TestCase):
 
     def test_skipped_bodies_still_validate_syntax_and_read_only_iterators(self) -> None:
         prefix = 'OPENQASM 3.0; int stride = -2; int total = 0; qubit q; '
-        for body in ('continue; i += 1;', 'break; total += 2 ** true;',
+        convert(prefix + 'for int i in [0:stride:5] { continue; i += 1; }')
+        for body in ('break; total += 2 ** true;',
                      'if (false) { int[32] local; }', 'while (false) { i = measure q; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert(prefix + 'for int i in [0:stride:5] { ' + body + ' }')
@@ -35111,7 +35113,8 @@ class RuntimeStrideRegressionTests(unittest.TestCase):
             convert(prefix + 'for int i in {0} { for int j in [0:i:last] {} }')
 
     def test_skipped_nonunit_bodies_retain_read_only_and_syntax_checks(self) -> None:
-        for body in ('continue; i += 2;', 'if (false) { int[32] local; }',
+        convert('OPENQASM 3.0; int last = -1; for int i in [0:2:last] { continue; i += 2; }')
+        for body in ('if (false) { int[32] local; }',
                      'break; total += 2 ** true;', 'while (false) { i = measure q; }'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
@@ -36192,7 +36195,7 @@ class RuntimeSetLoweringTests(unittest.TestCase):
                         convert('OPENQASM 3.0; int first = 1; ' + source)
 
     def test_runtime_set_iterators_remain_read_only_and_not_static_indices(self) -> None:
-        for body in ('i = 2;', 'i = measure q[0];', 'reset q[i];',
+        for body in ('i = measure q[0];', 'reset q[i];',
                      'int[32] local;', 'for int j in [0:float(i):first] {}'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -36311,7 +36314,8 @@ class RuntimeSetRegressionTests(unittest.TestCase):
         self.assertEqual(lines[-1], 'LET TOTAL31 += QASM2QCX_INT_0')
 
     def test_unreachable_bodies_and_late_elements_remain_validated(self) -> None:
-        for body in ('total = unsupported_math(1.0);', 'total += 2 ** true;', 'i += 1;',
+        convert('OPENQASM 3.0; int a = 1; for int i in {a} { break; i += 1; }')
+        for body in ('total = unsupported_math(1.0);', 'total += 2 ** true;',
                      'if (false) { int[32] local; }'):
             with self.subTest(body=body):
                 with self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):

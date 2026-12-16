@@ -8026,6 +8026,19 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 return True
         return False
 
+    @staticmethod
+    def __has_mutable_signed_iterator(statement: ast.ForInLoop) -> bool:
+        if not isinstance(statement.type, ast.IntType):
+            return False
+        mutable = any(isinstance(child, ast.ClassicalAssignment)
+                      and isinstance(child.lvalue, ast.Identifier)
+                      and child.lvalue.name == statement.identifier.name for child in statement.block)
+        if mutable and any(isinstance(child, (ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
+                                               ast.SwitchStatement, ast.CompoundStatement))
+                           for child in statement.block):
+            raise UnsupportedOpenQASMError('nested control flow in mutable iterator loop')
+        return mutable
+
     def visit_ForInLoop(self, statement: ast.ForInLoop) -> None:
         self.__validate_loop_header(statement)
         source = statement.set_declaration
@@ -8054,13 +8067,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__visit_runtime_for(statement, step)
             return
         values = self.__loop_values(statement)
-        mutable = any(isinstance(child, ast.ClassicalAssignment)
-                      and isinstance(child.lvalue, ast.Identifier)
-                      and child.lvalue.name == statement.identifier.name for child in statement.block)
-        if mutable and any(isinstance(child, (ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
-                                               ast.SwitchStatement, ast.CompoundStatement))
-                           for child in statement.block):
-            raise UnsupportedOpenQASMError('nested control flow in mutable expanded iterator loop')
+        mutable = self.__has_mutable_signed_iterator(statement)
         metadata = signed_iterator if narrow_iterator else None
         validation_value = (_RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata, mutable=True)
                             if mutable else
@@ -9132,8 +9139,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         angle_type = self.__angle_type(statement.type) if value_type == ValueType.ANGLE else None
         signed = self.__signed_integer_type(statement.type) if value_type == ValueType.INT else None
         signed = signed if signed and signed.is_sized and signed.width < ctypes.sizeof(ctypes.c_int) * 8 else None
+        mutable = self.__has_mutable_signed_iterator(statement)
         binding = _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{self.__loop_index}_ITERATOR', value_type, uint_type,
-                                          angle_type, signed)
+                                          angle_type, signed, mutable)
         with self.__iterator_binding(statement.identifier.name, binding):
             self.__validate_loop_body(statement.block, self.__loop_iterator_types())
         self.__validate_loop_syntax(statement)
@@ -9265,8 +9273,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         signed = self.__signed_integer_type(statement.type)
         narrow = signed.is_sized and signed.width < ctypes.sizeof(ctypes.c_int) * 8
         metadata = signed if narrow else None
+        mutable = self.__has_mutable_signed_iterator(statement)
         with self.__iterator_binding(statement.identifier.name,
-                                     _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata)):
+                                     _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata,
+                                                             mutable=mutable)):
             self.__validate_loop_body(
                 statement.block, self.__loop_iterator_types(statement.identifier.name),
                 runtime_ints=self.__runtime_int_iterator_names() | {statement.identifier.name})
@@ -9280,7 +9290,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__loop_index += 1
         end_label = f'QASM2QCX_LOOP_{loop_index}_END'
         if self.__is_initialization_process:
-            binding = _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{loop_index}_ITERATOR', signed_type=metadata)
+            binding = _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{loop_index}_ITERATOR', signed_type=metadata,
+                                              mutable=mutable)
             with self.__iterator_binding(statement.identifier.name, binding), self.__expanded_loop_scope():
                 for index in range(count):
                     with self.__loop_context(end_label, f'QASM2QCX_LOOP_{loop_index}_NEXT_{index}'):
@@ -9302,7 +9313,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise InvalidLoopRangeException(
                         f'For-loop set element {index} must be an integer')
                 self.__emit_assignment(capture, ':=', ValueType.INT, value, value_type, value_kind)
-            with self.__iterator_binding(statement.identifier.name, _RuntimeIteratorBinding(iterator, signed_type=metadata)), \
+            with self.__iterator_binding(statement.identifier.name, _RuntimeIteratorBinding(
+                    iterator, signed_type=metadata, mutable=mutable)), \
                     self.__expanded_loop_scope():
                 for index, capture in enumerate(captures):
                     if narrow:
@@ -9325,8 +9337,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         signed = self.__signed_integer_type(statement.type)
         narrow = signed.is_sized and signed.width < ctypes.sizeof(ctypes.c_int) * 8
         metadata = signed if narrow else None
+        mutable = self.__has_mutable_signed_iterator(statement)
         with self.__iterator_binding(statement.identifier.name,
-                                     _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata)):
+                                     _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata,
+                                                             mutable=mutable)):
             self.__validate_loop_body(
                 statement.block, self.__loop_iterator_types(statement.identifier.name),
                 runtime_ints=self.__runtime_int_iterator_names() | {statement.identifier.name})
@@ -9338,7 +9352,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         end_label = f'QASM2QCX_LOOP_{loop_index}_END'
         if self.__is_initialization_process:
             with self.__iterator_binding(statement.identifier.name,
-                                         _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{loop_index}_ITERATOR', signed_type=metadata)), \
+                                         _RuntimeIteratorBinding(f'QASM2QCX_LOOP_{loop_index}_ITERATOR',
+                                                                 signed_type=metadata, mutable=mutable)), \
                     self.__loop_context(end_label, next_label):
                 for child in statement.block:
                     self.visit(child)
@@ -9346,7 +9361,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         previous_temporaries = self.__declared_temporary_variables.copy()
         iterator = self.__add_new_temporary_variable(ValueType.INT)
-        visible = self.__add_new_temporary_variable(ValueType.INT) if narrow else iterator
+        separate_visible = narrow or mutable
+        visible = self.__add_new_temporary_variable(ValueType.INT) if separate_visible else iterator
         stop = self.__add_new_temporary_variable(ValueType.INT)
         captured_step = None if isinstance(step, int) else self.__add_new_temporary_variable(ValueType.INT)
         try:
@@ -9367,8 +9383,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__qcx_lines.append(f'@{body_label}')
             if narrow:
                 self.__emit_signed_iterator_bounds(iterator, signed)
+            if separate_visible:
                 self.__qcx_lines.append(f'LET {visible} := {iterator}')
-            with self.__iterator_binding(statement.identifier.name, _RuntimeIteratorBinding(visible, signed_type=metadata)), \
+            with self.__iterator_binding(statement.identifier.name, _RuntimeIteratorBinding(
+                    visible, signed_type=metadata, mutable=mutable)), \
                     self.__loop_context(end_label, next_label):
                 for child in statement.block:
                     self.visit(child)
@@ -9384,7 +9402,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if captured_step is not None:
                 self.__release_temporary_variable(captured_step)
             self.__release_temporary_variable(stop)
-            if narrow:
+            if separate_visible:
                 self.__release_temporary_variable(visible)
             self.__release_temporary_variable(iterator)
 

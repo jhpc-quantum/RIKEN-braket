@@ -25,9 +25,8 @@ class MutableExpandedForIteratorTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + 'for int i in [0:1] {' + body + '}')
 
-    def test_nested_control_and_runtime_loops_remain_rejected(self):
+    def test_nested_control_remains_rejected(self):
         for source in ('for int i in [0:1] {i=1; if(true) {i=0;}}',
-                       'int start=0; for int i in [start:1] {i=0;}',
                        'for int i in [0:1] {if(true) {i=0;}}'):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3; ' + source)
