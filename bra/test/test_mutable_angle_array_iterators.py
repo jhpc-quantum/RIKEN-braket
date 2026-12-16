@@ -1,6 +1,7 @@
 """Plain assignment to angle array loop iterators (#836)."""
 
 import unittest
+from unittest.mock import patch
 
 from test_qasm2qcx import convert, qasm2qcx
 
@@ -51,6 +52,34 @@ class MutableAngleArrayIteratorTests(unittest.TestCase):
             'OPENQASM 3; for angle[4] value in a {value=a[3];}').statements[0]
         with self.assertRaises(qasm2qcx.QASM2QCXError):
             converter.visit(loop)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {caller})
+        self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
+        self.assertEqual(converter._QASM2QCXConverter__loop_contexts, [])
+
+    def test_nested_control_and_shadowed_iterators(self):
+        bodies = ('if(value==angle[4]("0001")) {value=0.0;} else {value=0.5;}',
+                  'while(value==angle[4]("0001")) {value=0.0;}',
+                  'for int j in [0:1] {value=0.5;}',
+                  'for angle[4] value in a {value=0.5;} value=0.0;',
+                  '{value=0.5;}',
+                  'switch (int(popcount(value))) {case 0 {value=0.5;} default {value=0.0;}}')
+        for source in ('a', 'a[0:1]', 'a[first:1]'):
+            for body in bodies:
+                with self.subTest(source=source, body=body):
+                    convert('OPENQASM 3.1; array[angle[4],2] a={0.0,0.5}; int first=0; '
+                            f'for angle[4] value in {source} {{{body}}}')
+
+    def test_failed_emission_preserves_caller_storage(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[angle[4],2] a={0.0,0.5};')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        caller = converter._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        loop = qasm2qcx.openqasm3.parse(
+            'OPENQASM 3; for angle[4] value in a {value=0.5;}').statements[0]
+        with patch.object(converter, '_QASM2QCXConverter__emit_angle_copy',
+                          side_effect=RuntimeError('angle assignment emission failed')):
+            with self.assertRaisesRegex(RuntimeError, 'angle assignment emission failed'):
+                converter.visit(loop)
         self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {caller})
         self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
         self.assertEqual(converter._QASM2QCXConverter__loop_contexts, [])
