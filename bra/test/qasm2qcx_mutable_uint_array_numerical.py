@@ -25,6 +25,22 @@ def main():
     check_program(bra, '''array[uint[4],2] a={1,15}; uint total=0;
         for uint[4] v in a {v=v+uint[4](1); total+=v;}''',
         ('TOTAL31', 'A1:0', 'A1:1'), ['2', '1', '15'])
+    check_program(bra, '''array[uint[4],1] a={15}; uint total=0;
+        for uint[4] v in a {v+=uint[4](1); total+=v;}
+        for uint[4] v in a {v-=uint[4](1); total+=v;}
+        for uint[4] v in a {v*=uint[4](2); total+=v;}
+        for uint[4] v in a {v/=uint[4](2); total+=v;}
+        for uint[4] v in a {v%=uint[4](2); total+=v;}
+        for uint[4] v in a {v**=uint[4](2); total+=v;}
+        for uint[4] v in a {v&=uint[4](6); total+=v;}
+        for uint[4] v in a {v|=uint[4](0); total+=v;}
+        for uint[4] v in a {v^=uint[4](3); total+=v;}
+        for uint[4] v in a {v<<=uint[4](1); total+=v;}
+        for uint[4] v in a {v>>=uint[4](1); total+=v;}''',
+        ('TOTAL31', 'A1:0'), ['91', '15'])
+    check_program(bra, '''array[uint[4],2] a={1,1}; uint total=0;
+        for uint[4] v in a {v+=v; if (v>uint[4](1)) {v<<=v;} total+=v;}''',
+        ('TOTAL31', 'A1:0', 'A1:1'), ['16', '1', '1'])
     print('Mutable UINT array iterator numerical checks passed')
 
 

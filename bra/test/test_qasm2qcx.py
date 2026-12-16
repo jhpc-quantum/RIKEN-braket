@@ -30427,7 +30427,7 @@ class UnsignedArrayLoopTests(unittest.TestCase):
             'total = value ** uint[4](2); '
             'for int j in {1 / int(value)} { total += j; } } }')
         for body in ('if (value) {}', 'while (value) {}',
-                     'value += 1;', 'value[0] = 1;', 'for uint[4] next in value {}'):
+                     'value[0] = 1;', 'for uint[4] next in value {}'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3; array[uint[4], 2] values; '
                         f'for int outer in [1:0] {{ for uint[4] value in values {{ {body} }} }}')

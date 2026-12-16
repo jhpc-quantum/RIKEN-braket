@@ -7502,10 +7502,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
                 value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
                 if binding.value_type == ValueType.UINT:
-                    if child.op.name != '=':
+                    if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%=', '**=',
+                                             '&=', '|=', '^=', '<<=', '>>='):
                         raise UnsupportedOpenQASMError('mutable UINT iterator assignment operator')
-                    if value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
+                    if child.op.name == '=' and value_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
                         raise NoImplicitCastException
+                    if child.op.name != '=':
+                        expression = ast.BinaryExpression(ast.BinaryOperator[child.op.name[:-1]],
+                                                          child.lvalue, child.rvalue)
+                        result_type, _ = self.__loop_expression_info(expression, iterators)
+                        if result_type not in (ValueType.INT, ValueType.UINT, ValueType.BOOL):
+                            raise NoImplicitCastException
                 else:
                     if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%='):
                         raise UnsupportedOpenQASMError('mutable iterator assignment operator')
@@ -15141,7 +15148,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
             if isinstance(binding, _RuntimeIteratorBinding) and binding.mutable:
                 if binding.value_type == ValueType.UINT:
-                    if statement.op.name != '=':
+                    if statement.op.name not in ('=', '+=', '-=', '*=', '/=', '%=', '**=',
+                                                 '&=', '|=', '^=', '<<=', '>>='):
                         raise UnsupportedOpenQASMError('mutable UINT iterator assignment operator')
                     self.__emit_classical_value_assignment(statement, binding.storage, ValueType.UINT)
                     return
@@ -16198,7 +16206,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                if isinstance(statement.lvalue, ast.IndexedIdentifier) else statement.lvalue)
         expression = ast.BinaryExpression(ast.BinaryOperator['**'], lhs, statement.rvalue)
         result_type, uint_type, _ = self.__power_expression_info(expression)
-        source_uint = self.__uint_variable_types.get(target.split(':')[0]) if target_type == ValueType.UINT else None
+        source_uint = (self.__uint_variable_types.get(target.split(':')[0])
+                       or self.__temporary_uint_types.get(target)) if target_type == ValueType.UINT else None
         previous_used = self.__used_temporary_variables.copy()
         snapshot = self.__add_new_temporary_variable(target_type, source_uint)
         operand = None
@@ -16229,7 +16238,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             expression = ast.BinaryExpression(
                 ast.BinaryOperator[statement.op.name[:-1]], statement.lvalue, statement.rvalue)
             self.__validate_shift_types(expression, target_type, operand[1])
-            uint_type = self.__uint_variable_types.get(target.split(':')[0]) if target_type == ValueType.UINT else None
+            uint_type = (self.__uint_variable_types.get(target.split(':')[0])
+                         or self.__temporary_uint_types.get(target)) if target_type == ValueType.UINT else None
             # Use the already captured destination operand, not its AST. In
             # particular, a runtime array index must only be evaluated once.
             self.__emit_shift_expression(statement.op.name[:-1],

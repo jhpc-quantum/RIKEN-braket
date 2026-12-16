@@ -18,13 +18,6 @@ class MutableUintArrayIteratorAuditTests(unittest.TestCase):
             with self.subTest(source=source):
                 convert(prefix + f'for uint[8] value in {source} {{total+=value;}}')
 
-    def test_compound_assignments_to_uint_iterators_currently_rejected(self):
-        prefix = 'OPENQASM 3; array[uint[4],3] values={1,2,3}; int first=0; '
-        for source in ('values', 'values[0:1]', 'values[first:1]'):
-            for body in ('value+=uint[4](1);', 'if (false) {value+=uint[4](1);}'):
-                with self.subTest(source=source, body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
-                    convert(prefix + f'for uint[4] value in {source} {{{body}}}')
-
     def test_uint_range_and_set_iterators_remain_unsupported(self):
         for source in ('[0:1]', '{0,1}'):
             with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):

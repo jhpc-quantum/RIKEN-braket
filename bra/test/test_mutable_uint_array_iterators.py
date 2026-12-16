@@ -23,10 +23,18 @@ class MutableUintArrayIteratorTests(unittest.TestCase):
                 'for uint[4] v in a {v=uint[4](1);} v=uint[4](2);}')
 
     def test_invalid_values_and_compounds_rejected_in_empty_loops(self):
-        for body in ('v=1.5;', 'v=missing;', 'v+=uint[4](1);', 'v=measure q;'):
+        for body in ('v=1.5;', 'v=missing;', 'v+=1.5;', 'v<<=true;',
+                     'v&=true;', 'v**=true;', 'v=measure q;'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3; qubit q; array[uint[4],2] a; '
                         'for int i in [1:0] {for uint[4] v in a {' + body + '}}')
+
+    def test_compound_operators_on_all_array_paths(self):
+        prefix = 'OPENQASM 3; array[uint[4],3] a={1,2,3}; int first=0; '
+        for source in ('a', 'a[0:1]', 'a[first:1]'):
+            for op in ('+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>='):
+                with self.subTest(source=source, op=op):
+                    convert(prefix + f'for uint[4] v in {source} {{v {op} uint[4](1);}}')
 
 
 if __name__ == '__main__':
