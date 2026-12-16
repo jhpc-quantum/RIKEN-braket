@@ -862,6 +862,7 @@ class _RuntimeIteratorBinding:
     uint_type: _UnsignedIntegerType | None = None
     angle_type: _AngleType | None = None
     signed_type: _SignedIntegerType | None = None
+    mutable: bool = False
 
     def __post_init__(self) -> None:
         if (self.value_type == ValueType.UINT) != (self.uint_type is not None):
@@ -7494,7 +7495,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                       else child.target if isinstance(child, ast.QuantumMeasurementStatement)
                       else None)
             if target is not None and self.__operand_name(target) in iterators:
-                raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
+                name = self.__operand_name(target)
+                binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
+                if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
+                        and isinstance(child, ast.ClassicalAssignment) and isinstance(target, ast.Identifier)):
+                    raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
+                if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%='):
+                    raise UnsupportedOpenQASMError('mutable iterator assignment operator')
+                value_type, _ = self.__loop_expression_info(child.rvalue, iterators)
+                if value_type != ValueType.INT:
+                    raise UnsupportedOpenQASMError('mutable signed iterator assignment requires an INT value')
+                continue
             if isinstance(child, ast.ClassicalAssignment):
                 if self.__operand_name(child.lvalue) in self.__local_constants:
                     raise InvalidDeclarationException('A local constant is read-only')
@@ -8043,13 +8054,24 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__visit_runtime_for(statement, step)
             return
         values = self.__loop_values(statement)
-        validation_value = (_SizedSignedIteratorValue(0, signed_iterator.width) if narrow_iterator else 0)
+        mutable = any(isinstance(child, ast.ClassicalAssignment)
+                      and isinstance(child.lvalue, ast.Identifier)
+                      and child.lvalue.name == statement.identifier.name for child in statement.block)
+        if mutable and any(isinstance(child, (ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
+                                               ast.SwitchStatement, ast.CompoundStatement))
+                           for child in statement.block):
+            raise UnsupportedOpenQASMError('nested control flow in mutable expanded iterator loop')
+        metadata = signed_iterator if narrow_iterator else None
+        validation_value = (_RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', signed_type=metadata, mutable=True)
+                            if mutable else
+                            _SizedSignedIteratorValue(0, signed_iterator.width) if narrow_iterator else 0)
         # Install the inner iterator even for an empty loop, so it shadows any
         # outer iterator's width metadata during body validation.
         with self.__iterator_binding(statement.identifier.name, validation_value):
             self.__validate_loop_body(
                 statement.block, self.__loop_iterator_types(statement.identifier.name),
-                runtime_ints=self.__runtime_int_iterator_names() - {statement.identifier.name})
+                runtime_ints=(self.__runtime_int_iterator_names() if mutable
+                              else self.__runtime_int_iterator_names() - {statement.identifier.name}))
         self.__validate_loop_syntax(statement)
         count = self.__loop_value_count(values)
         if count > self.MAX_LOOP_ITERATIONS - self.__loop_iterations:
@@ -8060,6 +8082,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             maximum = (1 << (signed_iterator.width - 1)) - 1
             if any(not minimum <= value <= maximum for value in values):
                 raise InvalidLoopRangeException('For-loop value is outside the sized signed iterator range')
+        if mutable and any(not self.QCX_INT_MIN <= value <= self.QCX_INT_MAX for value in values):
+            raise InvalidLoopRangeException('Mutable for-loop value must fit QCX INT')
         self.__loop_iterations += count
         # Allocate one exit target per expanded loop instance and a distinct
         # continuation target per iteration. Ordinary loops do not emit these
@@ -8069,24 +8093,32 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         break_label = f'QASM2QCX_LOOP_{loop_index}_END'
         emit_control_labels = count > 0 and self.__loop_has_control(statement.block)
         previous_temporaries = self.__declared_temporary_variables.copy()
-        for iteration, value in enumerate(values):
-            if narrow_iterator:
-                value = _SizedSignedIteratorValue(value, signed_iterator.width)
-            with self.__iterator_binding(statement.identifier.name, value):
-                with self.__loop_context(
-                        break_label, f'QASM2QCX_LOOP_{loop_index}_NEXT_{iteration}') as frame:
-                    for child in statement.block:
-                        self.visit(child)
-                    if emit_control_labels and not self.__is_initialization_process:
-                        self.__qcx_lines.append(f'@{frame.continue_label}')
-                        self.__check_loop_output_limit()
-        if emit_control_labels and not self.__is_initialization_process:
-            self.__qcx_lines.append(f'@{break_label}')
-            # A transfer may skip a temporary's first declaration but a later
-            # iteration or statement can still reuse that storage. Move only
-            # declarations; calculations must stay behind their original jumps.
-            self.__hoist_temporary_declarations(previous_temporaries)
-            self.__check_loop_output_limit()
+        storage = (self.__add_new_temporary_variable(ValueType.INT)
+                   if mutable and not self.__is_initialization_process else None)
+        try:
+            for iteration, value in enumerate(values):
+                if mutable:
+                    binding = _RuntimeIteratorBinding(storage or 'QASM2QCX_VALIDATION_ITERATOR',
+                                                      signed_type=metadata, mutable=True)
+                    if not self.__is_initialization_process:
+                        self.__qcx_lines.append(f'LET {storage} := {value}')
+                else:
+                    binding = _SizedSignedIteratorValue(value, signed_iterator.width) if narrow_iterator else value
+                with self.__iterator_binding(statement.identifier.name, binding):
+                    with self.__loop_context(
+                            break_label, f'QASM2QCX_LOOP_{loop_index}_NEXT_{iteration}') as frame:
+                        for child in statement.block:
+                            self.visit(child)
+                        if emit_control_labels and not self.__is_initialization_process:
+                            self.__qcx_lines.append(f'@{frame.continue_label}')
+                            self.__check_loop_output_limit()
+            if emit_control_labels and not self.__is_initialization_process:
+                self.__qcx_lines.append(f'@{break_label}')
+                self.__hoist_temporary_declarations(previous_temporaries)
+                self.__check_loop_output_limit()
+        finally:
+            if storage is not None:
+                self.__release_temporary_variable(storage)
 
     def __visit_bit_selection_for(self, statement: ast.ForInLoop) -> None:
         # Resolve the source and selectors in the enclosing scope before
@@ -15065,6 +15097,30 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidDeclarationException('A local constant is read-only')
         if self.__is_initialization_process:
             return
+
+        if isinstance(statement.lvalue, ast.Identifier):
+            name = statement.lvalue.name
+            binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
+            if isinstance(binding, _RuntimeIteratorBinding) and binding.mutable:
+                if statement.op.name not in ('=', '+=', '-=', '*=', '/=', '%='):
+                    raise UnsupportedOpenQASMError('mutable iterator assignment operator')
+                if binding.signed_type is not None:
+                    if statement.op.name == '=':
+                        self.__emit_sized_signed_scalar_assignment(
+                            binding.storage, statement.rvalue, binding.signed_type,
+                            allow_direct_array_read=True, allow_array_arithmetic=True)
+                    else:
+                        self.__emit_sized_signed_compound_assignment(
+                            binding.storage, statement.rvalue, statement.op.name, binding.signed_type)
+                else:
+                    value, value_type, value_kind = self.__condition_operand(statement.rvalue)
+                    if value_type != ValueType.INT:
+                        if value_kind == ValueKind.TEMPORARY:
+                            self.__release_temporary_variable(str(value))
+                        raise UnsupportedOpenQASMError('mutable signed iterator assignment requires an INT value')
+                    self.__emit_assignment(binding.storage, ':=' if statement.op.name == '=' else statement.op.name,
+                                           ValueType.INT, value, value_type, value_kind)
+                return
 
         whole_to_runtime_slice = self.__whole_to_runtime_array_slice_assignment_info(statement)
         if whole_to_runtime_slice is not None:
