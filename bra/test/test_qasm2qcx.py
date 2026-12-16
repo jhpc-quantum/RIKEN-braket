@@ -31100,7 +31100,7 @@ class FloatArrayLoopValidationTests(unittest.TestCase):
                     f'for int outer in [1:0] {{ for float value in {source} {{}} }}')
 
     def test_invalid_float_iterator_writes_in_empty_enclosing_loop(self) -> None:
-        for body in ('value += 1;', 'value[0] = 1;', 'value = measure q;'):
+        for body in ('value **= 1;', 'value[0] = 1;', 'value = measure q;'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
                 convert('OPENQASM 3; qubit q; array[float, 2] values; '
                     f'for int outer in [1:0] {{ for float value in values {{ {body} }} }}')
@@ -31299,7 +31299,7 @@ class FloatArrayLoopIntegrationTests(unittest.TestCase):
             'total += values[int(position)]; }')
 
     def test_unsupported_iterator_and_integer_operator_rejections(self) -> None:
-        for body in ('value += 1;',
+        for body in ('value **= 1;',
                      'total = value % 2;', 'total = value ** 2;', 'if (value) {}',
                      'total = values[value];', 'for int n in [0:value] {}'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):

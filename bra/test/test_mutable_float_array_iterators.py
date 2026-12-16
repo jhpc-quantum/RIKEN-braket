@@ -29,10 +29,18 @@ class MutableFloatArrayIteratorTests(unittest.TestCase):
                 'for float value in a {value=3.5;} value=2.5;} value=1;')
 
     def test_invalid_assignments_rejected_even_in_empty_outer_loop(self):
-        for body in ('value=1.0im;', 'value=missing;', 'value+=1.0;', 'value=measure q;', 'value=flag;'):
+        for body in ('value=1.0im;', 'value=missing;', 'value+=1.0im;',
+                     'value**=2.0;', 'value%=2.0;', 'value=measure q;', 'value=flag;'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3; qubit q; bit flag; array[float,2] a; '
                         'for int i in [1:0] {for float value in a {' + body + '}}')
+
+    def test_compound_operators_on_all_array_paths(self):
+        prefix = 'OPENQASM 3; array[float,3] a={1.0,2.0,3.0}; int first=0; '
+        for source in ('a', 'a[0:1]', 'a[first:1]'):
+            for op in ('+=', '-=', '*=', '/='):
+                with self.subTest(source=source, op=op):
+                    convert(prefix + f'for float value in {source} {{value {op} 0.5;}}')
 
     def test_failed_body_restores_caller_storage_and_bindings(self):
         program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[float,2] a={1.0,2.0};')
