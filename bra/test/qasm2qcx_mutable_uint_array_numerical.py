@@ -41,6 +41,11 @@ def main():
     check_program(bra, '''array[uint[4],2] a={1,1}; uint total=0;
         for uint[4] v in a {v+=v; if (v>uint[4](1)) {v<<=v;} total+=v;}''',
         ('TOTAL31', 'A1:0', 'A1:1'), ['16', '1', '1'])
+    check_program(bra, '''array[uint[4],2] a={1,2}; uint total=0;
+        for uint[4] v in a {
+            for uint[4] v in a {v=uint[4](5); total+=v;}
+            total+=v;
+        }''', ('TOTAL31', 'A1:0', 'A1:1'), ['23', '1', '2'])
     print('Mutable UINT array iterator numerical checks passed')
 
 

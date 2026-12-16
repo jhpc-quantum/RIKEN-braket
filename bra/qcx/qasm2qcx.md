@@ -4771,8 +4771,8 @@ Compound `&=`, `|=`, and `^=` assignments accept scalar `int`,
 and bit-register elements. Their RHS must have integer type for integer targets
 or scalar bit type for bit targets. For example, `flag ^= bit(true)` is accepted,
 but `flag ^= 1` requires that explicit bit conversion. Whole-register and static
-selection operations are described below. Active loop
-iterators remain read-only.
+selection operations are described below. UINT array iterators also support
+these compound assignments.
 
 Bitwise binary operands evaluate left to right and are eager: `&` and `|`
 do not short-circuit like `&&` and `||`. Only the surrounding logical
@@ -5051,8 +5051,8 @@ These operations support branches and supported loops, including transfers,
 measurement-controlled execution, and nested expressions. Runtime checks and
 copy loops stay on reached paths. Empty loop bodies validate types, names,
 and index syntax without evaluating count or index values; statically invalid
-indices in converted bodies retain existing conversion-time errors. Active
-iterators cannot be shift-assignment targets, and bit-register iteration retains live element
+indices in converted bodies retain existing conversion-time errors. UINT array
+iterators can be shift-assignment targets, and bit-register iteration retains live element
 reads when a shift modifies the iterated register.
 
 Shifts on scalar bits and computed-result indexing remain unsupported. Static
@@ -6992,7 +6992,7 @@ Compound `<<=` and `>>=` support scalar integer destinations and static or
 runtime-indexed `int` and `uint` array elements. They evaluate the count and
 complete a checked shift in private storage before writing the destination. Destination
 indices are captured and checked once before the RHS; self-references read the
-original value. Active loop iterators remain read-only. Names, types, and index
+original value. UINT array iterators can also be shift-assignment targets. Names, types, and index
 syntax are validated in empty loop bodies without evaluating counts or index
 values there. Scalar-bit shifts and signed-width emulation remain future work.
 Whole-register shifts follow the separate policy above.
@@ -9375,8 +9375,9 @@ constant, or iterator, and the outer binding is restored afterward. Bounds and
 set elements are evaluated before binding the new iterator, so a shadowing
 inner loop can use the outer value in its bounds or elements. These rules follow
 [OpenQASM scoping](https://openqasm.com/versions/3.0/language/scope.html).
-Signed integer iterators support the assignments described below. Measurements
-into iterators and assignment to other iterator types remain unsupported.
+Signed integer iterators and UINT array iterators support the assignments
+described below. Measurements into iterators and assignment to other iterator
+types remain unsupported.
 Supported array and bit-register iteration are described below.
 Runtime `while` loops may also appear inside a `for` body, as described below.
 
@@ -9404,8 +9405,9 @@ Expanded loops with a written iterator use runtime storage for it throughout
 the body. Consequently, the iterator cannot be used where a compile-time
 value is required, such as a static qubit index, even before a write or when
 the write is on a skipped path. Unwritten expanded iterators retain their
-existing static-index behavior. Other assignment operators, measurement into
-an iterator, and writes to non-`int` iterators remain unsupported.
+existing static-index behavior. Other assignment operators and measurement into
+an `int` iterator remain unsupported. UINT array iterators are described in
+[Unsigned-integer-array for loops](#unsigned-integer-array-for-loops).
 
 ### Expanded-range for-local integers
 
@@ -9901,8 +9903,8 @@ source element more than once. Selection order is preserved. Existing
 array-iterator type and width rules, including UINT and angle widening, apply.
 
 Each visit reads the current source element and copies it into the scoped
-iterator. Supported signed iterator assignments do not change the source array;
-other iterator types remain read-only. Changes to future or repeated source positions affect later
+iterator. Supported signed and UINT iterator assignments do not change the source
+array; other iterator types remain read-only. Changes to future or repeated source positions affect later
 visits. This is the converter's chosen interpretation: the OpenQASM slice and
 loop sections do not explicitly settle whether a slice iterable is snapshotted.
 An empty static range performs no iterations, while the body is still checked;
@@ -10031,12 +10033,29 @@ element do not change the copied iterator value. Reentry starts again at index
 zero. The body is generated once, with a private `INT` position and the existing
 endpoint guard; no new bra instruction is required.
 
-Bindings are scoped and read-only. They can shadow source variables, constants,
+Bindings are scoped and mutable. They can shadow source variables, constants,
 arrays, or outer iterators; widths and values are restored with their scopes.
 The source is resolved first, so `for uint[8] values in values` is accepted for
-an eight-bit source array. Assignments and measurements into active iterators
-are rejected. Nested range/set, supported array/register, and `while` loops,
+an eight-bit source array. Measurements into active iterators remain unsupported.
+Nested range/set, supported array/register, and `while` loops,
 `break`, and `continue` use the existing loop-control rules.
+
+Whole-array loops and supported static and runtime slice loops accept `=` and
+the unsigned scalar compound operators `+=`, `-=`, `*=`, `/=`, `%=`, `**=`,
+`&=`, `|=`, `^=`, `<<=`, and `>>=`. They use the iterator's declared width
+and the existing unsigned conversion and operation rules. An assignment changes
+only the local copy; the next iteration reads its own source element. Writes
+inside supported nested control flow follow the same scoping rules.
+
+```qasm
+array[uint[4], 2] values = {15, 1};
+uint total = 0;
+for uint[4] value in values {
+    value += uint[4](1);
+    total += value;
+}
+// total is 2, and values still contains 15 and 1.
+```
 
 Iterator expressions preserve width through arithmetic, complement, negation,
 shifts, exponentiation, casts, comparisons, and gate parameters. Bare UINT
@@ -12570,7 +12589,7 @@ values, mutation, singleton arrays, loop transfers against Python reference
 loops, repeated entry, mixed nesting, width shadowing, every supported widening
 pair and compatible native-width forms, casts, comparisons, gate parameters, skipped accesses, and executed
 conversion/count/bounds errors. Unit tests additionally verify unsupported
-widths/types, scoped read-only bindings, empty-loop validation, and cleanup
+widths/types, scoped bindings, empty-loop validation, and cleanup
 without releasing caller-owned storage.
 
 `bra/test/qasm2qcx_float_array_numerical.py` verifies native REAL declarations,
