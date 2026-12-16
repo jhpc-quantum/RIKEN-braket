@@ -9375,7 +9375,7 @@ constant, or iterator, and the outer binding is restored afterward. Bounds and
 set elements are evaluated before binding the new iterator, so a shadowing
 inner loop can use the outer value in its bounds or elements. These rules follow
 [OpenQASM scoping](https://openqasm.com/versions/3.0/language/scope.html).
-Signed integer iterators and UINT, float, and complex array iterators support the
+Signed integer iterators and UINT, float, Boolean, and complex array iterators support the
 assignments described below. Measurements into iterators and assignment to
 other iterator types remain unsupported.
 Supported array and bit-register iteration are described below.
@@ -9903,7 +9903,7 @@ source element more than once. Selection order is preserved. Existing
 array-iterator type and width rules, including UINT and angle widening, apply.
 
 Each visit reads the current source element and copies it into the scoped
-iterator. Supported signed, UINT, float, and complex iterator assignments do not change
+iterator. Supported signed, UINT, float, Boolean, and complex iterator assignments do not change
 the source array; other iterator types remain read-only. Changes to future or
 repeated source positions affect later visits. This is the converter's chosen
 interpretation: the OpenQASM slice and
@@ -10174,14 +10174,30 @@ by QCX `INT`. Writes to future elements affect their later visits, but writes to
 the current element do not change its copied iterator value. Reentering the loop
 starts at element zero and reads the array's then-current contents.
 
-The iterator is scoped and read-only. It can shadow variables, constants, arrays,
+The iterator is scoped and mutable. It can shadow variables, constants, arrays,
 or outer iterators, with their bindings restored afterward. The source is resolved
-before binding the iterator, so `for bool flags in flags` is accepted. Assignments
-and measurements into active iterators are rejected. Iterators retain Boolean
+before binding the iterator, so `for bool flags in flags` is accepted. Whole-array
+loops and supported static and runtime slice loops accept plain `=` assignment,
+including inside supported branches and nested loops. The assignment changes only
+the copied iterator value; later iterations read their own source elements.
+The existing scalar Boolean conversion rules apply: Boolean and scalar-bit values
+are accepted, as are compile-time integer values `0` and `1`; other numeric
+values require an explicit `bool(...)` cast. Compound assignments and measurement
+into iterators remain unsupported. Iterators retain Boolean
 semantics: they support direct conditions, logical expressions, Boolean/scalar-bit
 equality, casts, and scalar Boolean/bit assignments. Numeric operations, integer
 indices, range bounds, steps, set elements, and gate parameters require explicit
 numeric casts as described for Boolean array elements.
+
+```qasm
+array[bool, 2] flags = {true, false};
+int count = 0;
+for bool flag in flags {
+    flag = !flag;
+    count += int(flag);
+}
+// count is 1, and flags still contains true and false.
+```
 
 Nested supported range, set, array, bit-register, and `while` loops are supported.
 `break` exits the nearest loop; `continue` proceeds to its next iteration. Boolean
@@ -10194,7 +10210,7 @@ bra instruction is required. Runtime iteration counts do not consume constant-lo
 expansion budgets; enclosing or nested expanded loops retain their existing
 accounting. Runtime checks and arithmetic stay on their original execution paths,
 so skipped bodies and short-circuit operands skip their access checks. Types,
-conditions, supported syntax, and read-only bindings are validated even inside
+conditions, assignments, and supported syntax are validated even inside
 empty enclosing loops. Failed lowering releases loop-owned temporary storage
 without releasing storage reserved by callers.
 
@@ -12660,7 +12676,7 @@ copied iterator values, singleton arrays, visit order, and `break`/`continue`
 against Python reference loops. It also covers repeated entry, mixed-type
 shadowing, nested loops, casts, bit interoperability, gate parameters, skipped
 checks, and executed access/division failures. Unit tests additionally verify
-matching iterator types, read-only bindings, empty enclosing loops, resolved
+matching iterator types, scoped bindings, empty enclosing loops, resolved
 labels, temporary hoisting, and cleanup preserving caller-owned storage.
 
 `bra/test/qasm2qcx_complex_array_numerical.py` checks complex storage and precision
