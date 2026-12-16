@@ -36,6 +36,19 @@ class MutableUintArrayIteratorTests(unittest.TestCase):
                 with self.subTest(source=source, op=op):
                     convert(prefix + f'for uint[4] v in {source} {{v {op} uint[4](1);}}')
 
+    def test_failed_body_restores_caller_temporaries_and_bindings(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[uint[4],2] a={1,2};')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        caller = converter._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        loop = qasm2qcx.openqasm3.parse(
+            'OPENQASM 3; for uint[4] v in a {v=uint[4](a[3]);}').statements[0]
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            converter.visit(loop)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {caller})
+        self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
+        self.assertEqual(converter._QASM2QCXConverter__loop_contexts, [])
+
 
 if __name__ == '__main__':
     unittest.main()
