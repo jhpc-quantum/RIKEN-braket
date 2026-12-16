@@ -31,6 +31,17 @@ def main():
         for int i in {a,b} {total+=i; i=10; break;}''', ('TOTAL31',), ['1'])
     check_program(bra, '''int first=127; int last=128;
         for int[8] i in [first:last] {i=0;}''', (), [], diagnostic='assertion failed in ASSERT')
+    check_program(bra, '''int start=0; int total=0;
+        for int i in [start:2] {
+            if (i == 0) {i=4;} else {i+=1;}
+            for int j in [0:1] {i+=1;}
+            total+=i;
+            if (true) {int i=10; i+=1; total+=i;}
+            total+=i;
+        }''', ('TOTAL31',), ['63'])
+    check_program(bra, '''int total=0;
+        for int i in [0:1] {for int i in [0:1] {i+=5; total+=i;} total+=i;}''',
+        ('TOTAL31',), ['23'])
     print('Mutable runtime iterator numerical checks passed')
 
 

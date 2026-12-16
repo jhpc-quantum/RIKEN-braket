@@ -7658,7 +7658,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 angle_type = self.__angle_type(child.type, iterators) if value_type == ValueType.ANGLE else None
                 signed_type = self.__signed_integer_type(child.type, iterators) if isinstance(child.type, ast.IntType) else None
                 binding = _RuntimeIteratorBinding('QASM2QCX_VALIDATION_ITERATOR', value_type, uint_type, angle_type,
-                                                  signed_type if signed_type and signed_type.is_sized else None)
+                                                  signed_type if signed_type and signed_type.is_sized else None,
+                                                  self.__has_mutable_signed_iterator(child))
                 nested_runtime_ints = runtime_ints - {child.identifier.name}
                 if runtime and value_type == ValueType.INT:
                     nested_runtime_ints.add(child.identifier.name)
@@ -8026,18 +8027,31 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 return True
         return False
 
-    @staticmethod
-    def __has_mutable_signed_iterator(statement: ast.ForInLoop) -> bool:
+    def __has_mutable_signed_iterator(self, statement: ast.ForInLoop) -> bool:
         if not isinstance(statement.type, ast.IntType):
             return False
-        mutable = any(isinstance(child, ast.ClassicalAssignment)
-                      and isinstance(child.lvalue, ast.Identifier)
-                      and child.lvalue.name == statement.identifier.name for child in statement.block)
-        if mutable and any(isinstance(child, (ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
-                                               ast.SwitchStatement, ast.CompoundStatement))
-                           for child in statement.block):
-            raise UnsupportedOpenQASMError('nested control flow in mutable iterator loop')
-        return mutable
+        name = statement.identifier.name
+        def writes(statements: list[ast.Statement]) -> bool:
+            found = False
+            for child in statements:
+                if isinstance(child, ast.ClassicalAssignment) and isinstance(child.lvalue, ast.Identifier):
+                    found |= child.lvalue.name == name
+                elif isinstance(child, ast.ForInLoop):
+                    if child.identifier.name != name:
+                        found |= writes(child.block)
+                elif isinstance(child, ast.BranchingStatement):
+                    found |= writes(child.if_block)
+                    found |= writes(child.else_block)
+                elif isinstance(child, ast.WhileLoop):
+                    found |= writes(child.block)
+                elif isinstance(child, ast.CompoundStatement):
+                    found |= writes(child.statements)
+                elif isinstance(child, ast.SwitchStatement):
+                    for block in self.__switch_blocks(child):
+                        found |= writes(block.statements)
+            return found
+
+        return writes(statement.block)
 
     def visit_ForInLoop(self, statement: ast.ForInLoop) -> None:
         self.__validate_loop_header(statement)
