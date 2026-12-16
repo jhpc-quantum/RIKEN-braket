@@ -7531,10 +7531,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__validate_loop_bool_initializer(child.rvalue, value_type, runtime_value,
                                                           iterators, runtime_ints)
                 elif binding.value_type == ValueType.ANGLE:
-                    if child.op.name != '=':
+                    if child.op.name not in ('=', '+=', '-='):
                         raise UnsupportedOpenQASMError('mutable angle iterator assignment operator')
                     if value_type not in (ValueType.FLOAT, ValueType.ANGLE):
                         raise UnsupportedOpenQASMError('angle conversion requires float or angle input')
+                    if child.op.name != '=':
+                        expression = self.__angle_assignment_expression(child)
+                        self.__loop_expression_info(expression, iterators)
                 else:
                     if child.op.name not in ('=', '+=', '-=', '*=', '/=', '%='):
                         raise UnsupportedOpenQASMError('mutable iterator assignment operator')
@@ -15171,9 +15174,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
             if isinstance(binding, _RuntimeIteratorBinding) and binding.mutable:
                 if binding.value_type == ValueType.ANGLE:
-                    if statement.op.name != '=':
+                    if statement.op.name not in ('=', '+=', '-='):
                         raise UnsupportedOpenQASMError('mutable angle iterator assignment operator')
-                    self.__emit_angle_copy(binding.storage, binding.angle_type, statement.rvalue)
+                    expression = self.__angle_assignment_expression(statement)
+                    self.__emit_angle_copy(binding.storage, binding.angle_type, expression)
                     return
                 if binding.value_type == ValueType.BOOL:
                     if statement.op.name != '=':
