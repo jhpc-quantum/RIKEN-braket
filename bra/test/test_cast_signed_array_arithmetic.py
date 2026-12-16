@@ -38,7 +38,7 @@ class CastSignedArrayArithmeticTests(unittest.TestCase):
     def test_unsupported_and_invalid_nested_operands_are_rejected(self):
         prefix = 'OPENQASM 3; array[int[8],1] a={1}; uint[8] u=1; int[8] x=0; '
         for expression in ('int[8](a[0]+u)', 'int[8](int[8](a[0]+u))',
-                           'int[8](a[0]**2)', 'int[8](a[1]+1)',
+                           'int[8](a[1]+1)',
                            'int[8](a[true]+1)'):
             for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
                 if expression == 'int[8](a[1]+1)' and wrapper.startswith('for '):
@@ -46,6 +46,9 @@ class CastSignedArrayArithmeticTests(unittest.TestCase):
                     continue
                 with self.subTest(expression=expression, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert(prefix + wrapper.format('x=' + expression + ';'))
+
+    def test_sized_array_exponentiation_inside_cast(self):
+        convert('OPENQASM 3; array[int[8],1] a={1}; int[8] x=0; x=int[8](a[0]**2);')
 
 
 if __name__ == '__main__':
