@@ -1552,8 +1552,9 @@ counts and zeroing oversized shifts are documented converter choices.
 
 The outer array-element index in `phases[index][selector]` retains the existing
 static/runtime integer-index rules, including negative indices and runtime
-bounds checks. Runtime-dependent ranges are supported only as
-[scalar-bit loop sources](#runtime-dependent-angle-bit-range-loops). Names,
+bounds checks. Runtime-dependent angle ranges also support
+[plain assignments](#plain-assignments-to-runtime-angle-bit-ranges) and
+[scalar-bit loops](#runtime-dependent-angle-bit-range-loops). Names,
 types, widths, static bounds, and read-only targets are validated in skipped
 bodies and empty loops without evaluating runtime array indices or arithmetic.
 Temporary storage is released on success and failure while caller-owned storage
@@ -1596,12 +1597,37 @@ p(phases[index]) q;
 
 Bit selections on unsized angles, computed angle expressions or cast results,
 further indexing of a selection result, runtime-dependent bit ranges outside
-the supported [iteration context](#runtime-dependent-angle-bit-range-loops),
+the documented assignment and expression contexts,
 aliases, multidimensional arrays, and INT/UINT bit slicing remain unsupported.
 Arithmetic compound assignments to angle selections remain unsupported: a
 selection is a bit register, so it does not inherit angle addition or scaling.
 Use an explicitly sized temporary before selecting bits from an unsized angle.
 No new bra instruction or build option is required.
+
+#### Plain assignments to runtime angle-bit ranges
+
+Explicitly sized scalar angles, angle-array elements, and mutable angle-array
+iterators accept `=` with runtime-dependent start, stop, or step. The RHS must
+be a supported fixed-width bit-register value or expression. Its width must
+match the number of selected positions when the assignment executes.
+
+```qasm
+angle[8] phase = angle[8]("10000000");
+int first = 1;
+int last = 3;
+phase[first:last] = "101"; // phase now stores "10001010".
+```
+
+The destination element address and its value are captured before the bounds.
+Positions are evaluated once, checked, normalized, and required to be distinct;
+the selected count must match the RHS width. The RHS is evaluated before a
+single destination update, so overlapping reads use the original value and
+unselected bits remain unchanged. Runtime checks and RHS evaluation occur only
+on reached paths. Names, types, and syntax are still checked on skipped paths.
+Iterator updates affect only the private copy. Runtime range compound
+assignments and runtime-dependent range RHS expressions remain outside this
+assignment subset. Position storage and generated output use the existing
+limits for runtime bit ranges.
 
 #### Runtime single-bit indexing on sized angles
 
@@ -1611,8 +1637,8 @@ Supported integer expressions include arithmetic, enclosing loop iterators,
 integer-array elements, and integer-valued calls such as `popcount`.
 Index names follow declaration order and iterator shadowing. Floating-point,
 Boolean, and scalar bit indices require a supported explicit integer cast.
-Runtime-valued discrete sets are described next. Runtime-dependent ranges are
-supported only as [scalar-bit loop sources](#runtime-dependent-angle-bit-range-loops).
+Runtime-valued discrete sets are described next. Runtime-dependent ranges also
+support the assignment and loop subsets described above and below.
 
 The result is always `bit[1]`, including for an angle constant with a runtime
 index. It supports the register consumers and equal-width casts described
@@ -1743,8 +1769,8 @@ p(phases[0]) q;
 ```
 
 No variable-width register storage, new bra instruction, or build option is
-required. Runtime-dependent ranges are supported only as
-[scalar-bit loop sources](#runtime-dependent-angle-bit-range-loops);
+required. Runtime-dependent ranges also support the documented assignment and
+[scalar-bit loop](#runtime-dependent-angle-bit-range-loops) subsets;
 general variable-width selection results remain separate work.
 
 #### Scalar angle arithmetic
@@ -10433,9 +10459,10 @@ for angle[4] phase in phases {
 ```
 
 Selected-bit assignments on explicitly sized angle iterators support the same
-static selections, runtime single indices, and runtime sets as writable scalar
+static selections, runtime single indices, runtime sets, and plain runtime
+range assignments as writable scalar
 angles. They use the same RHS, bounds, duplicate-index, and operand-capture
-rules; runtime-dependent range destinations and unsized angle bit selections
+rules; runtime range compound assignments and unsized angle bit selections
 remain unsupported. For example:
 
 ```qasm
@@ -11158,7 +11185,7 @@ option is required.
 
 Unsized angles, computed angle sources or cast results, computed expressions
 and runtime-dependent range expression reads on ordinary bit-register sources
-outside the loop subsets above, runtime range destinations on angle sources, aliases,
+outside the loop subsets above, aliases,
 and multidimensional arrays remain outside this feature.
 
 ### Runtime-dependent angle bit-range loops
@@ -11407,8 +11434,8 @@ The current prototype does not reliably support:
 - angle-by-angle multiplication, scaling by types other than same-width UINT,
   `uint / angle`, `angle /= angle`, mixed angle/non-angle comparisons and bitwise
   operations, compound operators other than `+=`/`-=`/`*=`/`/=`/`&=`/`|=`/`^=`/`<<=`/`>>=`,
-  runtime-dependent angle bit ranges outside scalar-bit iteration, ANGLE/UINT casts,
-  and direct whole-register copies,
+  runtime-dependent angle bit ranges outside the documented iteration, casts,
+  copies, expression and plain destination-assignment subsets,
   bit selections on unsized angles, arithmetic compound
   assignments to angle bit selections, INT/UINT bit slicing, multidimensional angle arrays,
   iteration over angle-valued ranges/sets,
@@ -11494,6 +11521,11 @@ fusion. Run it with `--bra /path/to/bra`.
 iterator assignments, overlapping copies, runtime indices and sets, source
 independence, error checks, nested loops, and gates with and without fusion. Run
 it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_runtime_angle_range_destination_numerical.py` checks runtime
+angle-range assignments, range order and bounds, overlaps, array and iterator
+targets, reached and skipped errors, and gates with and without fusion. Run it
+with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
