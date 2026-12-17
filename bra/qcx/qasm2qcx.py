@@ -592,6 +592,7 @@ class _RuntimeAngleRangeCopyInfo:
     destination: _RuntimeAngleBitRangeSelection
     source: _RuntimeBitRegisterExpression
     capacity: int
+    operator: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -12383,7 +12384,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __runtime_angle_range_destination_copy_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeAngleRangeCopyInfo | None:
-        if statement.op.name != '=':
+        if statement.op.name not in ('=', '&=', '|=', '^='):
             return None
         destination = self.__angle_bit_selection(statement.lvalue, iterators, destination=True,
                                                  allow_runtime_range=True)
@@ -12403,7 +12404,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         capacity = min(destination.angle_type.width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS)
         if not 1 <= capacity <= self.QCX_INT_MAX:
             raise InvalidBitOperandException('Runtime angle range copy capacity must fit QCX INT indexing')
-        return _RuntimeAngleRangeCopyInfo(destination, tree, capacity)
+        return _RuntimeAngleRangeCopyInfo(destination, tree, capacity, statement.op.name)
 
     def __runtime_angle_range_destination_assignment_info(
             self, statement: ast.ClassicalAssignment,
@@ -16103,9 +16104,25 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 capacity=info.capacity)
             self.__check_distinct_bit_range_positions(
                 positions, count, info.destination.angle_type.width, label + '_DESTINATION')
+            original = None
+            if info.operator != '=':
+                original = self.__add_temporary_int_array(info.capacity, 'ANGLE_RANGE_COMPOUND_ORIGINAL')
+                index = self.__add_new_temporary_variable(ValueType.INT)
+                position = self.__add_new_temporary_variable(ValueType.INT)
+                scratch = self.__add_new_temporary_variable(ValueType.UINT)
+                self.__qcx_lines.extend([
+                    f'LET {index} := 0', f'@{label}_ORIGINAL', f'JUMPIF {label}_ORIGINAL_END {index} >= {count}',
+                    f'LET {position} := {positions}:{index}', f'LET {scratch} := {result}',
+                    f'LET {scratch} >>= {position}', f'LET {scratch} &= 1',
+                    f'LET {original}:{index} := :INT:{scratch}', f'LET {index} += 1',
+                    f'JUMP {label}_ORIGINAL', f'@{label}_ORIGINAL_END',
+                ])
             with self.__runtime_bit_register_expression_value(info.source, label + '_SOURCE') as (snapshot, source_count):
                 self.__qcx_lines.append(f'ASSERT {source_count} == {count}')
                 index = self.__add_new_temporary_variable(ValueType.INT)
+                if original is not None:
+                    self.__combine_bit_range_snapshots(original, snapshot, info.operator, index, count, label)
+                    snapshot = original
                 position = self.__add_new_temporary_variable(ValueType.INT)
                 bit = self.__add_new_temporary_variable(ValueType.INT)
                 self.__qcx_lines.extend([
