@@ -552,6 +552,12 @@ class _RuntimeAngleBitRangeSelection:
 
 
 @dataclasses.dataclass(frozen=True)
+class _RuntimeAngleRangeAssignmentInfo:
+    selection: _RuntimeAngleBitRangeSelection
+    rhs_width: int
+
+
+@dataclasses.dataclass(frozen=True)
 class _RuntimeBitRegisterExpression:
     expression: ast.Expression
     capacity: int
@@ -7504,7 +7510,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         and binding.value_type == ValueType.ANGLE
                         and isinstance(child, ast.ClassicalAssignment)
                         and isinstance(target, ast.IndexedIdentifier)):
-                    if self.__angle_bit_assignment_info(child, iterators) is None:
+                    if (self.__runtime_angle_range_destination_assignment_info(child, iterators) is None
+                            and self.__angle_bit_assignment_info(child, iterators) is None):
                         raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
                     continue
                 if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
@@ -7944,6 +7951,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 return
             if (node.op.name == '=' and self.__runtime_range_expression_assignment_info(
                     node.lvalue, node.rvalue, iterators) is not None):
+                return
+            if self.__runtime_angle_range_destination_assignment_info(node, iterators) is not None:
                 return
             if self.__validate_angle_bit_assignment(node, iterators):
                 return
@@ -12349,6 +12358,21 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             iterators: set[str] | dict[str, ValueType] | None = None) -> bool:
         return self.__angle_bit_assignment_info(statement, iterators) is not None
 
+    def __runtime_angle_range_destination_assignment_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeAngleRangeAssignmentInfo | None:
+        selection = self.__angle_bit_selection(statement.lvalue, iterators, destination=True,
+                                               allow_runtime_range=True)
+        if not isinstance(selection, _RuntimeAngleBitRangeSelection):
+            return None
+        if statement.op.name != '=':
+            raise UnsupportedOpenQASMError('runtime angle range compound assignment')
+        width = self.__bit_register_expression_width(statement.rvalue, iterators)
+        if width is None or not 1 <= width <= self.MAX_RUNTIME_BIT_RANGE_POSITIONS:
+            raise InvalidBitOperandException('A runtime angle range assignment requires a known-width bit register RHS')
+        self.__validate_bitwise_indices(statement.rvalue, iterators)
+        return _RuntimeAngleRangeAssignmentInfo(selection, width)
+
     def __angle_bit_assignment_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _AngleBitAssignmentInfo | None:
@@ -15345,6 +15369,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if compound is not None:
             self.__emit_runtime_register_assignment(compound)
             return
+        angle_range_destination = self.__runtime_angle_range_destination_assignment_info(statement)
+        if angle_range_destination is not None:
+            self.__emit_runtime_angle_range_destination_assignment(angle_range_destination, statement.rvalue)
+            return
         angle_bits = self.__angle_bit_assignment_info(statement)
         if angle_bits is not None:
             self.__emit_angle_bit_assignment(angle_bits.selection, statement.rvalue, angle_bits.binary_operator)
@@ -15979,6 +16007,59 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for previous in indices[:position]:
                 self.__qcx_lines.append(f'ASSERT {index} \\= {previous}')
 
+    def __angle_bit_destination(self, source: ast.Identifier | ast.IndexExpression) -> str:
+        if isinstance(source, ast.IndexExpression):
+            target, _ = self.__array_access(source)
+            return target
+        name = source.name
+        binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
+        if binding is not None:
+            if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
+                    and binding.value_type == ValueType.ANGLE):
+                raise InvalidBitOperandException('An angle bit selection target must be mutable')
+            return binding.storage
+        target = self.__capitalize_variable_name(name)
+        if self.__type_of(target) != ValueType.ANGLE:
+            raise InvalidBitOperandException('An angle bit selection target must have angle type')
+        return target
+
+    def __emit_runtime_angle_range_destination_assignment(
+            self, info: _RuntimeAngleRangeAssignmentInfo, expression: ast.Expression) -> None:
+        selection, width = info.selection, info.rhs_width
+        if len(self.__qcx_lines) + 12 * width + 1 > self.MAX_LOOP_OUTPUT_LINES:
+            raise InvalidBitOperandException('Runtime angle range assignment exceeds QCX output limit')
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        previous_used = self.__used_temporary_variables.copy()
+        label = f'QASM2QCX_ANGLE_RANGE_ASSIGNMENT_{self.__array_index}'
+        self.__array_index += 1
+        try:
+            self.__expression_kind = ExpressionKind.ARITHMETIC
+            target = self.__angle_bit_destination(selection.source)
+            result = self.__add_new_temporary_variable(
+                ValueType.UINT, _UnsignedIntegerType(selection.angle_type.width, True))
+            self.__qcx_lines.append(f'LET {result} := {target}')
+            positions, count = self.__capture_bit_range_positions(
+                selection.bounds, selection.angle_type.width, label, capacity=width)
+            self.__qcx_lines.append(f'ASSERT {count} == {width}')
+            indices = []
+            for offset in range(width):
+                index = self.__add_new_temporary_variable(ValueType.INT)
+                indices.append(index)
+                self.__qcx_lines.append(f'LET {index} := {positions}:{offset}')
+            self.__check_distinct_angle_bit_indices(tuple(indices))
+            with self.__bit_register_expression_value(expression) as bits:
+                for index, bit in zip(indices, bits):
+                    self.__emit_runtime_angle_bit_update(result, selection.angle_type, index, bit)
+            if len(self.__qcx_lines) + 1 > self.MAX_LOOP_OUTPUT_LINES:
+                raise InvalidBitOperandException('Runtime angle range assignment exceeds QCX output limit')
+            self.__qcx_lines.append(f'LET {target} := {result}')
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
+
     def __emit_angle_bit_assignment(
             self, selection: _AngleBitSelection, expression: ast.Expression,
             operator: str | None = None) -> None:
@@ -15986,22 +16067,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         previous_used = self.__used_temporary_variables.copy()
         try:
             self.__expression_kind = ExpressionKind.ARITHMETIC
-            if isinstance(selection.source, ast.IndexExpression):
-                # Capture and check the destination element once. Keep its
-                # index reserved while the RHS evaluates its own accesses.
-                target, _ = self.__array_access(selection.source)
-            else:
-                name = selection.source.name
-                binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
-                if binding is not None:
-                    if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
-                            and binding.value_type == ValueType.ANGLE):
-                        raise InvalidBitOperandException('An angle bit selection target must be mutable')
-                    target = binding.storage
-                else:
-                    target = self.__capitalize_variable_name(name)
-                    if self.__type_of(target) != ValueType.ANGLE:
-                        raise InvalidBitOperandException('An angle bit selection target must have angle type')
+            target = self.__angle_bit_destination(selection.source)
             indices = self.__capture_angle_bit_indices(selection)
             if isinstance(selection, _RuntimeAngleBitSetSelection):
                 self.__check_distinct_angle_bit_indices(indices)

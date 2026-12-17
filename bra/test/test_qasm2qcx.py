@@ -24939,7 +24939,7 @@ class StaticAngleBitSelectionWriteTests(unittest.TestCase):
         prefix = ('const angle[4] A = pi; angle[4] a = pi; array[angle[4], 2] phases; '
                   'bit scalar; bit[2] pair; int index = 0; ')
         for body in ('A[0] = "1";', 'a[0] = scalar;', 'a[0] = true;', 'a[0] = pair;',
-                     'a[0:1] = "1";', 'a[{0, 0}] = "11";', 'a[index:3] = "1";',
+                     'a[0:1] = "1";', 'a[{0, 0}] = "11";', 'a[index:3] = scalar;',
                      'a[0] ^= true;', 'phases[index][0] <<= 0.5;'):
             for wrapper in ('{}', 'if (false) {{ {} }}', 'for int outer in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
