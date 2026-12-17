@@ -10356,7 +10356,8 @@ for angle[8] phase in phases {
 
 Nested supported range, set, array, bit-register, and `while` loops are accepted.
 `break` exits the nearest loop; `continue` advances to its next iteration. Whole-array
-loops and supported static and runtime slice loops accept `=`, `+=`, and `-=` on
+loops and supported static and runtime slice loops accept `=`, `+=`, `-=`, `*=`,
+and `/=` on
 the angle iterator, including inside supported branches and nested loops. The
 assignment changes only the copied iterator value; later iterations read their own
 source elements. It follows the scalar angle conversion rules: a floating-point
@@ -10366,6 +10367,12 @@ itself requires an iterator at least as wide as the source array element.
 For `+=` and `-=`, both operands must be angles. They are evaluated at their
 promoted width, including modular wraparound, before the result is converted to
 the iterator width. Self-references in the RHS use the original iterator value.
+For `*=` and `/=`, the factor must be a UINT with the same effective width as
+the iterator, following the scalar angle scaling rules. Multiplication wraps at
+the iterator width and division uses the unsigned integer quotient of the stored
+bits. Both operands are captured before the result is written; a reached zero
+divisor fails through bra's UINT division check, while a skipped division does
+not execute that check.
 
 ```qasm
 array[angle[4], 2] phases = {angle[4]("0001"), angle[4]("0010")};
@@ -10380,6 +10387,17 @@ for angle[8] phase in phases {
 For example, subtracting `angle[8]("00000001")` from a zero-valued `angle[4]`
 iterator produces `11111111` at width 8, then `1111` when converted to width 4;
 the low-order bit can therefore cause a borrow even though it is discarded.
+
+```qasm
+array[angle[4], 2] phases = {angle[4]("0111"), angle[4]("1111")};
+uint[4] factor = 2;
+angle[4] total = 0.0;
+for angle[4] phase in phases {
+    phase /= factor;
+    total += phase;
+}
+// total has stored bits "1010"; phases is unchanged.
+```
 
 Other compound assignments, writes to selected iterator bits, and measurements
 into angle iterators remain unsupported. Source visibility, types, widths, index
@@ -11407,6 +11425,11 @@ and cleanup. Run with `--bra /path/to/bra`, including a UBSan build.
 writes, mixed-width borrow and wraparound, self-reference, native width, live
 source reads, control flow, shadowing, and gate parameters with and without
 fusion. Run it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_angle_iterator_scaling_numerical.py` checks UINT scaling,
+including zero divisors, self-referential factors, native width, source reads,
+control flow, shadowing, and gate parameters with and without fusion. Run it
+with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
