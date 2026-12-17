@@ -10357,7 +10357,7 @@ for angle[8] phase in phases {
 Nested supported range, set, array, bit-register, and `while` loops are accepted.
 `break` exits the nearest loop; `continue` advances to its next iteration. Whole-array
 loops and supported static and runtime slice loops accept `=`, `+=`, `-=`, `*=`,
-and `/=` on
+`/=`, `&=`, `|=`, and `^=` on
 the angle iterator, including inside supported branches and nested loops. The
 assignment changes only the copied iterator value; later iterations read their own
 source elements. It follows the scalar angle conversion rules: a floating-point
@@ -10373,6 +10373,10 @@ the iterator width and division uses the unsigned integer quotient of the stored
 bits. Both operands are captured before the result is written; a reached zero
 divisor fails through bra's UINT division check, while a skipped division does
 not execute that check.
+For `&=`, `|=`, and `^=`, both operands must be angles. Narrower operands are
+widened by appending low zero bits; the bitwise result is computed at the
+promoted width and then converted to the iterator width. Both operands are
+captured before the iterator is updated, including for self-references.
 
 ```qasm
 array[angle[4], 2] phases = {angle[4]("0001"), angle[4]("0010")};
@@ -10397,6 +10401,17 @@ for angle[4] phase in phases {
     total += phase;
 }
 // total has stored bits "1010"; phases is unchanged.
+```
+
+```qasm
+array[angle[4], 1] phases = {angle[4]("0111")};
+angle[8] mask = angle[8]("10000001");
+angle[4] result = 0.0;
+for angle[4] phase in phases {
+    phase ^= mask; // "01110000" ^ "10000001" narrows to "1111".
+    result = phase;
+}
+// result has stored bits "1111"; phases is unchanged.
 ```
 
 Other compound assignments, writes to selected iterator bits, and measurements
@@ -11430,6 +11445,11 @@ fusion. Run it with `--bra /path/to/bra`.
 including zero divisors, self-referential factors, native width, source reads,
 control flow, shadowing, and gate parameters with and without fusion. Run it
 with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_angle_iterator_bitwise_numerical.py` checks bitwise iterator
+writes, mixed-width conversion, self-reference, slices, nested loops, live
+source reads, reached and skipped errors, and gate parameters with and without
+fusion. Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
