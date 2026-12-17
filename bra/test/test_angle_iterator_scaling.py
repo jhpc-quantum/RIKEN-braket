@@ -1,6 +1,7 @@
 """UINT scaling assignment to angle array iterators (#840)."""
 
 import unittest
+from unittest.mock import patch
 
 from test_qasm2qcx import convert, qasm2qcx
 
@@ -51,6 +52,56 @@ class AngleIteratorScalingTests(unittest.TestCase):
                 'for angle[8] value in a {if(true) {value*=uint[8](2);} '
                 'for angle[4] value in a {value/=uint[4](2);} '
                 'value/=uint[8](2);} value=1;')
+
+    def test_nested_control_and_shadowed_iterators(self):
+        bodies = ('if(value==angle[4]("0001")) {value*=factor;} else {value/=factor;}',
+                  'while(value==angle[4]("0001")) {value*=factor;}',
+                  'for int j in [0:1] {value/=factor;}',
+                  'for angle[4] value in a {value*=factor;} value/=factor;',
+                  '{value*=factor;}',
+                  'switch (int(popcount(value))) {case 0 {value*=factor;} default {value/=factor;}}')
+        for source in ('a', 'a[0:1]', 'a[first:1]'):
+            for body in bodies:
+                with self.subTest(source=source, body=body):
+                    convert('OPENQASM 3.1; array[angle[4],2] a={0.0,0.5}; int first=0; '
+                            'uint[4] factor=2; '
+                            f'for angle[4] value in {source} {{{body}}}')
+
+    def test_division_captures_operands_before_writing_iterator(self):
+        lines = convert('OPENQASM 3; array[angle[4],1] a={0.5}; uint[4] factor=2; '
+                        'for angle[4] value in a {value/=factor;}')
+        body = lines.index('@QASM2QCX_LOOP_0_BODY')
+        iterator = lines[body + 1].split()[1]
+        division = next(i for i in range(body + 1, len(lines)) if ' /= ' in lines[i])
+        writeback = next(i for i in range(division + 1, len(lines))
+                         if lines[i].startswith(f'LET {iterator} :='))
+        self.assertTrue(any(line.endswith(f' := {iterator}') for line in lines[body + 2:division]))
+        self.assertEqual(sum(line.endswith(' := FACTOR63') for line in lines[body + 2:division]), 1)
+        self.assertGreater(writeback, division)
+        self.assertFalse(any(line.startswith('LET A1:') for line in lines[body + 1:]))
+
+    def test_skipped_bodies_validate_types_without_evaluating_accesses(self):
+        prefix = ('OPENQASM 3; array[angle[4],2] a={0.0,0.5}; '
+                  'array[uint[4],1] factors={2}; int bad=9; ')
+        convert(prefix + 'for angle[4] value in a {if(false) {value/=factors[bad];}}')
+        for body in ('if(false) {value*=uint[8](2);}', 'while(false) {value/=missing;}'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + 'for angle[4] value in a {' + body + '}')
+
+    def test_failed_emission_preserves_caller_storage(self):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3; array[angle[4],2] a={0.0,0.5};')
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        caller = converter._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        loop = qasm2qcx.openqasm3.parse(
+            'OPENQASM 3; for angle[4] value in a {value/=uint[4](2);}').statements[0]
+        with patch.object(converter, '_QASM2QCXConverter__emit_angle_copy',
+                          side_effect=RuntimeError('angle assignment emission failed')):
+            with self.assertRaisesRegex(RuntimeError, 'angle assignment emission failed'):
+                converter.visit(loop)
+        self.assertEqual(converter._QASM2QCXConverter__used_temporary_variables, {caller})
+        self.assertEqual(converter._QASM2QCXConverter__loop_bindings, [])
+        self.assertEqual(converter._QASM2QCXConverter__loop_contexts, [])
 
 
 if __name__ == '__main__':
