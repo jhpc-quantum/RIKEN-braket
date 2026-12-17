@@ -31,11 +31,11 @@ class MutableAngleArrayIteratorAuditTests(unittest.TestCase):
                 with self.subTest(source=source, iterator=iterator):
                     convert(prefix + f'for {iterator} value in {source} {{total=value;}}')
 
-    def test_iterator_bit_writes_remain_rejected(self):
+    def test_iterator_bit_writes_convert(self):
         prefix = 'OPENQASM 3; array[angle[4],3] phases={0.0,0.5,1.0}; int first=0; '
         for source in ('phases', 'phases[0:1]', 'phases[first:1]'):
             for body in ('value[0]="1";', 'if(false) {value[0]="1";}'):
-                with self.subTest(source=source, body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                with self.subTest(source=source, body=body):
                     convert(prefix + f'for angle[4] value in {source} {{{body}}}')
 
     def test_angle_range_and_set_iterators_remain_unsupported(self):

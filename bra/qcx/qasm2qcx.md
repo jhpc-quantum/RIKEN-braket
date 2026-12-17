@@ -1515,7 +1515,9 @@ bits change. The destination array index is evaluated and checked once and
 remains captured throughout RHS evaluation. Explicit RHS accesses evaluate
 their own indices. The complete result is built in private UINT storage before
 one destination write, so overlapping copies use the original source bits.
-Constants remain read-only, and selected-bit writes to angle iterators remain unsupported. Plain and bitwise
+Constants remain read-only. Selected-bit writes to explicitly sized angle
+array iterators update the iterator's private copy, leaving the source element
+unchanged. Plain and bitwise
 assignments to even a single-bit target require a register RHS such as `"1"`;
 accepting scalar `bit`, Boolean, or integer values for these RHS operands is
 outside this converter subset. Shift assignments use integer counts instead.
@@ -1688,13 +1690,14 @@ existing conversion-time validation. Names, types, widths, and read-only targets
 are still checked in skipped bodies and empty enclosing loops without inventing
 iterator values.
 
-Writable angles and array elements support `=`, `&=`, `|=`, `^=`, `<<=`, and
+Writable angles, array elements, and explicitly sized angle array iterators
+support `=`, `&=`, `|=`, `^=`, `<<=`, and
 `>>=` with the same RHS rules as other selections. After capturing and checking
 all destination positions, a native UINT bitmap rejects duplicate normalized
 positions before evaluating the RHS. For example, if `i == -1` for `angle[4] a`,
 `a[{i, 3}] = "11"` fails when reached. Repeated positions remain valid for reads
-and iteration. Constants remain read-only, and writes to selected bits of active
-angle iterators remain unsupported.
+and iteration. Constants remain read-only; iterator writes change only the
+iterator copy.
 
 Compound assignments snapshot the original selected bits before RHS evaluation.
 All RHS bits and calculations complete before one destination write; unselected
@@ -10429,8 +10432,24 @@ for angle[4] phase in phases {
 // result has stored bits "0100"; phases is unchanged.
 ```
 
-Other compound assignments, writes to selected iterator bits, and measurements
-into angle iterators remain unsupported. Source visibility, types, widths, index
+Selected-bit assignments on explicitly sized angle iterators support the same
+static selections, runtime single indices, and runtime sets as writable scalar
+angles. They use the same RHS, bounds, duplicate-index, and operand-capture
+rules; runtime-dependent range destinations and unsized angle bit selections
+remain unsupported. For example:
+
+```qasm
+array[angle[4], 1] phases = {angle[4]("1000")};
+angle[4] result = 0.0;
+for angle[4] phase in phases {
+    phase[0:1] = "11"; // The iterator now stores "1011".
+    result = phase;
+}
+// result stores "1011"; phases[0] remains "1000".
+```
+
+Other compound assignments and measurements into angle iterators remain
+unsupported. Source visibility, types, widths, index
 syntax, and assignments are validated even in empty enclosing loops; skipped paths do not
 execute runtime arithmetic, index checks, or operand domain checks.
 
@@ -11470,6 +11489,11 @@ with `--bra /path/to/bra`.
 writes, mixed-width conversion, self-reference, slices, nested loops, live
 source reads, reached and skipped errors, and gate parameters with and without
 fusion. Run it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_angle_iterator_bit_writes_numerical.py` checks selected-bit
+iterator assignments, overlapping copies, runtime indices and sets, source
+independence, error checks, nested loops, and gates with and without fusion. Run
+it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
