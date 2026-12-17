@@ -10357,7 +10357,7 @@ for angle[8] phase in phases {
 Nested supported range, set, array, bit-register, and `while` loops are accepted.
 `break` exits the nearest loop; `continue` advances to its next iteration. Whole-array
 loops and supported static and runtime slice loops accept `=`, `+=`, `-=`, `*=`,
-`/=`, `&=`, `|=`, and `^=` on
+`/=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` on
 the angle iterator, including inside supported branches and nested loops. The
 assignment changes only the copied iterator value; later iterations read their own
 source elements. It follows the scalar angle conversion rules: a floating-point
@@ -10377,6 +10377,11 @@ For `&=`, `|=`, and `^=`, both operands must be angles. Narrower operands are
 widened by appending low zero bits; the bitwise result is computed at the
 promoted width and then converted to the iterator width. Both operands are
 captured before the iterator is updated, including for self-references.
+For `<<=` and `>>=`, the shift operates on the iterator's stored bits at its
+own width. The count follows the scalar angle shift rules: UINT and nonnegative
+INT expressions are accepted, counts at least the width produce zero, and a
+reached negative signed count fails. The original iterator value and count are
+captured before writing the result, including for self-referential counts.
 
 ```qasm
 array[angle[4], 2] phases = {angle[4]("0001"), angle[4]("0010")};
@@ -10412,6 +10417,16 @@ for angle[4] phase in phases {
     result = phase;
 }
 // result has stored bits "1111"; phases is unchanged.
+```
+
+```qasm
+array[angle[4], 1] phases = {angle[4]("1001")};
+angle[4] result = 0.0;
+for angle[4] phase in phases {
+    phase <<= 2; // "1001" becomes "0100".
+    result = phase;
+}
+// result has stored bits "0100"; phases is unchanged.
 ```
 
 Other compound assignments, writes to selected iterator bits, and measurements
@@ -11440,6 +11455,11 @@ and cleanup. Run with `--bra /path/to/bra`, including a UBSan build.
 writes, mixed-width borrow and wraparound, self-reference, native width, live
 source reads, control flow, shadowing, and gate parameters with and without
 fusion. Run it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_angle_iterator_shift_numerical.py` checks iterator shift
+assignments, count boundaries and self-references, slices, nested loops, source
+reads, reached and skipped errors, and gate parameters with and without fusion.
+Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_iterator_scaling_numerical.py` checks UINT scaling,
 including zero divisors, self-referential factors, native width, source reads,
