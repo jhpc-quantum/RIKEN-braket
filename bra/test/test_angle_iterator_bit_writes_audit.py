@@ -15,10 +15,10 @@ class AngleIteratorBitWritesAuditTests(unittest.TestCase):
                 with self.subTest(target=target, op=op):
                     convert(prefix + f'{target} {op} ' + ('1' if op in ('<<=', '>>=') else rhs) + ';')
 
-    def test_scalar_runtime_range_compounds_remain_unsupported(self):
+    def test_scalar_runtime_range_compounds_convert(self):
         prefix = 'OPENQASM 3; angle[4] a=0.0; int i=0; int j=1; '
-        for body in ('a[i:j]<<=1;',):
-            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+        for body in ('a[i:j]<<=1;', 'a[i:j]>>=1;'):
+            with self.subTest(body=body):
                 convert(prefix + body)
 
     def test_iterator_selection_writes_convert(self):
