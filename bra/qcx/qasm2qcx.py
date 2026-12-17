@@ -7527,6 +7527,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         and isinstance(child, ast.ClassicalAssignment)
                         and isinstance(target, ast.IndexedIdentifier)):
                     if (self.__runtime_angle_range_destination_copy_info(child, iterators) is None
+                            and self.__static_angle_destination_runtime_rhs_info(child, iterators) is None
                             and self.__runtime_angle_range_destination_assignment_info(child, iterators) is None
                             and self.__angle_bit_assignment_info(child, iterators) is None):
                         raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
@@ -7810,6 +7811,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             iterators: dict[str, ValueType] | None = None) -> bool:
         if self.__runtime_angle_range_destination_copy_info(statement, iterators) is not None:
             return True
+        if self.__static_angle_destination_runtime_rhs_info(statement, iterators) is not None:
+            return True
         if (statement.op.name == '=' and self.__runtime_angle_range_register_assignment_info(
                 statement.lvalue, statement.rvalue, iterators) is not None):
             return True
@@ -7928,6 +7931,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__loop_index_info(node, iterators)
         if isinstance(node, ast.ClassicalAssignment):
             if self.__runtime_angle_range_destination_copy_info(node, iterators) is not None:
+                return
+            if self.__static_angle_destination_runtime_rhs_info(node, iterators) is not None:
                 return
             if self.__whole_to_runtime_array_slice_assignment_info(node, iterators) is not None:
                 return
@@ -12406,6 +12411,24 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidBitOperandException('Runtime angle range copy capacity must fit QCX INT indexing')
         return _RuntimeAngleRangeCopyInfo(destination, tree, capacity, statement.op.name)
 
+    def __static_angle_destination_runtime_rhs_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None
+            ) -> tuple[_StaticAngleBitSelection, _RuntimeBitRegisterExpression] | None:
+        if statement.op.name != '=':
+            return None
+        destination = self.__angle_bit_selection(statement.lvalue, iterators, destination=True,
+                                                 allow_runtime_range=True)
+        if not isinstance(destination, _StaticAngleBitSelection):
+            return None
+        shapes = self.__runtime_bit_register_expression_shapes(statement.rvalue, iterators, allow_angle_ranges=True)
+        if shapes[id(statement.rvalue)] < 0:
+            return None
+        tree = self.__runtime_bit_register_expression_info(statement.rvalue, shapes, iterators, allow_angle_ranges=True)
+        if not 1 <= destination.width <= self.MAX_RUNTIME_BIT_RANGE_POSITIONS:
+            raise InvalidBitOperandException('Static angle selection exceeds runtime snapshot limit')
+        return destination, tree
+
     def __runtime_angle_range_destination_assignment_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None
@@ -15269,6 +15292,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if angle_range_copy is not None:
             self.__emit_runtime_angle_range_destination_copy(angle_range_copy)
             return
+        static_angle_rhs = self.__static_angle_destination_runtime_rhs_info(statement)
+        if static_angle_rhs is not None:
+            self.__emit_static_angle_destination_runtime_rhs(*static_angle_rhs)
+            return
 
         if isinstance(statement.lvalue, ast.Identifier):
             name = statement.lvalue.name
@@ -16085,6 +16112,34 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if self.__type_of(target) != ValueType.ANGLE:
             raise InvalidBitOperandException('An angle bit selection target must have angle type')
         return target
+
+    def __emit_static_angle_destination_runtime_rhs(
+            self, destination: _StaticAngleBitSelection, tree: _RuntimeBitRegisterExpression) -> None:
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        previous_used = self.__used_temporary_variables.copy()
+        previous_temporaries = self.__declared_temporary_variables.copy()
+        label = f'QASM2QCX_STATIC_ANGLE_RHS_{self.__array_index}'
+        self.__array_index += 1
+        try:
+            self.__expression_kind = ExpressionKind.ARITHMETIC
+            target = self.__angle_bit_destination(destination.source)
+            result = self.__add_new_temporary_variable(
+                ValueType.UINT, _UnsignedIntegerType(destination.angle_type.width, True))
+            self.__qcx_lines.append(f'LET {result} := {target}')
+            with self.__runtime_bit_register_expression_value(tree, label + '_SOURCE') as (snapshot, count):
+                self.__qcx_lines.append(f'ASSERT {count} == {destination.width}')
+                bits = tuple(f'{snapshot}:{index}' for index in range(destination.width))
+                self.__emit_static_angle_bit_update(result, destination, bits)
+                self.__qcx_lines.append(f'LET {target} := {result}')
+            if len(self.__qcx_lines) > self.MAX_LOOP_OUTPUT_LINES:
+                raise InvalidBitOperandException('Static angle selection runtime assignment exceeds QCX output limit')
+            self.__hoist_temporary_declarations(previous_temporaries)
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
+            for temporary in self.__used_temporary_variables - previous_used:
+                self.__release_temporary_variable(temporary)
 
     def __emit_runtime_angle_range_destination_copy(self, info: _RuntimeAngleRangeCopyInfo) -> None:
         previous = (self.__expression_kind, self.__value, self.__value_type,
