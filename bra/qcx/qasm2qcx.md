@@ -1608,8 +1608,9 @@ No new bra instruction or build option is required.
 
 Explicitly sized scalar angles, angle-array elements, and mutable angle-array
 iterators accept `=` with runtime-dependent start, stop, or step. The RHS may
-be a supported fixed-width bit-register value or expression, or a direct
-runtime-dependent range on a supported bit register or explicitly sized angle.
+be a supported fixed-width bit-register value or expression, a direct
+runtime-dependent range, or a supported nested expression containing runtime
+bit-register and explicitly sized angle ranges.
 The selected lengths must match when the assignment executes.
 
 ```qasm
@@ -1629,8 +1630,7 @@ Iterator updates affect only the private copy. For a direct runtime-range RHS,
 the complete source range is captured independently after the destination is
 checked; its reached length is checked against the destination length before
 the update. Source positions may repeat, while duplicate normalized destination
-positions fail. Nested runtime-range RHS expressions remain outside this
-assignment subset. Position storage and generated output use the existing limits
+positions fail. Position storage and generated output use the existing limits
 for runtime bit ranges.
 
 ```qasm
@@ -1640,6 +1640,22 @@ int last = 3;
 int start = 3;
 int stop = 0;
 phase[first:last] = phase[start:-1:stop]; // phase now stores "00001100".
+```
+
+Nested RHS expressions may combine supported runtime ranges and fixed-width
+register leaves with `~`, `&`, `|`, `^`, `<<`, `>>`, `rotl`, and `rotr`.
+Each runtime range is captured independently. Binary operands must have equal
+reached lengths, and the complete RHS length must match the destination before
+the angle is updated. Explicit overlapping source reads see the original angle.
+Direct range copies and fixed-width RHS assignments retain their existing
+capture and check timing. Nested runtime-range RHS expressions for bitwise
+compound assignments to angle ranges remain unsupported.
+
+```qasm
+angle[4] phase = angle[4]("0011");
+int first = 0;
+int last = 3;
+phase[first:last] = ~phase[first:last]; // phase now stores "1100".
 ```
 
 The same destinations also accept `&=`, `|=`, and `^=` with a supported
@@ -6462,7 +6478,7 @@ Existing direct runtime-range copies and fixed-width RHS assignments retain
 their own capture/check timing.
 [Bitwise compound assignments](#bitwise-compound-assignments-with-runtime-range-expressions)
 also accept nested runtime bit-register and angle-range RHS expressions.
-Angle-bit destinations, aliases,
+Static angle-bit destinations, runtime angle-range compound destinations, aliases,
 concatenation, computed-result indexing, and general block-local declarations
 remain outside this subset. Exact capture/check order, duplicate rejection,
 and resource limits are documented converter policies.
@@ -11584,6 +11600,11 @@ Run it with `--bra /path/to/bra`.
 runtime bit and angle range copies into angle destinations, including repeated
 source positions, overlapping copies, length and bounds errors, iterators, and
 gates with and without fusion. Run it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_runtime_angle_range_expressions_numerical.py` checks nested
+runtime range expressions assigned to angle ranges, including mixed source
+types, overlapping reads, length checks, errors, reentry, iterator shadowing,
+and gates with and without fusion. Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
