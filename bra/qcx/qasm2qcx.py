@@ -555,6 +555,7 @@ class _RuntimeAngleBitRangeSelection:
 class _RuntimeAngleRangeAssignmentInfo:
     selection: _RuntimeAngleBitRangeSelection
     rhs_width: int
+    operator: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -7821,6 +7822,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (statement.op.name == '='
                 and self.__runtime_register_assignment_info(statement.lvalue, statement.rvalue, iterators) is not None):
             return True
+        if self.__runtime_angle_range_destination_assignment_info(statement, iterators) is not None:
+            return True
         if self.__validate_angle_bit_assignment(statement, iterators):
             return True
         if self.__runtime_bit_set_assignment_info(statement, iterators) is not None:
@@ -12365,13 +12368,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                                                allow_runtime_range=True)
         if not isinstance(selection, _RuntimeAngleBitRangeSelection):
             return None
-        if statement.op.name != '=':
+        if statement.op.name not in ('=', '&=', '|=', '^='):
             raise UnsupportedOpenQASMError('runtime angle range compound assignment')
         width = self.__bit_register_expression_width(statement.rvalue, iterators)
         if width is None or not 1 <= width <= self.MAX_RUNTIME_BIT_RANGE_POSITIONS:
             raise InvalidBitOperandException('A runtime angle range assignment requires a known-width bit register RHS')
         self.__validate_bitwise_indices(statement.rvalue, iterators)
-        return _RuntimeAngleRangeAssignmentInfo(selection, width)
+        return _RuntimeAngleRangeAssignmentInfo(selection, width, statement.op.name)
 
     def __angle_bit_assignment_info(
             self, statement: ast.ClassicalAssignment,
@@ -16048,7 +16051,21 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 indices.append(index)
                 self.__qcx_lines.append(f'LET {index} := {positions}:{offset}')
             self.__check_distinct_angle_bit_indices(tuple(indices))
-            with self.__bit_register_expression_value(expression) as bits:
+            if info.operator == '=':
+                values = self.__bit_register_expression_value(expression)
+            else:
+                scratch = self.__add_new_temporary_variable(ValueType.UINT)
+                old_bits = []
+                for index in indices:
+                    bit = self.__add_new_temporary_variable(ValueType.BIT)
+                    old_bits.append(bit)
+                    self.__qcx_lines.extend([
+                        f'LET {scratch} := {result}', f'LET {scratch} >>= {index}',
+                        f'LET {scratch} &= 1', f'LET {bit} := :INT:{scratch}',
+                    ])
+                lhs = ast.IndexExpression(selection.source, [selection.bounds])
+                values = self.__bit_register_operation_values(lhs, tuple(old_bits), info.operator[:-1], expression)
+            with values as bits:
                 for index, bit in zip(indices, bits):
                     self.__emit_runtime_angle_bit_update(result, selection.angle_type, index, bit)
             if len(self.__qcx_lines) + 1 > self.MAX_LOOP_OUTPUT_LINES:
