@@ -30,7 +30,7 @@ class AngleIteratorAdditiveTests(unittest.TestCase):
 
     def test_invalid_writes_rejected_even_in_empty_outer_loop(self):
         for body in ('value+=1;', 'value-=0.5;', 'value+=true;', 'value+=missing;',
-                     'value[0]="1";', 'value=measure q;'):
+                     'value[0]="11";', 'value=measure q;'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3; qubit q; array[angle[4],2] a; '
                         'for int i in [1:0] {for angle[4] value in a {' + body + '}}')

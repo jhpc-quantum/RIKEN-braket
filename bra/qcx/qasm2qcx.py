@@ -3293,8 +3293,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise UnsupportedOpenQASMError('bit selection requires an explicitly sized angle')
         if destination:
             if active:
-                raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
-            if name in self.__const_angle_values:
+                binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
+                if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
+                        and binding.value_type == ValueType.ANGLE):
+                    raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
+            elif name in self.__const_angle_values:
                 self.__reject_constant_angle_target(ast.Identifier(name), iterators)
         if allow_runtime_range:
             range_selection = self.__runtime_angle_bit_range(source, angle_type, selector, iterators)
@@ -7497,6 +7500,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if target is not None and self.__operand_name(target) in iterators:
                 name = self.__operand_name(target)
                 binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
+                if (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
+                        and binding.value_type == ValueType.ANGLE
+                        and isinstance(child, ast.ClassicalAssignment)
+                        and isinstance(target, ast.IndexedIdentifier)):
+                    if self.__angle_bit_assignment_info(child, iterators) is None:
+                        raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
+                    continue
                 if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
                         and isinstance(child, ast.ClassicalAssignment) and isinstance(target, ast.Identifier)):
                     raise UnsupportedOpenQASMError('assignment to a for-loop iterator')
@@ -8078,6 +8088,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for child in statements:
                 if isinstance(child, ast.ClassicalAssignment) and isinstance(child.lvalue, ast.Identifier):
                     found |= child.lvalue.name == name
+                elif (isinstance(statement.type, ast.AngleType)
+                      and isinstance(child, ast.ClassicalAssignment)
+                      and isinstance(child.lvalue, ast.IndexedIdentifier)):
+                    found |= child.lvalue.name.name == name
                 elif isinstance(child, ast.ForInLoop):
                     if child.identifier.name != name:
                         found |= writes(child.block)
@@ -15977,9 +15991,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 # index reserved while the RHS evaluates its own accesses.
                 target, _ = self.__array_access(selection.source)
             else:
-                target = self.__capitalize_variable_name(selection.source.name)
-                if self.__type_of(target) != ValueType.ANGLE:
-                    raise InvalidBitOperandException('An angle bit selection target must have angle type')
+                name = selection.source.name
+                binding = next((scope[name] for scope in reversed(self.__loop_bindings) if name in scope), None)
+                if binding is not None:
+                    if not (isinstance(binding, _RuntimeIteratorBinding) and binding.mutable
+                            and binding.value_type == ValueType.ANGLE):
+                        raise InvalidBitOperandException('An angle bit selection target must be mutable')
+                    target = binding.storage
+                else:
+                    target = self.__capitalize_variable_name(name)
+                    if self.__type_of(target) != ValueType.ANGLE:
+                        raise InvalidBitOperandException('An angle bit selection target must have angle type')
             indices = self.__capture_angle_bit_indices(selection)
             if isinstance(selection, _RuntimeAngleBitSetSelection):
                 self.__check_distinct_angle_bit_indices(indices)

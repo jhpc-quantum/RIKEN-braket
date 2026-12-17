@@ -19296,10 +19296,9 @@ class StaticAngleBitSelectionFoundationTests(unittest.TestCase):
         ScalarAngleFoundationTests.converter(self,
             'array[angle[4], 2] phases; bit[1] result; '
             'for int outer in [1:0] { for angle[4] value in phases { result = value[0]; }}')
-        with self.assertRaises(qasm2qcx.QASM2QCXError):
-            ScalarAngleFoundationTests.converter(self,
-                'array[angle[4], 2] phases; for int outer in [1:0] { '
-                'for angle[4] value in phases { value[0] = "1"; }}')
+        ScalarAngleFoundationTests.converter(self,
+            'array[angle[4], 2] phases; for int outer in [1:0] { '
+            'for angle[4] value in phases { value[0] = "1"; }}')
 
     def test_assignment_accepts_matching_register(self):
         ScalarAngleFoundationTests.converter(self, 'angle[4] a = 0.0; a[0] = "1";')
@@ -19385,7 +19384,7 @@ class RuntimeAngleBitSelectionFoundationTests(unittest.TestCase):
         c = self.converter(prefix + 'for int outer in [1:0] {' + body + '}')
         self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
         for body in ('result = a[true];', 'a[index] = "11";',
-                     'for angle[4] value in phases { value[outer] = "1"; }'):
+                     'for angle[4] value in phases { value[outer] = "11"; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(prefix + 'for int outer in [1:0] {' + body + '}')
 
@@ -19731,7 +19730,7 @@ class RuntimeAngleBitSetSelectionFoundationTests(unittest.TestCase):
         self.assertEqual(c._QASM2QCXConverter__loop_bindings, [])
         for body in ('a[{outer}] = scalar;', 'for bit[1] b in a[{outer}] {}',
                      'for bit b in a[{outer}] { b = scalar; }',
-                     'for angle[4] value in phases { value[{outer}] = "1"; }'):
+                     'for angle[4] value in phases { value[{outer}] = "11"; }'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix + 'for int outer in [1:0] {' + body + '}')
 
@@ -24805,7 +24804,7 @@ class RuntimeAngleBitSelectionWriteTests(unittest.TestCase):
                   'array[angle[4], 2] phases; bit[1] one; bit scalar; ')
         for body in ('C[index] = "1";', 'unsized[index] = "1";', 'a[index] += "1";',
                      'a[index] = scalar;', 'a[index] = "11";', 'a[index] <<= true;',
-                     'for angle[4] value in phases { value[index] = one; }'):
+                     'for angle[4] value in phases { value[index] = scalar; }'):
             for wrapper in ('{}', 'for int outer in [1:0] {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
                     self.converter(prefix + wrapper.format(body))
@@ -24946,9 +24945,9 @@ class StaticAngleBitSelectionWriteTests(unittest.TestCase):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
                     self.converter(prefix + wrapper.format(body))
         for wrapper in ('{}', 'for int outer in [1:0] {{ {} }}'):
-            with self.assertRaisesRegex(qasm2qcx.QASM2QCXError, 'for-loop iterator'):
+            with self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter('array[angle[4], 2] phases; ' + wrapper.format(
-                    'for angle[4] value in phases { value[0] = "1"; }'))
+                    'for angle[4] value in phases { value[0] = "11"; }'))
 
     def test_reentry_shadowing_and_array_assignment_paths(self):
         self.converter('array[angle[4], 2] phases = {0.0, pi}; angle[4] a = pi; int visits = 0; '

@@ -1,4 +1,4 @@
-"""Characterize angle selection writes before iterator support (#846)."""
+"""Check scalar and iterator angle selection writes (#846)."""
 
 import unittest
 
@@ -21,7 +21,7 @@ class AngleIteratorBitWritesAuditTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + body)
 
-    def test_iterator_selection_writes_currently_rejected(self):
+    def test_iterator_selection_writes_convert(self):
         prefix = ('OPENQASM 3; array[angle[4],2] a={0.0,0.5}; '
                   'int first=0; int i=0; int j=1; ')
         for source in ('a', 'a[0:1]', 'a[first:1]'):
@@ -31,15 +31,31 @@ class AngleIteratorBitWritesAuditTests(unittest.TestCase):
                 for op in ('=', '&=', '|=', '^=', '<<=', '>>='):
                     body = f'{target} {op} ' + ('1' if op in ('<<=', '>>=') else rhs) + ';'
                     with self.subTest(source=source, body=body):
-                        with self.assertRaises(qasm2qcx.QASM2QCXError):
-                            convert(prefix + f'for angle[4] value in {source} {{{body}}}')
+                        convert(prefix + f'for angle[4] value in {source} {{{body}}}')
 
-    def test_skipped_and_empty_loop_writes_currently_rejected(self):
+    def test_skipped_and_empty_loop_writes_convert(self):
         prefix = 'OPENQASM 3; array[angle[4],1] a={0.0}; '
         for body in ('if(false) {value[0]="1";}', 'value[0]="1";'):
             loop = f'for angle[4] value in a {{{body}}}'
-            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+            with self.subTest(body=body):
                 convert(prefix + ('for int i in [1:0] {' + loop + '}' if body.startswith('value') else loop))
+
+    def test_invalid_writes_rejected_even_when_skipped(self):
+        prefix = 'OPENQASM 3; array[angle[4],1] a={0.0}; '
+        for body in ('value[4]="1";', 'value[0]="11";', 'value[0]=1;',
+                     'value[0]+="1";', 'value[{0,0}]="11";'):
+            for wrapper in ('{}', 'if(false) {{{}}}'):
+                with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    convert(prefix + 'for angle[4] value in a {' + wrapper.format(body) + '}')
+
+    def test_shadowing_and_non_angle_targets(self):
+        convert('OPENQASM 3; const angle[4] value=0.0; array[angle[4],1] a={0.0}; '
+                'for angle[4] value in a {value[0]="1"; '
+                'for angle[4] value in a {value[1]="1";} value[2]="1";}')
+        for body in ('for angle value in a {value[0]="1";}',
+                     'for int value in [0:1] {value[0]="1";}'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3; array[angle[4],1] a={0.0}; ' + body)
 
 
 if __name__ == '__main__':
