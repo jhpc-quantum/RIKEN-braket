@@ -1607,9 +1607,10 @@ No new bra instruction or build option is required.
 #### Plain assignments to runtime angle-bit ranges
 
 Explicitly sized scalar angles, angle-array elements, and mutable angle-array
-iterators accept `=` with runtime-dependent start, stop, or step. The RHS must
-be a supported fixed-width bit-register value or expression. Its width must
-match the number of selected positions when the assignment executes.
+iterators accept `=` with runtime-dependent start, stop, or step. The RHS may
+be a supported fixed-width bit-register value or expression, or a direct
+runtime-dependent range on a supported bit register or explicitly sized angle.
+The selected lengths must match when the assignment executes.
 
 ```qasm
 angle[8] phase = angle[8]("10000000");
@@ -1624,9 +1625,22 @@ the selected count must match the RHS width. The RHS is evaluated before a
 single destination update, so overlapping reads use the original value and
 unselected bits remain unchanged. Runtime checks and RHS evaluation occur only
 on reached paths. Names, types, and syntax are still checked on skipped paths.
-Iterator updates affect only the private copy. Runtime-dependent range RHS
-expressions remain outside this assignment subset. Position storage and generated output use the existing
-limits for runtime bit ranges.
+Iterator updates affect only the private copy. For a direct runtime-range RHS,
+the complete source range is captured independently after the destination is
+checked; its reached length is checked against the destination length before
+the update. Source positions may repeat, while duplicate normalized destination
+positions fail. Nested runtime-range RHS expressions remain outside this
+assignment subset. Position storage and generated output use the existing limits
+for runtime bit ranges.
+
+```qasm
+angle[8] phase = angle[8]("00000011");
+int first = 0;
+int last = 3;
+int start = 3;
+int stop = 0;
+phase[first:last] = phase[start:-1:stop]; // phase now stores "00001100".
+```
 
 The same destinations also accept `&=`, `|=`, and `^=` with a supported
 fixed-width bit-register RHS. The converter captures the original selected bits
@@ -11565,6 +11579,11 @@ it with `--bra /path/to/bra`.
 shifts, selection order, count boundaries, self-reference, reentry, array and
 iterator targets, reached and skipped errors, and gates with and without fusion.
 Run it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_runtime_angle_range_copies_numerical.py` checks direct
+runtime bit and angle range copies into angle destinations, including repeated
+source positions, overlapping copies, length and bounds errors, iterators, and
+gates with and without fusion. Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
