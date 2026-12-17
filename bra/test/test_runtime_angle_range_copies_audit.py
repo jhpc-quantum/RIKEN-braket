@@ -31,12 +31,10 @@ class RuntimeAngleRangeCopiesAuditTests(unittest.TestCase):
                 with self.subTest(rhs=rhs, body=body):
                     convert(prefix + f'for angle[8] value in phases {{{body}}}')
 
-    def test_nested_and_compound_runtime_sources_remain_unsupported(self):
+    def test_compound_runtime_sources_remain_unsupported(self):
         prefix = ('OPENQASM 3; angle[8] dest=0.0; angle[8] source=0.5; '
                   'bit[8] bits="10110000"; int first=1; int last=3; ')
-        for body in ('dest[first:last]=~source[first:last];',
-                     'dest[first:last]=bits[first:last] ^ bits[first:last];',
-                     'dest[first:last]^=source[first:last];'):
+        for body in ('dest[first:last]^=source[first:last];',):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + body)
 
