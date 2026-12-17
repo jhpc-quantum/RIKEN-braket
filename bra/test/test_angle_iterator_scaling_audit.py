@@ -44,17 +44,17 @@ class AngleIteratorScalingAuditTests(unittest.TestCase):
             with self.subTest(source=source):
                 convert(prefix + f'for angle[4] value in {source} {{value+=angle[4]("0001");}}')
 
-    def test_iterator_scaling_currently_rejected(self):
+    def test_iterator_scaling_converts(self):
         prefix = 'OPENQASM 3; array[angle[4],2] a={0.0,0.5}; int first=0; uint[4] factor=2; '
         for source in ('a', 'a[0:1]', 'a[first:1]'):
             for body in ('value*=factor;', 'value/=factor;', 'value*=uint[4](bit[4](value));',
                          'if(false) {value/=factor;}'):
-                with self.subTest(source=source, body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                with self.subTest(source=source, body=body):
                     convert(prefix + f'for angle[4] value in {source} {{{body}}}')
 
-    def test_iterator_scaling_rejected_in_empty_outer_loop(self):
+    def test_iterator_scaling_converts_in_empty_outer_loop(self):
         for body in ('value*=uint[4](2);', 'value/=uint[4](2);'):
-            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+            with self.subTest(body=body):
                 convert('OPENQASM 3; array[angle[4],1] a={0.0}; '
                         f'for int i in [1:0] {{for angle[4] value in a {{{body}}}}}')
 
