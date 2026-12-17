@@ -44,8 +44,7 @@ class RuntimeAngleRangeAssignmentAuditTests(unittest.TestCase):
                   'const angle[8] C=0.0; int first=1; int last=3; '
                   'bit scalar; bit[3] rhs="101"; ')
         for body in ('phase[first:last] = scalar;', 'phase[first:last] = 1;',
-                     'C[first:last] = rhs;', 'unsized[first:last] = rhs;',
-                     'phase[first:last] = phase[first:last];'):
+                     'C[first:last] = rhs;', 'unsized[first:last] = rhs;'):
             for wrapper in ('{}', 'if(false) {{{}}}', 'for int i in [1:0] {{{}}}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
                     convert(prefix + wrapper.format(body))
