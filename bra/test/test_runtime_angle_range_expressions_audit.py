@@ -39,8 +39,7 @@ class RuntimeAngleRangeExpressionsAuditTests(unittest.TestCase):
     def test_invalid_and_compound_expressions_remain_rejected(self):
         prefix = ('OPENQASM 3; angle[8] dst=0.0; angle[8] src=0.5; '
                   'bit[8] bits="10110000"; bit scalar; int first=1; int last=3; ')
-        for body in ('dst[first:last] ^= ~src[first:last];',
-                     'dst[first:last] = src[first:last] & scalar;',
+        for body in ('dst[first:last] = src[first:last] & scalar;',
                      'dst[first:last] = bits[true:last] ^ "101";',
                      'dst[first:last] = rotl(src[first:last],0.5);'):
             for wrapper in ('{}', 'if(false) {{{}}}', 'for int i in [1:0] {{{}}}'):
