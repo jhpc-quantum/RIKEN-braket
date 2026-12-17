@@ -12393,9 +12393,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                   if isinstance(statement.rvalue, ast.IndexExpression) else None)
         if not isinstance(source, _RuntimeAngleBitRangeSelection):
             source = self.__runtime_bit_range_source(statement.rvalue, iterators)
-        if source is None:
+        if (source is None and not isinstance(statement.rvalue,
+                                              (ast.UnaryExpression, ast.BinaryExpression, ast.FunctionCall))):
             return None
         shapes = self.__runtime_bit_register_expression_shapes(statement.rvalue, iterators, allow_angle_ranges=True)
+        if shapes[id(statement.rvalue)] < 0:
+            return None  # Fixed-width expressions retain their existing path.
         tree = self.__runtime_bit_register_expression_info(statement.rvalue, shapes, iterators, allow_angle_ranges=True)
         capacity = min(destination.angle_type.width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS)
         if not 1 <= capacity <= self.QCX_INT_MAX:
