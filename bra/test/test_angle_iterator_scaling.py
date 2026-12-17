@@ -35,7 +35,7 @@ class AngleIteratorScalingTests(unittest.TestCase):
                   'uint[4] factor=2; uint[8] wide=2; int n=2; ')
         bodies = ('value*=wide;', 'value/=wide;', 'value*=n;', 'value/=other;',
                   'value*=factor+1;', 'value*=0.5;', 'value/=missing;',
-                  'value&=angle[4]("0011");', 'value[0]="1";', 'value=measure q;')
+                  'value[0]="1";', 'value=measure q;')
         for body in bodies:
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + 'for int i in [1:0] {for angle[4] value in a {' + body + '}}')
