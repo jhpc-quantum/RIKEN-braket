@@ -1624,10 +1624,24 @@ the selected count must match the RHS width. The RHS is evaluated before a
 single destination update, so overlapping reads use the original value and
 unselected bits remain unchanged. Runtime checks and RHS evaluation occur only
 on reached paths. Names, types, and syntax are still checked on skipped paths.
-Iterator updates affect only the private copy. Runtime range compound
-assignments and runtime-dependent range RHS expressions remain outside this
-assignment subset. Position storage and generated output use the existing
+Iterator updates affect only the private copy. Runtime range shift compounds
+and runtime-dependent range RHS expressions remain outside this assignment
+subset. Position storage and generated output use the existing
 limits for runtime bit ranges.
+
+The same destinations also accept `&=`, `|=`, and `^=` with a supported
+fixed-width bit-register RHS. The converter captures the original selected bits
+before evaluating the RHS and commits the complete result once. Explicit RHS
+reads evaluate their own indices and checks, so overlapping selections use the
+original angle value. The same runtime length, bounds, duplicate-position, and
+skipped-path rules apply.
+
+```qasm
+angle[8] phase = angle[8]("10001100");
+int first = 1;
+int last = 3;
+phase[first:last] ^= "101"; // phase now stores "10000110".
+```
 
 #### Runtime single-bit indexing on sized angles
 
@@ -10459,10 +10473,10 @@ for angle[4] phase in phases {
 ```
 
 Selected-bit assignments on explicitly sized angle iterators support the same
-static selections, runtime single indices, runtime sets, and plain runtime
-range assignments as writable scalar
+static selections, runtime single indices, runtime sets, and plain and bitwise
+runtime range assignments as writable scalar
 angles. They use the same RHS, bounds, duplicate-index, and operand-capture
-rules; runtime range compound assignments and unsized angle bit selections
+rules; runtime range shift assignments and unsized angle bit selections
 remain unsupported. For example:
 
 ```qasm
@@ -11526,6 +11540,11 @@ it with `--bra /path/to/bra`.
 angle-range assignments, range order and bounds, overlaps, array and iterator
 targets, reached and skipped errors, and gates with and without fusion. Run it
 with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_runtime_angle_range_bitwise_numerical.py` checks the three
+runtime range bitwise compounds, overlapping operands, iterator and array
+targets, validation order, control flow, and gates with and without fusion. Run
+it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
