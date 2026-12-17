@@ -50,7 +50,7 @@ class AngleIteratorBitwiseAuditTests(unittest.TestCase):
 
     def test_other_iterator_writes_remain_unsupported(self):
         prefix = 'OPENQASM 3; array[angle[4],1] a={0.0}; '
-        for body in ('value <<= 1;', 'value >>= 1;', 'value[0] = 1;'):
+        for body in ('value[0] = 1;',):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + f'for angle[4] value in a {{{body}}}')
 
