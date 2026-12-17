@@ -28603,7 +28603,7 @@ class AngleArrayLoopValidationTests(unittest.TestCase):
                 'if (phase == result) { p(phase) q; }')
         converter = self.converter(prefix + 'for int outer in [1:0] { for angle[4] phase in phases {' + body + '}}')
         self.assertFalse(any(line.startswith('@QASM2QCX_LOOP') for line in converter))
-        for body in ('phase += result;', 'phase <<= 1;', 'phase = measure q;',
+        for body in ('phase *= uint[4](2);', 'phase <<= 1;', 'phase = measure q;',
                      'result = phase + 1;', 'f = phase;', 'count = phase[0];'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(prefix + 'for int outer in [1:0] { for angle[4] phase in phases {' + body + '}}')
@@ -28759,7 +28759,7 @@ class AngleArrayLoopIntegrationTests(unittest.TestCase):
     def test_forbidden_iterator_uses_are_rejected_in_skipped_bodies(self):
         prefix = ('include "stdgates.inc"; qubit q; array[angle[4], 2] phases; '
                   'angle[4] result; uint number; bool flag; bit[4] bits; ')
-        bodies = ('value += result;', 'value <<= 1;', 'value = measure q;',
+        bodies = ('value *= uint[4](2);', 'value <<= 1;', 'value = measure q;',
                   'if (value) {}', 'while (value) {}', 'number = uint(value);',
                   'result = value * value;', 'result = value + uint[4](1);',
                   'bits = bit[3](value);', 'number = value[0];',

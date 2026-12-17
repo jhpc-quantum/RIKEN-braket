@@ -10356,13 +10356,16 @@ for angle[8] phase in phases {
 
 Nested supported range, set, array, bit-register, and `while` loops are accepted.
 `break` exits the nearest loop; `continue` advances to its next iteration. Whole-array
-loops and supported static and runtime slice loops accept plain `=` assignment to
+loops and supported static and runtime slice loops accept `=`, `+=`, and `-=` on
 the angle iterator, including inside supported branches and nested loops. The
 assignment changes only the copied iterator value; later iterations read their own
 source elements. It follows the scalar angle conversion rules: a floating-point
 source is interpreted in radians, and an angle source is resized to the iterator's
 width. This assignment conversion may narrow a wider angle even though iteration
 itself requires an iterator at least as wide as the source array element.
+For `+=` and `-=`, both operands must be angles. They are evaluated at their
+promoted width, including modular wraparound, before the result is converted to
+the iterator width. Self-references in the RHS use the original iterator value.
 
 ```qasm
 array[angle[4], 2] phases = {angle[4]("0001"), angle[4]("0010")};
@@ -10374,8 +10377,12 @@ for angle[8] phase in phases {
 // total has stored bits "01100000"; phases is unchanged.
 ```
 
-Compound assignments, writes to selected iterator bits, and measurements into
-angle iterators remain unsupported. Source visibility, types, widths, index
+For example, subtracting `angle[8]("00000001")` from a zero-valued `angle[4]`
+iterator produces `11111111` at width 8, then `1111` when converted to width 4;
+the low-order bit can therefore cause a borrow even though it is discarded.
+
+Other compound assignments, writes to selected iterator bits, and measurements
+into angle iterators remain unsupported. Source visibility, types, widths, index
 syntax, and assignments are validated even in empty enclosing loops; skipped paths do not
 execute runtime arithmetic, index checks, or operand domain checks.
 
@@ -11395,6 +11402,11 @@ The complete angle-array-loop example above is executed normally and with fusion
 Unit tests additionally cover width/type restrictions, source visibility,
 iterator validation in skipped bodies, expansion budgets, CLI failure output,
 and cleanup. Run with `--bra /path/to/bra`, including a UBSan build.
+
+`bra/test/qasm2qcx_angle_iterator_additive_numerical.py` checks additive iterator
+writes, mixed-width borrow and wraparound, self-reference, native width, live
+source reads, control flow, shadowing, and gate parameters with and without
+fusion. Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
