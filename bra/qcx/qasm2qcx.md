@@ -1624,9 +1624,8 @@ the selected count must match the RHS width. The RHS is evaluated before a
 single destination update, so overlapping reads use the original value and
 unselected bits remain unchanged. Runtime checks and RHS evaluation occur only
 on reached paths. Names, types, and syntax are still checked on skipped paths.
-Iterator updates affect only the private copy. Runtime range shift compounds
-and runtime-dependent range RHS expressions remain outside this assignment
-subset. Position storage and generated output use the existing
+Iterator updates affect only the private copy. Runtime-dependent range RHS
+expressions remain outside this assignment subset. Position storage and generated output use the existing
 limits for runtime bit ranges.
 
 The same destinations also accept `&=`, `|=`, and `^=` with a supported
@@ -1641,6 +1640,23 @@ angle[8] phase = angle[8]("10001100");
 int first = 1;
 int last = 3;
 phase[first:last] ^= "101"; // phase now stores "10000110".
+```
+
+The same destinations accept `<<=` and `>>=` with a supported scalar INT or
+UINT distance. They shift the selected bits in selection order, with the first
+position as the low bit. The selected length is determined at runtime. The
+converter captures and checks the destination and all positions, snapshots the
+selected bits, and evaluates the count before updating the private angle copy.
+Nonnegative signed counts are accepted; reached negative counts fail, and
+counts at least the selected length produce zero. Unselected angle bits are
+preserved, including for self-referential counts. These count rules match
+[runtime bit-register range shifts](#runtime-bit-register-range-shift-assignments).
+
+```qasm
+angle[8] phase = angle[8]("10001100");
+int first = 1;
+int last = 3;
+phase[first:last] >>= 1; // phase now stores "10000110".
 ```
 
 #### Runtime single-bit indexing on sized angles
@@ -10473,11 +10489,10 @@ for angle[4] phase in phases {
 ```
 
 Selected-bit assignments on explicitly sized angle iterators support the same
-static selections, runtime single indices, runtime sets, and plain and bitwise
+static selections, runtime single indices, runtime sets, and plain, bitwise, and shift
 runtime range assignments as writable scalar
 angles. They use the same RHS, bounds, duplicate-index, and operand-capture
-rules; runtime range shift assignments and unsized angle bit selections
-remain unsupported. For example:
+rules; unsized angle bit selections remain unsupported. For example:
 
 ```qasm
 array[angle[4], 1] phases = {angle[4]("1000")};
@@ -11545,6 +11560,11 @@ with `--bra /path/to/bra`.
 runtime range bitwise compounds, overlapping operands, iterator and array
 targets, validation order, control flow, and gates with and without fusion. Run
 it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_runtime_angle_range_shifts_numerical.py` checks runtime range
+shifts, selection order, count boundaries, self-reference, reentry, array and
+iterator targets, reached and skipped errors, and gates with and without fusion.
+Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
