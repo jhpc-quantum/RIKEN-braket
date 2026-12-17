@@ -1648,8 +1648,7 @@ Each runtime range is captured independently. Binary operands must have equal
 reached lengths, and the complete RHS length must match the destination before
 the angle is updated. Explicit overlapping source reads see the original angle.
 Direct range copies and fixed-width RHS assignments retain their existing
-capture and check timing. Nested runtime-range RHS expressions for bitwise
-compound assignments to angle ranges remain unsupported.
+capture and check timing.
 
 ```qasm
 angle[4] phase = angle[4]("0011");
@@ -1659,8 +1658,10 @@ phase[first:last] = ~phase[first:last]; // phase now stores "1100".
 ```
 
 The same destinations also accept `&=`, `|=`, and `^=` with a supported
-fixed-width bit-register RHS. The converter captures the original selected bits
-before evaluating the RHS and commits the complete result once. Explicit RHS
+fixed-width bit-register RHS or a direct or nested runtime-range expression.
+The converter captures the original selected bits before evaluating the RHS,
+checks reached expression and destination lengths, and commits the complete
+result once. Explicit RHS
 reads evaluate their own indices and checks, so overlapping selections use the
 original angle value. The same runtime length, bounds, duplicate-position, and
 skipped-path rules apply.
@@ -1670,6 +1671,13 @@ angle[8] phase = angle[8]("10001100");
 int first = 1;
 int last = 3;
 phase[first:last] ^= "101"; // phase now stores "10000110".
+```
+
+```qasm
+angle[4] phase = angle[4]("0011");
+int first = 0;
+int last = 3;
+phase[first:last] ^= ~phase[first:last]; // phase now stores "1111".
 ```
 
 The same destinations accept `<<=` and `>>=` with a supported scalar INT or
@@ -6478,7 +6486,7 @@ Existing direct runtime-range copies and fixed-width RHS assignments retain
 their own capture/check timing.
 [Bitwise compound assignments](#bitwise-compound-assignments-with-runtime-range-expressions)
 also accept nested runtime bit-register and angle-range RHS expressions.
-Static angle-bit destinations, runtime angle-range compound destinations, aliases,
+Static angle-bit destinations, aliases,
 concatenation, computed-result indexing, and general block-local declarations
 remain outside this subset. Exact capture/check order, duplicate rejection,
 and resource limits are documented converter policies.
@@ -11605,6 +11613,11 @@ gates with and without fusion. Run it with `--bra /path/to/bra`.
 runtime range expressions assigned to angle ranges, including mixed source
 types, overlapping reads, length checks, errors, reentry, iterator shadowing,
 and gates with and without fusion. Run it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_runtime_angle_range_expression_compounds_numerical.py` checks
+runtime-range RHS expressions in angle-range bitwise compounds, including
+overlap, length and domain checks, iterator copies, reentry, and gates with and
+without fusion. Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_angle_arithmetic_numerical.py` checks exact stored bits at
 every supported width, mixed-width promotion and destination narrowing,
