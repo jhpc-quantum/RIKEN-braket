@@ -310,6 +310,59 @@ class RuntimeBitAliasReadFoundationTests(unittest.TestCase):
         self.assertIn(f'LET {result} := BITS15', lines)
 
 
+class RuntimeBitAliasWriteFoundationTests(unittest.TestCase):
+    converter = staticmethod(RuntimeBitAliasReadFoundationTests.converter)
+
+    @staticmethod
+    def target(source):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + source + '=1;')
+        return program.statements[0].lvalue
+
+    def test_destination_metadata_validates_without_emission(self):
+        c = self.converter('bit[4] bits; let a=bits[{3,1,3}]; uint i=0;')
+        lines = c._QASM2QCXConverter__qcx_lines.copy()
+        info = c._QASM2QCXConverter__runtime_bit_alias_destination_info(self.target('a[i]'))
+        self.assertEqual((info.selection.indices, info.source_width, info.index_type),
+                         ((3, 1, 3), 4, qasm2qcx.ValueType.UINT))
+        self.assertEqual(c._QASM2QCXConverter__qcx_lines, lines)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+        self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_destination_info(self.target('a[0]')))
+        self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_destination_info(self.target('bits[i]')))
+
+    def test_destination_metadata_rejects_constant_source_and_invalid_type(self):
+        constant = self.converter('const bit[4] bits="1010"; let a=bits[1:2]; int i=0;')
+        with self.assertRaises(qasm2qcx.InvalidBitOperandException):
+            constant._QASM2QCXConverter__runtime_bit_alias_destination_info(self.target('a[i]'))
+        mutable = self.converter('bit[4] bits; let a=bits[1:2]; float f=0.0;')
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            mutable._QASM2QCXConverter__runtime_bit_alias_destination_info(self.target('a[f]'))
+
+    def test_capture_reserves_mapped_position_until_context_exits(self):
+        c = self.converter('bit[4] bits; let a=bits[{3,1,3}]; int i=0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_destination_info(self.target('a[i]'))
+        before = c._QASM2QCXConverter__used_temporary_variables.copy()
+        with c._QASM2QCXConverter__captured_runtime_bit_alias_position(info) as position:
+            self.assertIn(position, c._QASM2QCXConverter__used_temporary_variables)
+            scratch = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+            self.assertNotEqual(scratch, position)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, before | {scratch})
+        c._QASM2QCXConverter__release_temporary_variable(scratch)
+
+    def test_capture_cleans_up_after_errors_and_preserves_caller_temporaries(self):
+        c = self.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_destination_info(self.target('a[i]'))
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with patch.object(c, '_QASM2QCXConverter__add_temporary_int_array', side_effect=RuntimeError('injected')):
+            with self.assertRaisesRegex(RuntimeError, 'injected'):
+                with c._QASM2QCXConverter__captured_runtime_bit_alias_position(info):
+                    self.fail('capture should not succeed')
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+        with self.assertRaisesRegex(RuntimeError, 'body'):
+            with c._QASM2QCXConverter__captured_runtime_bit_alias_position(info):
+                raise RuntimeError('body')
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+
 class RuntimeBitAliasReadIntegrationTests(unittest.TestCase):
     def test_evaluates_runtime_index_once(self):
         lines = convert('''OPENQASM 3.0; bit[4] bits="1010"; let a=bits[{3,0}];
