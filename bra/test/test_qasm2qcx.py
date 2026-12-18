@@ -233,6 +233,38 @@ class LoopLocalBitAliasCharacterizationTests(unittest.TestCase):
             qasm2qcx._BlockLocalResolver(program, (), ())
 
 
+class LoopLocalBitAliasExecutionTests(unittest.TestCase):
+    def test_nested_bit_iteration_over_loop_local_alias(self):
+        for outer in ('for int i in [0:1]', 'for int i in [1:0]',
+                      'for int i in [0:last]', 'while (false)'):
+            with self.subTest(outer=outer):
+                convert('''OPENQASM 3.0; bit[4] bits="1010"; int last=1; ''' + outer + ''' {
+                    let a=bits[1:2]; for bit value in a {bit x=value;}
+                }''')
+
+    def test_nested_aliases_and_shadowing_across_loop_forms(self):
+        for outer in ('for int i in [0:1]', 'for int i in [0:last]', 'while (false)'):
+            with self.subTest(outer=outer):
+                convert('''OPENQASM 3.0; bit[4] bits; int last=1; ''' + outer + ''' {
+                    let a=bits[0:1]; {let a=bits[2:3]; a="11";}
+                    let reordered=a[{1,0}]; reordered="10";
+                }''')
+
+    def test_loop_local_alias_does_not_escape_loop(self):
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            convert('''OPENQASM 3.0; bit[4] bits;
+                for int i in [0:1] {let a=bits[1:2];}
+                bit x=a[0];''')
+
+    def test_nested_iteration_rejects_wrong_iterator_and_const_writes(self):
+        bodies = ('let a=bits[1:2]; for int v in a {}',
+                  'let a=bits[1:2]; for bit v in a {a="11";}')
+        for body in bodies:
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; const bit[4] bits="1010"; '
+                        'for int i in [1:0] {' + body + '}')
+
+
 class DiagonalPowerErrorGoalParsingTests(unittest.TestCase):
     def test_decimal_syntax_is_parsed_exactly(self):
         for text, expected in (('0.1', Fraction(1, 10)), ('.5', Fraction(1, 2)),

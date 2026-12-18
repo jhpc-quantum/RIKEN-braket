@@ -7366,6 +7366,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # an actual iteration, rather than fabricating an outer value.
         bounds = statement.set_declaration
         iterator_names = set(iterators)
+        if (isinstance(bounds, ast.Expression)
+                and self.__expanded_bit_alias(bounds, iterators) is not None):
+            self.__bit_selection_loop_info(bounds, statement.type, iterators)
+            return None, True
         if isinstance(bounds, ast.Identifier):
             uint_type = self.__collection_loop_info(
                 bounds, statement.type, iterators, allow_angle_widening=True, allow_uint_widening=True)[3]
