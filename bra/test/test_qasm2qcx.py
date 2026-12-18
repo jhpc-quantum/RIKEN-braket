@@ -24,6 +24,143 @@ def convert(source: str) -> list[str]:
     return qasm2qcx.convert(source)
 
 
+class StaticBitAliasCharacterizationTests(unittest.TestCase):
+    def test_block_alias_source_resolves_before_shadowing(self):
+        program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0;
+            { bit[4] bits; { let bits = bits[1:2]; bit result = bits[0]; } }''')
+        outer = program.statements[0]
+        original = outer.statements[0]
+        alias, result = outer.statements[1].statements
+        resolver = qasm2qcx._BlockLocalResolver(program, (), ())
+        self.assertIs(resolver.references[id(alias.value.collection)], original)
+        self.assertIs(resolver.references[id(result.init_expression.collection)], alias)
+
+    def test_block_alias_cannot_redeclare_same_scope_name(self):
+        program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0;
+            { bit[4] bits; let bits = bits[1:2]; }''')
+        with self.assertRaises(qasm2qcx.DuplicateIdentifierException):
+            qasm2qcx._BlockLocalResolver(program, (), ())
+
+    def test_composed_selection_retains_source_order_and_repeated_bits(self):
+        source = qasm2qcx._StaticBitSelection('bits', (3, 1, 2), True)
+        selection = source.select((2, 0, 2), is_register=True)
+        self.assertEqual(selection.source_name, 'bits')
+        self.assertEqual(selection.indices, (2, 3, 2))
+        self.assertEqual(selection.width, 3)
+        self.assertTrue(selection.is_register)
+        self.assertEqual(source.indices, (3, 1, 2))
+
+    def test_composed_single_bit_retains_scalar_shape(self):
+        source = qasm2qcx._StaticBitSelection('bits', (3, 1), True)
+        selected = source.select((1,), is_register=False)
+        self.assertEqual(selected.indices, (1,))
+        self.assertFalse(selected.is_register)
+
+    def test_parser_distinguishes_register_range_and_set_aliases(self):
+        program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0;
+            bit[4] bits;
+            let all_bits = bits;
+            let middle = bits[1:2];
+            let reordered = bits[{3, 1}];''')
+        whole, middle, reordered = program.statements[1:]
+        ast = qasm2qcx.ast
+        self.assertIsInstance(whole, ast.AliasStatement)
+        self.assertIsInstance(whole.value, ast.Identifier)
+        self.assertIsInstance(middle.value, ast.IndexExpression)
+        self.assertIsInstance(middle.value.index[0], ast.RangeDefinition)
+        self.assertIsInstance(reordered.value.index, ast.DiscreteSet)
+        self.assertEqual([item.value for item in reordered.value.index.values], [3, 1])
+
+    def test_alias_reads_use_original_bit_positions(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits;
+            let whole = bits; let selected = whole[{3, 1}];
+            bit x; bit[2] y; x = selected[1]; y = selected;''')
+        self.assertIn('LET X1 := BITS15:1', lines)
+        self.assertIn('LET Y1:0 := BITS15:3', lines)
+        self.assertIn('LET Y1:1 := BITS15:1', lines)
+
+    def test_constant_alias_read_and_scope(self):
+        lines = convert('''OPENQASM 3.0; const bit[4] bits = "1010";
+            { let a = bits[1:2]; bit result; result = a[0]; }''')
+        self.assertTrue(any(line.endswith(' := 1') for line in lines))
+        with self.assertRaises(qasm2qcx.NoVariableNameException):
+            convert('OPENQASM 3.0; bit[4] bits; { let a=bits[1:2]; } bit x; x=a[0];')
+
+    def test_reads_observe_source_updates_and_repeated_indices(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits;
+            let selected = bits[{2, 0, 2}]; bits[2] = 1;
+            bit[3] result; result = selected;''')
+        self.assertLess(lines.index('LET BITS15:2 := 1'), lines.index('LET RESULT63:0 := BITS15:2'))
+        self.assertIn('LET RESULT63:1 := BITS15:0', lines)
+        self.assertIn('LET RESULT63:2 := BITS15:2', lines)
+
+    def test_subselection_and_constant_expression_reads(self):
+        lines = convert('''OPENQASM 3.0; const bit[4] bits = "1010";
+            let a = bits[1:3]; const bit c = a[0];
+            bit x = c; bit[2] y; y = a[{2, 0}];''')
+        self.assertIn('LET X1 := 1', lines)
+        self.assertIn('LET Y1:0 := 1', lines)
+        self.assertIn('LET Y1:1 := 1', lines)
+
+    def test_rejects_out_of_bounds_or_forward_alias_reference(self):
+        for body in ('bit[4] bits; let a=bits[4:4];',
+                     'bit[4] bits; bit x; x=a[0]; let a=bits[1:2];',
+                     'bit[4] bits; let a=bits[1:2]; bit x; x=a[2];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + body)
+
+    def test_rejects_runtime_and_nonbit_alias_sources(self):
+        for body in ('bit[4] bits; int i=1; let a=bits[i:2];',
+                     'qubit[4] bits; let a=bits[1:2];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + body)
+
+
+class StaticBitAliasWriteAndIterationTests(unittest.TestCase):
+    def test_plain_and_compound_writes_update_original_bits(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits;
+            let a=bits[{3,1}]; a="10"; a[0]=1; a^="01";''')
+        self.assertIn('LET BITS15:3 := 0', lines)
+        self.assertIn('LET BITS15:1 := 1', lines)
+        self.assertIn('LET BITS15:3 := 1', lines)
+        self.assertTrue(any('^=' in line for line in lines))
+
+    def test_overlapping_write_snapshots_rhs(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits;
+            let a=bits[1:2]; a=bits[0:1];''')
+        read_positions = [i for i, line in enumerate(lines)
+                          if ':= BITS15:' in line]
+        write_positions = [i for i, line in enumerate(lines)
+                           if line.startswith('LET BITS15:')]
+        self.assertEqual(len(read_positions), 2)
+        self.assertLess(max(read_positions), min(write_positions))
+
+    def test_alias_iteration_uses_order_and_allows_writes(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits; let a=bits[{3,1}];
+            for bit v in a {a[0]=v; a^="10";}''')
+        self.assertTrue(any(line.endswith(':0 := 3') for line in lines))
+        self.assertTrue(any(line.endswith(':1 := 1') for line in lines))
+        self.assertTrue(any(line.startswith('LET BITS15:3 :=') for line in lines))
+
+    def test_constant_and_repeated_destinations_are_rejected(self):
+        for body in ('const bit[4] bits="1010"; let a=bits[1:2]; a="01";',
+                     'bit[4] bits; let a=bits[{1,1}]; a="01";',
+                     'bit[4] bits; let a=bits[{1,1}]; for int i in [1:0] {a="01";}',
+                     'const bit[4] bits="1010"; let a=bits[1:2]; '
+                     'for int i in [1:0] {a="01";}',
+                     'const bit[4] bits="1010"; let a=bits[1:2]; '
+                     'for int i in [1:0] {a^="01";}'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + body)
+
+    def test_loop_body_alias_declarations_remain_unsupported(self):
+        for bounds in ('[0:1]', '[1:0]'):
+            with self.subTest(bounds=bounds):
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'loop body AliasStatement'):
+                    convert('OPENQASM 3.0; bit[4] bits; for int i in ' + bounds
+                            + ' {let a=bits[1:2]; bit value=a[0];}')
+
+
 class DiagonalPowerErrorGoalParsingTests(unittest.TestCase):
     def test_decimal_syntax_is_parsed_exactly(self):
         for text, expected in (('0.1', Fraction(1, 10)), ('.5', Fraction(1, 2)),

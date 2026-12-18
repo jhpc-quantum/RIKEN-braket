@@ -450,6 +450,11 @@ class _StaticBitSelection:
     def width(self) -> int:
         return len(self.indices)
 
+    def select(self, indices: Iterable[int], *, is_register: bool) -> '_StaticBitSelection':
+        """Compose normalized selection indices without copying source bits."""
+        return _StaticBitSelection(
+            self.source_name, tuple(self.indices[index] for index in indices), is_register)
+
 
 @dataclasses.dataclass(frozen=True)
 class _RuntimeSingletonBitSelection:
@@ -983,9 +988,9 @@ class _BlockLocalResolver(visitor.QASMVisitor):
         ast.BranchingStatement, ast.SwitchStatement, ast.WhileLoop, ast.ForInLoop, ast.CompoundStatement)
 
     def __init__(self, program: ast.Program, default_gates: Iterable[str], stdgates: Iterable[str]) -> None:
-        self.declarations: list[ast.ClassicalDeclaration | ast.ConstantDeclaration] = []
-        self.references: dict[int, ast.ClassicalDeclaration | ast.ConstantDeclaration] = {}
-        self.__scopes: list[dict[str, ast.ClassicalDeclaration | ast.ConstantDeclaration | None]] = []
+        self.declarations: list[ast.ClassicalDeclaration | ast.ConstantDeclaration | ast.AliasStatement] = []
+        self.references: dict[int, ast.ClassicalDeclaration | ast.ConstantDeclaration | ast.AliasStatement] = {}
+        self.__scopes: list[dict[str, ast.ClassicalDeclaration | ast.ConstantDeclaration | ast.AliasStatement | None]] = []
         self.__visible_gates = set(default_gates)
         self.__program_version = program.version
         for statement in program.statements:
@@ -1038,7 +1043,7 @@ class _BlockLocalResolver(visitor.QASMVisitor):
 
     def __visit_block(
             self, statements: list[ast.Statement], *, loop: str | None, iterator: str | None = None) -> None:
-        scope: dict[str, ast.ClassicalDeclaration | ast.ConstantDeclaration | None] = {} if iterator is None else {iterator: None}
+        scope: dict[str, ast.ClassicalDeclaration | ast.ConstantDeclaration | ast.AliasStatement | None] = {} if iterator is None else {iterator: None}
         self.__scopes.append(scope)
         try:
             for child in statements:
@@ -1094,6 +1099,15 @@ class _BlockLocalResolver(visitor.QASMVisitor):
                     if not isinstance(child.init_expression, ast.Expression):
                         raise NoConstantExpressionException
                     self.__visit_value(child.init_expression)
+                    scope[name] = child
+                    self.declarations.append(child)
+                elif isinstance(child, ast.AliasStatement):
+                    name = child.target.name
+                    if name in scope or name in self.__visible_gates:
+                        raise DuplicateIdentifierException(name)
+                    # Resolve the source before introducing the alias, so a
+                    # shadowed outer binding remains accessible here.
+                    self.visit(child.value)
                     scope[name] = child
                     self.declarations.append(child)
                 elif isinstance(child, (ast.QubitDeclaration,
@@ -1313,6 +1327,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__array_source_sizes: dict[str, int] = {}
         self.__array_element_signatures: dict[str, tuple] = {}
         self.__bit_register_source_sizes: dict[str, int] = {}
+        self.__static_bit_aliases: dict[str, _StaticBitSelection] = {}
+        self.__active_bit_aliases: set[str] = set()
+        self.__registered_alias_statements: set[int] = set()
 
         self.__int_variable_name_size_map: dict[str, int] = {}
         self.__uint_variable_name_size_map: dict[str, int] = {}
@@ -1395,6 +1412,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__reserved_variable_names.add(self.__capitalize_variable_name(name))
         self.visit(qasm_ast_root)
         self.__is_initialization_process = False
+        self.__active_bit_aliases.clear()
         # Both passes traverse loops, but each checks the same independent
         # conversion-wide budget rather than charging the source twice.
         self.__loop_iterations = 0
@@ -1477,13 +1495,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if storage not in occupied:
                     break
             names[id(declaration)] = name
-            if isinstance(declaration, ast.ConstantDeclaration):
+            if isinstance(declaration, ast.AliasStatement):
+                declared_identifier = declaration.target
+            elif isinstance(declaration, ast.ConstantDeclaration):
+                declared_identifier = declaration.identifier
                 self.__local_constants.add(name)
             else:
+                declared_identifier = declaration.identifier
                 self.__local_types[name] = declaration.type
-            identifier = copy.copy(declaration.identifier)
+            identifier = copy.copy(declared_identifier)
             identifier.name = name
-            memo[id(declaration.identifier)] = identifier
+            memo[id(declared_identifier)] = identifier
         for node_id, declaration in resolver.references.items():
             identifier = copy.copy(identifiers[node_id])
             identifier.name = names[id(declaration)]
@@ -2017,6 +2039,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             name = expression.name
             shadowed = ((iterators is not None and name in iterators)
                         or any(name in scope for scope in self.__loop_bindings))
+            if not shadowed and name in self.__static_bit_aliases:
+                return self.__static_bit_selection(expression, iterators).width
             if not shadowed and name in self.__const_bit_register_values:
                 return self.__constant_bit_register(name).width
             if not shadowed and name in self.__bit_register_source_sizes:
@@ -3131,6 +3155,22 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             name, selector = operand.name.name, operand.indices[0]
         else:
             name, selector = operand.name, None
+        if (name in self.__static_bit_aliases
+                and not (iterators is not None and name in iterators)
+                and not any(name in scope for scope in self.__loop_bindings)):
+            if name not in self.__active_bit_aliases:
+                raise NoVariableNameException(name)
+            alias = self.__static_bit_aliases[name]
+            if destination and alias.source_name in self.__const_bit_register_values:
+                raise InvalidBitOperandException('A constant bit register is read-only')
+            if selector is None:
+                return alias
+            indices, is_register = self.__static_bit_indices(
+                selector, alias.width, name, iterators, destination=destination, max_indices=max_indices)
+            result = alias.select(indices, is_register=is_register)
+            if destination and len(set(result.indices)) != len(result.indices):
+                raise InvalidBitOperandException('A bit selection destination must not repeat an index')
+            return result
         active = ((iterators is not None and name in iterators)
                   or any(name in scope for scope in self.__loop_bindings))
         if active:
@@ -3182,6 +3222,23 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if destination and len(set(indices)) != len(indices):
             raise InvalidBitOperandException('A bit selection destination must not repeat an index')
         return indices, is_register
+
+    def __expanded_bit_alias(
+            self, expression: ast.Expression,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> ast.Expression | None:
+        if isinstance(expression, ast.Identifier):
+            name = expression.name
+        elif isinstance(expression, ast.IndexExpression) and isinstance(expression.collection, ast.Identifier):
+            name = expression.collection.name
+        else:
+            return None
+        if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
+                or any(name in scope for scope in self.__loop_bindings)):
+            return None
+        selection = self.__static_bit_selection(expression, iterators)
+        values = [ast.IntegerLiteral(index) for index in selection.indices]
+        selector = ast.DiscreteSet(values) if selection.is_register else values
+        return ast.IndexExpression(ast.Identifier(selection.source_name), selector)
 
     def __angle_bit_index_info(
             self, index: ast.Expression, iterators: set[str] | dict[str, ValueType] | None
@@ -3396,6 +3453,18 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             role: str = 'Bit operand') -> Iterator[tuple[list[str], bool]]:
         self.__reject_constant_bit_target(target)
         self.__reject_constant_angle_target(target)
+        alias_name = self.__operand_name(target)
+        if (alias_name in self.__static_bit_aliases
+                and not any(alias_name in scope for scope in self.__loop_bindings)):
+            selection = self.__static_bit_selection(target, destination=True)
+            if len(set(selection.indices)) != len(selection.indices):
+                raise InvalidBitOperandException('A bit selection destination must not repeat an index')
+            source = self.__capitalize_variable_name(selection.source_name)
+            if self.__type_of(source) != ValueType.BIT:
+                raise InvalidBitOperandException(f'{role} {selection.source_name} is not a bit variable')
+            size = self.__bit_variable_name_size_map[source]
+            yield [self.__qcx_bit_name(source, size, index) for index in selection.indices], selection.is_register
+            return
         if isinstance(target, ast.IndexedIdentifier) and len(target.indices) == 1:
             source_name = target.name.name
             variable_name = self.__capitalize_variable_name(source_name)
@@ -5639,7 +5708,19 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         raise UnsupportedOpenQASMError('box')
 
     def visit_AliasStatement(self, statement: ast.AliasStatement) -> None:
-        raise UnsupportedOpenQASMError('alias')
+        if not isinstance(statement.value, (ast.Identifier, ast.IndexExpression)):
+            raise UnsupportedOpenQASMError('unsupported bit alias source')
+        name = statement.target.name
+        if self.__is_initialization_process and id(statement) not in self.__registered_alias_statements:
+            self.__register_source_identifier(name)
+            self.__registered_alias_statements.add(id(statement))
+        selection = self.__static_bit_selection(statement.value)
+        if not selection.is_register:
+            raise UnsupportedOpenQASMError('scalar bit alias')
+        if not selection.indices:
+            raise InvalidBitOperandException('A bit alias cannot be empty')
+        self.__static_bit_aliases[name] = selection
+        self.__active_bit_aliases.add(name)
 
     def __condition_operand(
             self, expression: ast.Expression
@@ -5655,6 +5736,19 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     'multidimensional conditional indexing')
 
             source_name = expression.collection.name
+            if source_name in self.__static_bit_aliases:
+                selection = self.__static_bit_selection(expression)
+                if selection.is_register or len(selection.indices) != 1:
+                    raise UnsupportedOpenQASMError('bit-register conditional operand')
+                source_name = selection.source_name
+                if source_name in self.__const_bit_register_values:
+                    constant = self.__constant_bit_register(source_name)
+                    return (constant.value >> selection.indices[0]) & 1, ValueType.BIT, ValueKind.LITERAL
+                variable_name = self.__capitalize_variable_name(source_name)
+                if self.__type_of(variable_name) != ValueType.BIT:
+                    raise InvalidBitOperandException('A bit selection source must have bit type')
+                size = self.__bit_variable_name_size_map[variable_name]
+                return self.__qcx_bit_name(variable_name, size, selection.indices[0]), ValueType.BIT, ValueKind.LVALUE
             if source_name in self.__const_bit_register_values:
                 index_expression = self.__runtime_constant_bit_index(expression, None)
                 if index_expression is not None:
@@ -6235,6 +6329,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__qcx_lines.append(f'JUMP {match}')
 
     def __constant_bit_register_value(self, expression: ast.Expression, width: int) -> int:
+        expanded = self.__expanded_bit_alias(expression)
+        if expanded is not None:
+            return self.__constant_bit_register_value(expanded, width)
         selection = self.__angle_bit_selection(expression)
         if selection is not None:
             if selection.runtime:
@@ -6923,6 +7020,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             iterators: set[str] | dict[str, ValueType] | None) -> bool:
         # Width/type validation has already established a register expression.
         # Inspect both sides without evaluating shift counts or reading bits.
+        expanded = self.__expanded_bit_alias(expression, iterators)
+        if expanded is not None:
+            return self.__register_expression_runtime(expanded, iterators)
         selection = self.__angle_bit_selection(expression, iterators)
         if selection is not None:
             return selection.runtime
@@ -6965,6 +7065,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if ((iterators is not None and name in iterators)
                 or any(name in scope for scope in self.__loop_bindings)):
             raise UnsupportedOpenQASMError('indexed use of a for-loop iterator')
+        if name in self.__static_bit_aliases:
+            expanded = self.__expanded_bit_alias(expression, iterators)
+            return self.__loop_index_info(expanded, iterators)
         if name in self.__const_bit_register_values:
             if self.__runtime_constant_bit_index(expression, iterators) is not None:
                 return ValueType.BIT, True
@@ -7060,6 +7163,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             ) -> _BitSelectionLoop | None:
         # Whole registers use collection-loop metadata. Only named register
         # selections belong here; angle selections retain their separate path.
+        if isinstance(source, ast.Expression):
+            expanded = self.__expanded_bit_alias(source, iterators)
+            if expanded is not None:
+                source = expanded
         if not (isinstance(source, ast.IndexExpression) and isinstance(source.collection, ast.Identifier)):
             return None
         name = source.collection.name
@@ -7586,6 +7693,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if isinstance(child, ast.ClassicalAssignment):
                 if self.__operand_name(child.lvalue) in self.__local_constants:
                     raise InvalidDeclarationException('A local constant is read-only')
+                alias_name = self.__operand_name(child.lvalue)
+                if alias_name in self.__static_bit_aliases and alias_name not in iterators:
+                    alias_target = self.__static_bit_selection(child.lvalue, iterators, destination=True)
+                    if len(set(alias_target.indices)) != len(alias_target.indices):
+                        raise InvalidBitOperandException('A bit selection destination must not repeat an index')
                 source_type = self.__classical_source_types.get(self.__operand_name(child.lvalue))
                 signed_type = self.__signed_declaration_types.get(self.__operand_name(child.lvalue))
                 if isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
@@ -7810,6 +7922,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_register_operator_assignment(
             self, statement: ast.ClassicalAssignment,
             iterators: dict[str, ValueType] | None = None) -> bool:
+        target_name = self.__operand_name(statement.lvalue)
+        if (target_name in self.__static_bit_aliases
+                and not (iterators is not None and target_name in iterators)
+                and not any(target_name in scope for scope in self.__loop_bindings)):
+            selection = self.__static_bit_selection(statement.lvalue, iterators, destination=True)
+            if len(set(selection.indices)) != len(selection.indices):
+                raise InvalidBitOperandException('A bit selection destination must not repeat an index')
         if self.__runtime_angle_range_destination_copy_info(statement, iterators) is not None:
             return True
         if self.__runtime_angle_selection_runtime_rhs_info(statement, iterators) is not None:
@@ -7862,7 +7981,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             width = selection.width
             lhs = ast.IndexExpression(statement.lvalue.name, statement.lvalue.indices[0])
         else:
-            if not isinstance(statement.lvalue, ast.Identifier) or statement.lvalue.name not in self.__bit_register_source_sizes:
+            if (not isinstance(statement.lvalue, ast.Identifier)
+                    or (statement.lvalue.name not in self.__bit_register_source_sizes
+                        and statement.lvalue.name not in self.__static_bit_aliases)):
                 return False
             lhs = statement.lvalue
             width = self.__bit_register_expression_width(lhs, iterators)
@@ -8154,6 +8275,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def visit_ForInLoop(self, statement: ast.ForInLoop) -> None:
         self.__validate_loop_header(statement)
         source = statement.set_declaration
+        if isinstance(source, ast.Expression) and self.__expanded_bit_alias(source) is not None:
+            self.__visit_bit_selection_for(statement)
+            return
         signed_iterator = (self.__signed_integer_type(statement.type)
                            if isinstance(statement.type, ast.IntType) else None)
         narrow_iterator = (signed_iterator is not None and signed_iterator.is_sized
@@ -11469,6 +11593,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if self.__expression_kind is None:
             return
         if self.__expression_kind == ExpressionKind.CONST_ARITHMETIC:
+            expanded = self.__expanded_bit_alias(expression)
+            if expanded is not None:
+                self.visit(expanded)
+                return
             if (isinstance(expression.collection, ast.Identifier)
                     and expression.collection.name in self.__const_bit_register_values):
                 self.__value = self.__constant_bit_element(expression)
@@ -11605,6 +11733,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         return (constant.value >> selection.indices[0]) & 1 if self.__evaluate_constant else 0
 
     def __is_constant_bit_source(self, expression: ast.Expression) -> bool:
+        expanded = self.__expanded_bit_alias(expression)
+        if expanded is not None:
+            return self.__is_constant_bit_source(expanded)
         return ((isinstance(expression, ast.Identifier)
                  and (expression.name in self.__const_bit_register_values
                       or expression.name in self.__const_bit_variable_values_map))
@@ -14650,6 +14781,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, expression: ast.Expression) -> Iterator[tuple[str | int, ...]]:
         # The caller validates widths first. Each result owns its temporary
         # bits until the assignment finishes; no destination is written here.
+        expanded = self.__expanded_bit_alias(expression)
+        if expanded is not None:
+            with self.__bit_register_expression_value(expanded) as values:
+                yield values
+            return
         captured = self.__captured_bit_register_values.get(id(expression))
         if captured is not None:
             yield captured[1]
@@ -14752,6 +14888,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_bit_value_assignment(
             self, target_names: list[str], target_is_register: bool,
             expression: ast.Expression) -> None:
+        expanded = self.__expanded_bit_alias(expression)
+        if expanded is not None:
+            self.__emit_bit_value_assignment(target_names, target_is_register, expanded)
+            return
         constant_source = self.__is_constant_bit_source(expression)
         selection = self.__angle_bit_selection(expression) or self.__runtime_bit_set_selection(expression)
         if selection is not None and not target_is_register:
@@ -15515,6 +15655,22 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__emit_runtime_bit_range_assignment(bit_range, statement.rvalue)
             return
         source_name = self.__operand_name(statement.lvalue)
+        if (source_name in self.__static_bit_aliases
+                and not any(source_name in scope for scope in self.__loop_bindings)):
+            with self.__bit_assignment_target(statement.lvalue) as (targets, is_register):
+                if statement.op.name == '=':
+                    self.__emit_bit_value_assignment(targets, is_register, statement.rvalue)
+                elif statement.op.name in ('&=', '|=', '^=', '<<=', '>>=') and is_register:
+                    lhs = (ast.IndexExpression(statement.lvalue.name, statement.lvalue.indices[0])
+                           if isinstance(statement.lvalue, ast.IndexedIdentifier) else statement.lvalue)
+                    expression = ast.BinaryExpression(
+                        ast.BinaryOperator[statement.op.name[:-1]], lhs, statement.rvalue)
+                    self.__emit_bit_value_assignment(targets, True, expression)
+                elif statement.op.name in ('&=', '|=', '^=') and not is_register:
+                    self.__emit_bitwise_assignment(targets[0], statement.op.name, ValueType.BIT, statement.rvalue)
+                else:
+                    raise UnsupportedOpenQASMError(f'bit alias assignment operator {statement.op.name}')
+            return
         self.__reject_constant_bit_target(statement.lvalue)
         self.__reject_constant_angle_target(statement.lvalue)
         variable_name: str = self.__capitalize_variable_name(source_name)
