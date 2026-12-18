@@ -47,13 +47,12 @@ and [for-loop semantics](https://openqasm.com/versions/3.1/language/classical.ht
 
 ## Loop-local aliases (#870)
 
-The block-local resolver already assigns distinct names to aliases and resolves
-their sources before introducing their bindings. The loop-body validator
-currently rejects `AliasStatement`, including in empty loops and nested skipped
-blocks. Validation must recognize declarations in source order, resolve their
-static mappings for later statements, and isolate those temporary bindings from
-other scopes and conversion passes. It must check skipped bodies without reading
-runtime bits, emitting instructions, or inventing a loop-iterator value.
+The block-local resolver assigns distinct names to aliases and resolves their
+sources before introducing their bindings. The loop-body validator recognizes
+declarations in source order, resolves their static mappings for later
+statements, and isolates those temporary bindings from other scopes and
+conversion passes. It checks skipped bodies without reading runtime bits,
+emitting instructions, or inventing a loop-iterator value.
 
 The existing static-selection resolver rejects iterator-dependent selectors;
 retain that restriction even when a loop is expanded at conversion time.
