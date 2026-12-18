@@ -14,6 +14,14 @@ expectations.
 | Two: `a[start:stop] = "0000"` and `a[start:stop] ^= "0000"` in `RuntimeAngleBitRangeLoopFoundationTests` | `test_runtime_angle_range_assignment_audit.py`, `test_runtime_angle_range_bitwise_audit.py`, and their numerical companions | Replace the obsolete rejection expectations with supported runtime-range destination checks; preserve the iterator-type and other invalid-context checks. |
 | One: `a[0:3] = ~flags[start:stop]` in `RuntimeRangeStaticSelectionAssignmentLoweringTests` | `test_static_angle_selection_runtime_rhs_audit.py` and its numerical companion | Move this supported angle destination out of the negative list; retain the unsupported arithmetic compound cases. |
 
-The user documentation lists the relevant numerical tests in its angle test
-section. Stage 3 will run the relevant execution checks against bra. No
-implementation defect has been confirmed by this classification alone.
+## Verification
+
+All 29 tests in the five feature-specific audit modules pass. Their five
+numerical companions also pass against `bra/bin/bra`: iterator bitwise,
+iterator shift, runtime angle-range destination, runtime angle-range bitwise,
+and static angle selection with runtime RHS.
+
+`qasm2qcx_angle_test_expectations_numerical.py` additionally checks all three
+skipped-body wrappers with an unreachable division by zero, both supported
+runtime-range assignments, and the static angle destination with a runtime
+bit-range expression. It passes against bra. No converter change was needed.
