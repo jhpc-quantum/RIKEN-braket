@@ -25,3 +25,6 @@ and static angle selection with runtime RHS.
 skipped-body wrappers with an unreachable division by zero, both supported
 runtime-range assignments, and the static angle destination with a runtime
 bit-range expression. It passes against bra. No converter change was needed.
+
+After the test updates, the full `bra.test.test_qasm2qcx` suite passes all
+3,714 tests.

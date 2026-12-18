@@ -11762,6 +11762,11 @@ runtime RHS expressions assigned to static angle selections, including source
 types, overlap, selection order, runtime errors, iterator copies, and gates with
 and without fusion. Run it with `--bra /path/to/bra`.
 
+`bra/test/qasm2qcx_angle_test_expectations_numerical.py` checks supported angle
+iterator compounds in skipped paths, runtime angle-range destinations, and
+static angle destinations with runtime-range expressions. Run it with
+`--bra /path/to/bra`.
+
 `bra/test/qasm2qcx_static_angle_selection_runtime_compounds_numerical.py` checks
 runtime-range RHS expressions in static angle-selection bitwise compounds,
 including selection order, overlap, length and domain checks, iterator copies,
