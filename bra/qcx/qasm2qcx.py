@@ -3243,6 +3243,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
                 or any(name in scope for scope in self.__loop_bindings)):
             return None
+        if self.__runtime_bit_alias_read_info(expression, iterators) is not None:
+            return None
         selection = self.__static_bit_selection(expression, iterators)
         values = [ast.IntegerLiteral(index) for index in selection.indices]
         selector = ast.DiscreteSet(values) if selection.is_register else values
@@ -5808,6 +5810,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
             source_name = expression.collection.name
             if source_name in self.__static_bit_aliases:
+                runtime_alias = self.__runtime_bit_alias_read_info(expression)
+                if runtime_alias is not None:
+                    return self.__emit_runtime_bit_alias_read(runtime_alias)
                 selection = self.__static_bit_selection(expression)
                 if selection.is_register or len(selection.indices) != 1:
                     raise UnsupportedOpenQASMError('bit-register conditional operand')
@@ -7137,6 +7142,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 or any(name in scope for scope in self.__loop_bindings)):
             raise UnsupportedOpenQASMError('indexed use of a for-loop iterator')
         if name in self.__static_bit_aliases:
+            if self.__runtime_bit_alias_read_info(expression, iterators) is not None:
+                return ValueType.BIT, True
             expanded = self.__expanded_bit_alias(expression, iterators)
             return self.__loop_index_info(expanded, iterators)
         if name in self.__const_bit_register_values:
@@ -14988,6 +14995,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_bit_value_assignment(
             self, target_names: list[str], target_is_register: bool,
             expression: ast.Expression) -> None:
+        runtime_alias = self.__runtime_bit_alias_read_info(expression)
+        if runtime_alias is not None:
+            if target_is_register:
+                raise InvalidBitOperandException('A bit-register assignment requires a register value')
+            value, value_type, value_kind = self.__emit_runtime_bit_alias_read(runtime_alias)
+            self.__emit_assignment(target_names[0], ':=', ValueType.BIT, value, value_type, value_kind)
+            return
         expanded = self.__expanded_bit_alias(expression)
         if expanded is not None:
             self.__emit_bit_value_assignment(target_names, target_is_register, expanded)
