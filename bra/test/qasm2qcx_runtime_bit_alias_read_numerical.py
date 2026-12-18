@@ -43,6 +43,10 @@ def main():
             for int bits in [0:1] {if(a[bits]) {total+=1;}}''', ('TOTAL31',), ['1'])
     check_program(bra, '''bit[4] bits="1010"; let a=bits[{3,0}]; int i=0;
         bit result=a[int(a[i])];''', ('RESULT63',), ['0'])
+    check_program(bra, '''bit[4] bits="1010"; let left=bits[{3,0}]; let right=bits[{0,3}];
+        int i=0; bit first=left[i]; bit second=right[i];''', ('FIRST31', 'SECOND63'), ['1', '0'])
+    check_program(bra, '''bit[4] bits="1010"; let a=bits[{3,0}]; int i=0;
+        if(false) {bit skipped=a[i];} bit result=a[i];''', ('RESULT63',), ['1'])
     check_program(bra, 'const bit[129] bits="' + '1' + '0'*128
                   + '"; let a=bits[{128,0}]; int i=0; bit result=a[i];', ('RESULT63',), ['1'])
     print('Runtime bit alias read numerical checks passed')
