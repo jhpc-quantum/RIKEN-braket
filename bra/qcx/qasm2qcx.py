@@ -12414,8 +12414,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __static_angle_destination_runtime_rhs_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None
-            ) -> tuple[_StaticAngleBitSelection, _RuntimeBitRegisterExpression] | None:
-        if statement.op.name != '=':
+            ) -> tuple[_StaticAngleBitSelection, _RuntimeBitRegisterExpression, str] | None:
+        if statement.op.name not in ('=', '&=', '|=', '^='):
             return None
         destination = self.__angle_bit_selection(statement.lvalue, iterators, destination=True,
                                                  allow_runtime_range=True)
@@ -12427,7 +12427,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         tree = self.__runtime_bit_register_expression_info(statement.rvalue, shapes, iterators, allow_angle_ranges=True)
         if not 1 <= destination.width <= self.MAX_RUNTIME_BIT_RANGE_POSITIONS:
             raise InvalidBitOperandException('Static angle selection exceeds runtime snapshot limit')
-        return destination, tree
+        return destination, tree, statement.op.name
 
     def __runtime_angle_range_destination_assignment_info(
             self, statement: ast.ClassicalAssignment,
@@ -16114,7 +16114,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         return target
 
     def __emit_static_angle_destination_runtime_rhs(
-            self, destination: _StaticAngleBitSelection, tree: _RuntimeBitRegisterExpression) -> None:
+            self, destination: _StaticAngleBitSelection, tree: _RuntimeBitRegisterExpression,
+            operator: str) -> None:
         previous = (self.__expression_kind, self.__value, self.__value_type,
                     self.__value_kind, self.__evaluate_constant)
         previous_used = self.__used_temporary_variables.copy()
@@ -16127,8 +16128,21 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             result = self.__add_new_temporary_variable(
                 ValueType.UINT, _UnsignedIntegerType(destination.angle_type.width, True))
             self.__qcx_lines.append(f'LET {result} := {target}')
+            original = None
+            if operator != '=':
+                original = self.__add_temporary_int_array(destination.width, 'STATIC_ANGLE_COMPOUND_ORIGINAL')
+                scratch = self.__add_new_temporary_variable(ValueType.UINT)
+                for offset, position in enumerate(destination.indices):
+                    self.__qcx_lines.extend([
+                        f'LET {scratch} := {result}', f'LET {scratch} >>= {position}',
+                        f'LET {scratch} &= 1', f'LET {original}:{offset} := :INT:{scratch}',
+                    ])
             with self.__runtime_bit_register_expression_value(tree, label + '_SOURCE') as (snapshot, count):
                 self.__qcx_lines.append(f'ASSERT {count} == {destination.width}')
+                if original is not None:
+                    index = self.__add_new_temporary_variable(ValueType.INT)
+                    self.__combine_bit_range_snapshots(original, snapshot, operator, index, count, label)
+                    snapshot = original
                 bits = tuple(f'{snapshot}:{index}' for index in range(destination.width))
                 self.__emit_static_angle_bit_update(result, destination, bits)
                 self.__qcx_lines.append(f'LET {target} := {result}')

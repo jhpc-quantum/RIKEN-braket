@@ -36,7 +36,7 @@ class StaticAngleSelectionRuntimeRhsAuditTests(unittest.TestCase):
     def test_invalid_and_out_of_scope_forms_rejected_even_when_skipped(self):
         prefix = ('OPENQASM 3; angle[8] dst=0.0; angle[8] src=0.5; angle unsized=0.0; '
                   'const angle[8] C=0.0; bit scalar; int first=1; int last=3; ')
-        for body in ('dst[2:4]^=src[first:last];', 'dst[2:4]=src[first:last] & scalar;',
+        for body in ('dst[2:4]=src[first:last] & scalar;',
                      'dst[{1,1}]=src[first:last];', 'dst[8]=src[first:last];',
                      'C[2:4]=src[first:last];', 'unsized[2:4]=src[first:last];'):
             for wrapper in ('{}', 'if(false) {{{}}}', 'for int i in [1:0] {{{}}}'):
