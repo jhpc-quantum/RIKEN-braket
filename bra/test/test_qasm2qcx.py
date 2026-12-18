@@ -153,16 +153,15 @@ class StaticBitAliasWriteAndIterationTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3.0; ' + body)
 
-    def test_loop_body_alias_declarations_remain_unsupported(self):
+    def test_loop_body_alias_declarations_are_validated(self):
         for bounds in ('[0:1]', '[1:0]'):
             with self.subTest(bounds=bounds):
-                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'loop body AliasStatement'):
-                    convert('OPENQASM 3.0; bit[4] bits; for int i in ' + bounds
-                            + ' {let a=bits[1:2]; bit value=a[0];}')
+                convert('OPENQASM 3.0; bit[4] bits; for int i in ' + bounds
+                        + ' {let a=bits[1:2]; bit value=a[0];}')
 
 
 class LoopLocalBitAliasCharacterizationTests(unittest.TestCase):
-    def test_loop_validator_rejects_alias_declarations_across_loop_forms(self):
+    def test_loop_validator_accepts_static_alias_declarations_across_loop_forms(self):
         wrappers = (
             'for int i in [0:1] {{ {} }}',
             'for int i in [1:0] {{ {} }}',
@@ -172,9 +171,43 @@ class LoopLocalBitAliasCharacterizationTests(unittest.TestCase):
         )
         for wrapper in wrappers:
             with self.subTest(wrapper=wrapper):
-                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'loop body AliasStatement'):
-                    convert('OPENQASM 3.0; bit[4] bits; '
-                            + wrapper.format('let selected=bits[1:2];'))
+                convert('OPENQASM 3.0; bit[4] bits; '
+                        + wrapper.format('let selected=bits[1:2]; bit value=selected[0];'))
+
+    def test_skipped_loop_validates_alias_bounds_and_iterator_dependencies(self):
+        for alias in ('let selected=bits[4:5];', 'let selected=bits[i:2];',
+                      'let selected=missing[0:1];'):
+            with self.subTest(alias=alias), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; bit[4] bits; for int i in [1:0] {' + alias + '}')
+
+    def test_skipped_loop_validates_nested_aliases_without_leaking_scope(self):
+        convert('''OPENQASM 3.0; bit[4] bits; for int i in [1:0] {
+            let first=bits[1:2]; let second=first[{1,0}];
+            bit[2] result; result=second;
+        }''')
+        for body in ('bit value=selected[0]; let selected=bits[1:2];',
+                     '{let selected=bits[1:2];} bit value=selected[0];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; bit[4] bits; for int i in [1:0] {' + body + '}')
+
+    def test_skipped_loop_restores_outer_alias_after_nested_shadowing(self):
+        convert('''OPENQASM 3.0; bit[4] bits; for int i in [1:0] {
+            let selected=bits[0:1];
+            if (true) { let selected=bits[2:3]; bit inner=selected[0]; }
+            bit outer=selected[0];
+        }''')
+
+    def test_skipped_loop_rejects_invalid_constant_alias_write(self):
+        with self.assertRaises(qasm2qcx.InvalidBitOperandException):
+            convert('''OPENQASM 3.0; const bit[4] bits="1010";
+                for int i in [1:0] { let selected=bits[1:2]; selected="11"; }''')
+
+    def test_skipped_alias_validation_emits_no_runtime_instructions(self):
+        expected = convert('OPENQASM 3.0; bit[4] bits; for int i in [1:0] {}')
+        actual = convert('''OPENQASM 3.0; bit[4] bits; for int i in [1:0] {
+            let selected=bits[{3,1}];
+        }''')
+        self.assertEqual(actual, expected)
 
     def test_resolver_binds_loop_aliases_in_lexical_order(self):
         program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0;

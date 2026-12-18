@@ -7515,6 +7515,19 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_loop_body(
             self, statements: list[ast.Statement], iterators: set[str] | dict[str, ValueType], *,
             runtime_ints: set[str] | None = None) -> None:
+        # Validation models lexical declarations, but it must not activate
+        # their bindings in the emitted program or in a sibling block.
+        aliases = self.__static_bit_aliases.copy()
+        active = self.__active_bit_aliases.copy()
+        try:
+            self.__validate_loop_body_in_scope(statements, iterators, runtime_ints=runtime_ints)
+        finally:
+            self.__static_bit_aliases = aliases
+            self.__active_bit_aliases = active
+
+    def __validate_loop_body_in_scope(
+            self, statements: list[ast.Statement], iterators: set[str] | dict[str, ValueType], *,
+            runtime_ints: set[str] | None = None) -> None:
         # Validate without executing the body, including zero-iteration loops.
         if isinstance(iterators, set):
             active_types = self.__loop_iterator_types()
@@ -7527,6 +7540,17 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                      ast.BranchingStatement, ast.ForInLoop, ast.WhileLoop,
                      ast.BreakStatement, ast.ContinueStatement)
         for child in statements:
+            if isinstance(child, ast.AliasStatement):
+                if not isinstance(child.value, (ast.Identifier, ast.IndexExpression)):
+                    raise UnsupportedOpenQASMError('unsupported bit alias source')
+                selection = self.__static_bit_selection(child.value, iterators)
+                if not selection.is_register:
+                    raise UnsupportedOpenQASMError('scalar bit alias')
+                if not selection.indices:
+                    raise InvalidBitOperandException('A bit alias cannot be empty')
+                self.__static_bit_aliases[child.target.name] = selection
+                self.__active_bit_aliases.add(child.target.name)
+                continue
             if isinstance(child, ast.CompoundStatement):
                 self.__validate_loop_body(child.statements, iterators, runtime_ints=runtime_ints)
                 continue
@@ -7620,7 +7644,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     and isinstance(child.rvalue, ast.Identifier)):
                 name = child.rvalue.name
                 if (name not in iterators and name not in self.__classical_source_types
-                        and name not in self.__constant_source_types and name not in ('pi', 'tau', 'euler')):
+                        and name not in self.__constant_source_types
+                        and name not in self.__active_bit_aliases and name not in ('pi', 'tau', 'euler')):
                     raise NoVariableNameException(name)
             self.__validate_bitwise_types(child, iterators)
             target = (child.lvalue if isinstance(child, ast.ClassicalAssignment)
