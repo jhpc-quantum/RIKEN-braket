@@ -44,3 +44,19 @@ documentation when the supported subset is implemented.
 
 References: [OpenQASM 3.1 register slicing](https://openqasm.com/versions/3.1/language/types.html#register-concatenation-and-slicing)
 and [for-loop semantics](https://openqasm.com/versions/3.1/language/classical.html#for-loops).
+
+## Loop-local aliases (#870)
+
+The block-local resolver already assigns distinct names to aliases and resolves
+their sources before introducing their bindings. The loop-body validator
+currently rejects `AliasStatement`, including in empty loops and nested skipped
+blocks. Validation must recognize declarations in source order, resolve their
+static mappings for later statements, and isolate those temporary bindings from
+other scopes and conversion passes. It must check skipped bodies without reading
+runtime bits, emitting instructions, or inventing a loop-iterator value.
+
+The existing static-selection resolver rejects iterator-dependent selectors;
+retain that restriction even when a loop is expanded at conversion time.
+Runtime selectors, runtime alias indexing, qubit aliases, and array aliases remain
+outside this task. Test shadowing, repeated loop entry, alias-to-alias sources,
+constant sources and attempted writes, nested iteration, and use outside scope.

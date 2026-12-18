@@ -161,6 +161,45 @@ class StaticBitAliasWriteAndIterationTests(unittest.TestCase):
                             + ' {let a=bits[1:2]; bit value=a[0];}')
 
 
+class LoopLocalBitAliasCharacterizationTests(unittest.TestCase):
+    def test_loop_validator_rejects_alias_declarations_across_loop_forms(self):
+        wrappers = (
+            'for int i in [0:1] {{ {} }}',
+            'for int i in [1:0] {{ {} }}',
+            'int last=1; for int i in [0:last] {{ {} }}',
+            'while (false) {{ {} }}',
+            'for int i in [0:1] {{ if (false) {{ {} }} }}',
+        )
+        for wrapper in wrappers:
+            with self.subTest(wrapper=wrapper):
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'loop body AliasStatement'):
+                    convert('OPENQASM 3.0; bit[4] bits; '
+                            + wrapper.format('let selected=bits[1:2];'))
+
+    def test_resolver_binds_loop_aliases_in_lexical_order(self):
+        program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0;
+            { bit[4] bits; for int i in [0:1] {
+                let selected=bits[1:2];
+                { let selected=selected[0:0]; bit inner=selected[0]; }
+                bit later=selected[0];
+            } }''')
+        outer = program.statements[0]
+        bits, loop = outer.statements
+        alias, nested, later = loop.block
+        inner_alias, inner = nested.statements
+        resolver = qasm2qcx._BlockLocalResolver(program, (), ())
+        self.assertIs(resolver.references[id(alias.value.collection)], bits)
+        self.assertIs(resolver.references[id(inner_alias.value.collection)], alias)
+        self.assertIs(resolver.references[id(inner.init_expression.collection)], inner_alias)
+        self.assertIs(resolver.references[id(later.init_expression.collection)], alias)
+
+    def test_alias_cannot_redeclare_loop_iterator_in_same_scope(self):
+        program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0; bit[4] bits;
+            for int i in [0:1] { let i=bits[1:2]; }''')
+        with self.assertRaises(qasm2qcx.DuplicateIdentifierException):
+            qasm2qcx._BlockLocalResolver(program, (), ())
+
+
 class DiagonalPowerErrorGoalParsingTests(unittest.TestCase):
     def test_decimal_syntax_is_parsed_exactly(self):
         for text, expected in (('0.1', Fraction(1, 10)), ('.5', Fraction(1, 2)),
