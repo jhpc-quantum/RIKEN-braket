@@ -116,6 +116,44 @@ class StaticBitAliasCharacterizationTests(unittest.TestCase):
                 convert('OPENQASM 3.0; ' + body)
 
 
+class StaticBitAliasWriteAndIterationTests(unittest.TestCase):
+    def test_plain_and_compound_writes_update_original_bits(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits;
+            let a=bits[{3,1}]; a="10"; a[0]=1; a^="01";''')
+        self.assertIn('LET BITS15:3 := 0', lines)
+        self.assertIn('LET BITS15:1 := 1', lines)
+        self.assertIn('LET BITS15:3 := 1', lines)
+        self.assertTrue(any('^=' in line for line in lines))
+
+    def test_overlapping_write_snapshots_rhs(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits;
+            let a=bits[1:2]; a=bits[0:1];''')
+        read_positions = [i for i, line in enumerate(lines)
+                          if ':= BITS15:' in line]
+        write_positions = [i for i, line in enumerate(lines)
+                           if line.startswith('LET BITS15:')]
+        self.assertEqual(len(read_positions), 2)
+        self.assertLess(max(read_positions), min(write_positions))
+
+    def test_alias_iteration_uses_order_and_allows_writes(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits; let a=bits[{3,1}];
+            for bit v in a {a[0]=v; a^="10";}''')
+        self.assertTrue(any(line.endswith(':0 := 3') for line in lines))
+        self.assertTrue(any(line.endswith(':1 := 1') for line in lines))
+        self.assertTrue(any(line.startswith('LET BITS15:3 :=') for line in lines))
+
+    def test_constant_and_repeated_destinations_are_rejected(self):
+        for body in ('const bit[4] bits="1010"; let a=bits[1:2]; a="01";',
+                     'bit[4] bits; let a=bits[{1,1}]; a="01";',
+                     'bit[4] bits; let a=bits[{1,1}]; for int i in [1:0] {a="01";}',
+                     'const bit[4] bits="1010"; let a=bits[1:2]; '
+                     'for int i in [1:0] {a="01";}',
+                     'const bit[4] bits="1010"; let a=bits[1:2]; '
+                     'for int i in [1:0] {a^="01";}'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; ' + body)
+
+
 class DiagonalPowerErrorGoalParsingTests(unittest.TestCase):
     def test_decimal_syntax_is_parsed_exactly(self):
         for text, expected in (('0.1', Fraction(1, 10)), ('.5', Fraction(1, 2)),
