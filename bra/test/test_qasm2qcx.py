@@ -160,6 +160,44 @@ class StaticBitAliasWriteAndIterationTests(unittest.TestCase):
                         + ' {let a=bits[1:2]; bit value=a[0];}')
 
 
+class RuntimeBitAliasReadCharacterizationTests(unittest.TestCase):
+    def test_runtime_alias_reads_are_currently_rejected_in_scalar_contexts(self):
+        bodies = ('bit value=selected[i];', 'bit value; value=selected[i];',
+                  'if (selected[i]) {}', 'bool value=bool(selected[i]);',
+                  'int value=int(selected[i]);',
+                  'for int j in [0:1] {bit value=selected[i];}',
+                  'for int j in [1:0] {bit value=selected[i];}')
+        for constant in ('', 'const '):
+            for body in bodies:
+                source = ('OPENQASM 3.0; ' + constant + 'bit[4] bits="1010"; '
+                          'let selected=bits[{3,1}]; int i=0; ' + body)
+                with self.subTest(constant=constant, body=body):
+                    with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError,
+                                                'runtime-dependent bit-register selection'):
+                        convert(source)
+
+    def test_runtime_alias_reads_with_uint_and_loop_local_alias_are_rejected(self):
+        for body in ('let a=bits[1:2]; uint i=0; bit value=a[i];',
+                     'int i=0; for int j in [0:1] {let a=bits[1:2]; bit value=a[i];}'):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError,
+                                            'runtime-dependent bit-register selection'):
+                    convert('OPENQASM 3.0; bit[4] bits; ' + body)
+
+    def test_ordinary_runtime_bit_reads_capture_and_normalize_index(self):
+        for constant in ('', 'const '):
+            for index_type in ('int', 'uint'):
+                source = ('OPENQASM 3.0; ' + constant + 'bit[4] bits="1010"; '
+                          + index_type + ' i=1; bit result=bits[i];')
+                with self.subTest(constant=constant, index_type=index_type):
+                    lines = convert(source)
+                    self.assertEqual(sum(':= :INT:I1' in line or ':= I1' in line
+                                         for line in lines), 1)
+                    self.assertTrue(any(line.startswith('ASSERT ') and line.endswith(' >= -4') for line in lines))
+                    self.assertTrue(any(line.startswith('ASSERT ') and line.endswith(' < 4') for line in lines))
+                    self.assertTrue(any(' += 4' in line for line in lines))
+
+
 class LoopLocalBitAliasCharacterizationTests(unittest.TestCase):
     def test_loop_validator_accepts_static_alias_declarations_across_loop_forms(self):
         wrappers = (
