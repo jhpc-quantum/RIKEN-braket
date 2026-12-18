@@ -1739,9 +1739,28 @@ The result is always `bit[1]`, including for an angle constant with a runtime
 index. It supports the register consumers and equal-width casts described
 above, and [single-iteration bit loops](#angle-bit-selection-for-loops), but
 cannot initialize a constant register or implicitly become a scalar
-bit, Boolean condition, integer, or angle. Constant and iterator angle sources
-remain read-only; scalar angle variables and array elements support `=`, `&=`,
-`|=`, `^=`, `<<=`, and `>>=` with the same RHS rules as static selections.
+bit, Boolean condition, integer, or angle. Constant angle sources remain
+read-only; scalar angle variables, array elements, and mutable explicitly sized
+angle iterators support `=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` with the
+documented selection RHS rules. Iterator writes update the private copy.
+
+Plain `=` assignments to runtime single indices and sets also accept direct or
+nested runtime bit-register and angle-range RHS expressions. The destination
+address, value, and positions are captured and checked before evaluating the
+complete RHS. The reached RHS length must equal the selection width; a single
+index has width one. The angle is updated once after all checks, preserving
+overlapping reads and unselected bits. Runtime checks execute only when reached.
+Bitwise compounds with runtime-range RHS expressions remain unsupported for
+these runtime destinations.
+
+```qasm
+angle[4] phase = angle[4]("0011");
+int i = 0;
+int j = 3;
+int first = 0;
+int last = 1;
+phase[{i,j}] = ~phase[first:last]; // phase now stores "0010".
+```
 
 For `angle[n]`, valid signed indices are in `[-n, n - 1]`; negative indices
 normalize by adding `n`. UINT indices must be less than `n`. Invalid indices
@@ -11650,6 +11669,11 @@ and without fusion. Run it with `--bra /path/to/bra`.
 runtime-range RHS expressions in static angle-selection bitwise compounds,
 including selection order, overlap, length and domain checks, iterator copies,
 and gates with and without fusion. Run it with `--bra /path/to/bra`.
+
+`bra/test/qasm2qcx_runtime_angle_selection_runtime_rhs_numerical.py` checks
+runtime-range RHS assignments to runtime angle indices and sets, including
+overlap, duplicate and bounds checks, iterator copies, and gates with and
+without fusion. Run it with `--bra /path/to/bra`.
 
 `bra/test/qasm2qcx_runtime_angle_range_expression_compounds_numerical.py` checks
 runtime-range RHS expressions in angle-range bitwise compounds, including
