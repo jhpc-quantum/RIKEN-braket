@@ -3559,6 +3559,13 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         alias_name = self.__operand_name(target)
         if (alias_name in self.__static_bit_aliases
                 and not any(alias_name in scope for scope in self.__loop_bindings)):
+            runtime_alias = self.__runtime_bit_alias_destination_info(target)
+            if runtime_alias is not None:
+                with self.__captured_runtime_bit_alias_position(runtime_alias) as source_index:
+                    source = self.__capitalize_variable_name(runtime_alias.selection.source_name)
+                    operand = source if runtime_alias.source_width == 1 else f'{source}:{source_index}'
+                    yield [operand], False
+                return
             selection = self.__static_bit_selection(target, destination=True)
             if len(set(selection.indices)) != len(selection.indices):
                 raise InvalidBitOperandException('A bit selection destination must not repeat an index')
@@ -7827,14 +7834,21 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     if value_type != ValueType.INT:
                         raise UnsupportedOpenQASMError('mutable signed iterator assignment requires an INT value')
                 continue
+            if isinstance(child, ast.QuantumMeasurementStatement) and child.target is not None:
+                if self.__runtime_bit_alias_destination_info(child.target, iterators) is not None:
+                    self.__validate_loop_measurement_initializer(child.measure, iterators, runtime_ints)
             if isinstance(child, ast.ClassicalAssignment):
                 if self.__operand_name(child.lvalue) in self.__local_constants:
                     raise InvalidDeclarationException('A local constant is read-only')
                 alias_name = self.__operand_name(child.lvalue)
                 if alias_name in self.__static_bit_aliases and alias_name not in iterators:
-                    alias_target = self.__static_bit_selection(child.lvalue, iterators, destination=True)
-                    if len(set(alias_target.indices)) != len(alias_target.indices):
-                        raise InvalidBitOperandException('A bit selection destination must not repeat an index')
+                    runtime_alias = self.__runtime_bit_alias_destination_info(child.lvalue, iterators)
+                    if runtime_alias is None:
+                        alias_target = self.__static_bit_selection(child.lvalue, iterators, destination=True)
+                        if len(set(alias_target.indices)) != len(alias_target.indices):
+                            raise InvalidBitOperandException('A bit selection destination must not repeat an index')
+                    elif child.op.name == '=':
+                        self.__validate_loop_bit_initializer(child.rvalue, iterators, runtime_ints)
                 source_type = self.__classical_source_types.get(self.__operand_name(child.lvalue))
                 signed_type = self.__signed_declaration_types.get(self.__operand_name(child.lvalue))
                 if isinstance(source_type, ast.IntType) and signed_type is not None and signed_type.is_sized:
@@ -8063,9 +8077,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (target_name in self.__static_bit_aliases
                 and not (iterators is not None and target_name in iterators)
                 and not any(target_name in scope for scope in self.__loop_bindings)):
-            selection = self.__static_bit_selection(statement.lvalue, iterators, destination=True)
-            if len(set(selection.indices)) != len(selection.indices):
-                raise InvalidBitOperandException('A bit selection destination must not repeat an index')
+            runtime_alias = self.__runtime_bit_alias_destination_info(statement.lvalue, iterators)
+            if runtime_alias is None:
+                selection = self.__static_bit_selection(statement.lvalue, iterators, destination=True)
+                if len(set(selection.indices)) != len(selection.indices):
+                    raise InvalidBitOperandException('A bit selection destination must not repeat an index')
         if self.__runtime_angle_range_destination_copy_info(statement, iterators) is not None:
             return True
         if self.__runtime_angle_selection_runtime_rhs_info(statement, iterators) is not None:
@@ -8268,6 +8284,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if target is not None:
             self.__reject_constant_bit_target(target, iterators)
             self.__reject_constant_angle_target(target, iterators)
+            if isinstance(node, ast.QuantumMeasurementStatement):
+                self.__runtime_bit_alias_destination_info(target, iterators)
             if (isinstance(node, ast.QuantumMeasurementStatement)
                     and self.__runtime_bit_range_measurement_info(node.measure, target, iterators) is not None):
                 return
