@@ -8875,13 +8875,21 @@ class RuntimeRangeStaticSelectionAssignmentLoweringTests(unittest.TestCase):
             with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix+'for int outer in [1:0] {'+statement+'}')
 
-    def test_compound_extensions_and_angle_destinations_remain_unsupported(self):
+    def test_arithmetic_compound_extensions_remain_unsupported(self):
         for statement in ('result[start:stop]+=~flags[start:stop];',
                           'result[{start,stop}]+=~flags[start:stop];',
-                          'result[0:3]+=~flags[start:stop];',
-                          'a[0:3]=~flags[start:stop];'):
+                          'result[0:3]+=~flags[start:stop];'):
             with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(self.prefix+statement)
+
+    def test_static_angle_destination_accepts_runtime_range_expression(self):
+        c = self.converter(self.prefix+'a[0:3]=~flags[start:stop];')
+        lines = list(c)
+        count_check = next(i for i, line in enumerate(lines)
+                           if line.startswith('ASSERT ') and line.endswith(' == 4'))
+        write = max(i for i, line in enumerate(lines) if line.startswith('LET A1 :='))
+        self.assertLess(count_check, write)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
 
     def test_rhs_failure_and_final_copy_budget_preserve_caller_state_and_storage(self):
         for fail in ('rhs','copy'):
@@ -29134,12 +29142,12 @@ class AngleArrayLoopValidationTests(unittest.TestCase):
     def test_empty_enclosing_loop_validates_angle_expressions_and_unsupported_writes(self):
         prefix = 'include "stdgates.inc"; qubit q; angle[4] result; float f; int count; bit[4] bits; array[angle[4], 2] phases; '
         body = ('result = phase + phase; result = ~phase; result = phase << 1; '
+                'phase &= result; phase <<= 1; '
                 'f = sin(phase); count = popcount(phase); bits = bit[4](phase); '
                 'if (phase == result) { p(phase) q; }')
         converter = self.converter(prefix + 'for int outer in [1:0] { for angle[4] phase in phases {' + body + '}}')
         self.assertFalse(any(line.startswith('@QASM2QCX_LOOP') for line in converter))
-        for body in ('phase &= result;', 'phase <<= 1;', 'phase = measure q;',
-                     'result = phase + 1;', 'f = phase;', 'count = phase[0];'):
+        for body in ('phase = measure q;', 'result = phase + 1;', 'f = phase;', 'count = phase[0];'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 self.converter(prefix + 'for int outer in [1:0] { for angle[4] phase in phases {' + body + '}}')
 
@@ -29294,8 +29302,7 @@ class AngleArrayLoopIntegrationTests(unittest.TestCase):
     def test_forbidden_iterator_uses_are_rejected_in_skipped_bodies(self):
         prefix = ('include "stdgates.inc"; qubit q; array[angle[4], 2] phases; '
                   'angle[4] result; uint number; bool flag; bit[4] bits; ')
-        bodies = ('value &= result;', 'value <<= 1;', 'value = measure q;',
-                  'if (value) {}', 'while (value) {}', 'number = uint(value);',
+        bodies = ('value = measure q;', 'if (value) {}', 'while (value) {}', 'number = uint(value);',
                   'result = value * value;', 'result = value + uint[4](1);',
                   'bits = bit[3](value);', 'number = value[0];',
                   'for int i in [0:value] {}', 'for angle[4] next in value {}',
@@ -29305,6 +29312,17 @@ class AngleArrayLoopIntegrationTests(unittest.TestCase):
                             'while (false) {{ {} }}'):
                 with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
                     self.converter(prefix + wrapper.format('for angle[4] value in phases {' + body + '}'))
+
+    def test_supported_iterator_compounds_are_validated_in_skipped_bodies(self):
+        prefix = 'array[angle[4], 2] phases; angle[4] result; '
+        wrappers = ('for int outer in [1:0] {{ {} }}', 'if (false) {{ {} }}',
+                    'while (false) {{ {} }}')
+        for body, operation in (('value &= result;', ' &= '), ('value <<= 1;', ' <<= ')):
+            for wrapper in wrappers:
+                with self.subTest(body=body, wrapper=wrapper):
+                    c = self.converter(prefix + wrapper.format('for angle[4] value in phases {' + body + '}'))
+                    emitted = any(operation in line for line in c._QASM2QCXConverter__qcx_lines)
+                    self.assertEqual(emitted, not wrapper.startswith('for int outer'))
 
     def test_runtime_loop_avoids_expansion_budget_but_nested_expansion_is_counted(self):
         with patch.object(qasm2qcx.QASM2QCXConverter, 'MAX_LOOP_ITERATIONS', 0):
@@ -34032,7 +34050,7 @@ class RuntimeAngleBitRangeLoopFoundationTests(unittest.TestCase):
                 with self.assertRaises(qasm2qcx.QASM2QCXError):
                     self.c._QASM2QCXConverter__validate_loop_header(self.loop(source))
 
-    def test_range_loop_requires_scalar_bit_iterator_and_limits_other_contexts(self):
+    def test_range_loop_requires_scalar_bit_iterator_and_supports_destinations(self):
         for iterator in ('int', 'uint', 'bool', 'float', 'angle[4]', 'bit[1]'):
             with self.subTest(iterator=iterator), self.assertRaisesRegex(
                     qasm2qcx.UnsupportedOpenQASMError, 'scalar bit iterator'):
@@ -34043,8 +34061,14 @@ class RuntimeAngleBitRangeLoopFoundationTests(unittest.TestCase):
         self.converter(self.prefix+'bit[4] result = a[start:stop];')
         for statement in ('a[start:stop] = "0000";',
                           'a[start:stop] ^= "0000";'):
-            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
-                self.converter(self.prefix + statement)
+            with self.subTest(statement=statement):
+                c = self.converter(self.prefix + statement)
+                lines = list(c)
+                count_check = next(i for i, line in enumerate(lines)
+                                   if line.startswith('ASSERT ') and line.endswith(' == 4'))
+                write = max(i for i, line in enumerate(lines) if line.startswith('LET A1 :='))
+                self.assertLess(count_check, write)
+                self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
 
     def test_iterator_dependencies_shadow_constants_without_fabricated_values(self):
         for source in ('a[LOW:3]', 'a[0:LOW:3]', 'a[0:LOW]'):
