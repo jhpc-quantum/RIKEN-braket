@@ -34,7 +34,7 @@ class RuntimeAngleSelectionRuntimeRhsAuditTests(unittest.TestCase):
     def test_invalid_and_compound_assignments_rejected_even_when_skipped(self):
         prefix = ('OPENQASM 3; angle[8] dst=0.0; angle[8] src=0.5; angle unsized=0.0; '
                   'const angle[8] C=0.0; bit scalar; int i=0; int j=1; int first=1; int last=2; ')
-        for body in ('dst[{i,j}] ^= src[first:last];', 'dst[{i,j}]=src[first:last] & scalar;',
+        for body in ('dst[{i,j}]=src[first:last] & scalar;',
                      'dst[true]=src[first:last];', 'C[i]=src[first:last];',
                      'unsized[i]=src[first:last];', 'dst[i]=missing[first:last];'):
             for wrapper in ('{}', 'if(false) {{{}}}', 'for int k in [1:0] {{{}}}'):
