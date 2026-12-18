@@ -85,3 +85,31 @@ negative indices, UINT conversion, duplicate and reordered positions, constant
 and mutable sources, one-bit registers, skipped paths, source updates, shadowing,
 and an index expression requiring temporary storage. Runtime writes and
 runtime alias range or set selections remain separate work.
+
+## Runtime single-bit alias destinations (#874)
+
+The converter currently rejects runtime-indexed alias destinations for plain
+and bitwise compound assignments and scalar measurement, including in skipped
+paths. Ordinary runtime bit destinations already capture and retain their
+index while the RHS is evaluated or the qubit is measured. Follow that
+existing ordering for alias destinations; the specification sections reviewed
+do not establish a required order between destination-index and RHS evaluation.
+
+Recognize a scalar runtime destination before static alias-selection handling.
+Reuse the static alias mapping, validate index type and scope without emitting
+code, and reject constant sources even when the containing path is skipped.
+At execution, capture the index once, check and normalize it against the alias
+width, and map it to a source-bit position. Keep the mapped position reserved
+until the complete assignment, compound assignment, or measurement has used
+it; release it on success and failure. The position table and original alias
+index can be released once the mapped position is safely captured.
+
+For a scalar destination, repeated positions in the alias are valid: exactly one
+bit is selected. Multi-position destinations retain their existing duplicate
+checks. Preserve checked UINT-to-INT conversion, bounds assertions, one-bit
+source storage, and short-circuit/skipped-path behavior. Test that RHS reads
+and index computations cannot overwrite the reserved destination temporary,
+including when the RHS reads the same alias or source register. Also test
+source and iterator shadowing, local aliases, measurement, errors, and resource
+cleanup. Runtime alias range/set destinations and dynamically declared aliases
+remain outside this task.

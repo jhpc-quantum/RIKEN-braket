@@ -197,6 +197,38 @@ class RuntimeBitAliasReadCharacterizationTests(unittest.TestCase):
                     self.assertTrue(any(' += 4' in line for line in lines))
 
 
+class RuntimeBitAliasWriteCharacterizationTests(unittest.TestCase):
+    def test_runtime_alias_destinations_are_currently_rejected(self):
+        for body in ('a[i]=1;', 'a[i]&=1;', 'a[i]|=1;', 'a[i]^=1;',
+                     'a[i]=measure q;', 'measure q -> a[i];',
+                     'for int j in [1:0] {a[i]=1;}', 'if(false) {a[i]^=1;}'):
+            source = ('OPENQASM 3.0; qubit q; bit[4] bits="1010"; '
+                      'let a=bits[{3,1,3}]; int i=0; ' + body)
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError,
+                                            'runtime-dependent bit-register selection'):
+                    convert(source)
+
+    def test_runtime_alias_destinations_reject_uint_and_local_forms(self):
+        for body in ('let a=bits[1:2]; uint i=0; a[i]=1;',
+                     'int i=0; for int j in [0:1] {let a=bits[1:2]; a[i]=1;}'):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError,
+                                            'runtime-dependent bit-register selection'):
+                    convert('OPENQASM 3.0; bit[4] bits; ' + body)
+
+    def test_ordinary_runtime_destination_is_retained_during_rhs_read(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits="1010";
+            int i=0; int j=1; bits[i]=bits[j];''')
+        capture_i = next(line for line in lines if re.fullmatch(r'LET \S+ := I1', line))
+        capture_j = next(line for line in lines if re.fullmatch(r'LET \S+ := J1', line))
+        destination = capture_i.split()[1]
+        source = capture_j.split()[1]
+        self.assertNotEqual(destination, source)
+        self.assertLess(lines.index(capture_i), lines.index(capture_j))
+        self.assertTrue(any(line.startswith(f'LET BITS15:{destination} := ') for line in lines))
+
+
 class RuntimeBitAliasReadFoundationTests(unittest.TestCase):
     @staticmethod
     def converter(source):
