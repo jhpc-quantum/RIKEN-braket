@@ -11551,12 +11551,13 @@ Supported reads include a whole alias, a static sub-selection or individual
 element, in supported bit-register assignment and expression contexts. Plain
 assignments, supported bitwise and shift compound assignments, and measurement
 targets can write through a mutable alias. Assignment snapshots an overlapping
-right-hand side before writing. A destination may not repeat an underlying
-bit, and an alias of a constant register is read-only. `for bit` iteration
+right-hand side before writing. A multi-bit destination may not repeat an
+underlying bit, and an alias of a constant register is read-only. `for bit` iteration
 visits alias positions in order and reads each original bit at its visit, so a
 source update during the loop can affect later iterations.
 
-An individual bit can also be read through a runtime `int` or `uint` index:
+An individual bit can also be read or written through a runtime `int` or
+`uint` index:
 
 ```qasm
 OPENQASM 3.0;
@@ -11564,6 +11565,9 @@ bit[4] bits = "1010";
 let selected = bits[{3, 0, 3}];
 int index = -2;
 bit result = selected[index];  // Reads bits[0].
+selected[index] = 1;           // Writes bits[0].
+bit toggle = 1;
+selected[index] ^= toggle;     // Updates bits[0].
 ```
 
 The index is evaluated once and checked against the alias width. Signed
@@ -11572,9 +11576,15 @@ than the width. A runtime `uint` outside QCX `INT` range fails its checked
 conversion before the bounds check. The alias position is mapped to the
 original source position, preserving ordering and repeated bits. Reads work
 for mutable and constant sources, including loop-local aliases; source updates
-are observed when the read executes. Runtime bounds checks and index
-computations execute only when the read is reached. Alias and source widths
-must fit the converter's runtime indexing and generated-output limits.
+are observed when the read executes. A runtime-indexed scalar destination
+supports plain assignment, scalar-bit `&=`, `|=`, and `^=`, and measurement
+from a scalar qubit. It may select one position from an alias containing
+repeated source positions; an alias of a constant register remains read-only.
+The destination position is captured before evaluating the right-hand side or
+performing measurement and retained through the write. Runtime bounds checks
+and index computations execute only when the access is reached. Alias and
+source widths must fit the converter's runtime indexing and generated-output
+limits.
 
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
@@ -11595,8 +11605,8 @@ for int i in [0:last] {
 ```
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
-runtime-dependent alias declarations, runtime-indexed writes through aliases,
-and runtime range or set selections of aliases are outside this subset.
+runtime-dependent alias declarations, and runtime range or set selections
+of aliases are outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts.
 

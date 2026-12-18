@@ -403,6 +403,19 @@ class RuntimeBitAliasWriteIntegrationTests(unittest.TestCase):
             let a=bits[{3,1}]; int i=0; int j=1; a[i]=a[j];''')
         self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
 
+    def test_destination_index_expression_is_evaluated_once(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits; let a=bits[{3,1}];
+            int i=2; int divisor=2; bit rhs=1; a[i/divisor]^=rhs;''')
+        self.assertEqual(sum(' /= ' in line for line in lines), 1)
+
+    def test_invalid_rhs_releases_captured_destination(self):
+        program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0; bit[4] bits;
+            let a=bits[{3,1}]; int i=0; a[i]=2;''')
+        c = qasm2qcx.QASM2QCXConverter(program)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            c.visit(program)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
     def test_measurement_captures_destination_before_measurement(self):
         lines = convert('''OPENQASM 3.0; qubit q; bit[4] bits;
             let a=bits[{3,1}]; int i=0; a[i]=measure q;''')

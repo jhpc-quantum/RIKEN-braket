@@ -83,17 +83,16 @@ Integrate scalar reads in assignments, initializers, conditions and supported
 expressions, including loop-local and nested aliases. Test both bounds,
 negative indices, UINT conversion, duplicate and reordered positions, constant
 and mutable sources, one-bit registers, skipped paths, source updates, shadowing,
-and an index expression requiring temporary storage. Runtime writes and
-runtime alias range or set selections remain separate work.
+and an index expression requiring temporary storage. Runtime single-bit writes
+are addressed below; runtime alias range or set selections remain separate work.
 
 ## Runtime single-bit alias destinations (#874)
 
-The converter currently rejects runtime-indexed alias destinations for plain
-and bitwise compound assignments and scalar measurement, including in skipped
-paths. Ordinary runtime bit destinations already capture and retain their
-index while the RHS is evaluated or the qubit is measured. Follow that
-existing ordering for alias destinations; the specification sections reviewed
-do not establish a required order between destination-index and RHS evaluation.
+Runtime-indexed alias destinations support plain and bitwise compound
+assignments and scalar measurement. Like ordinary runtime bit destinations,
+they capture and retain the mapped position while the RHS is evaluated or the
+qubit is measured. The specification sections reviewed do not establish a
+required order between destination-index and RHS evaluation.
 
 Recognize a scalar runtime destination before static alias-selection handling.
 Reuse the static alias mapping, validate index type and scope without emitting
