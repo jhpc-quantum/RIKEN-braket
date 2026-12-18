@@ -19,8 +19,7 @@ Start with a whole classical bit register and nonempty, compile-time-known
 ranges and index sets of a single register. Preserve order and negative-index
 normalization. Validate bounds at conversion time. Further indexing of an
 alias should resolve against its mapped length, not the original register's
-length. Determine whether alias-to-alias composition can share the same
-representation before accepting it. Reject runtime-dependent selectors,
+length. Alias-to-alias composition uses the same representation. Reject runtime-dependent selectors,
 qubit aliases and classical-array aliases explicitly.
 
 Repeated source positions need a deliberate rule for writes: do not silently

@@ -3235,7 +3235,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
                 or any(name in scope for scope in self.__loop_bindings)):
             return None
-        selection = self.__static_bit_selection(expression)
+        selection = self.__static_bit_selection(expression, iterators)
         values = [ast.IntegerLiteral(index) for index in selection.indices]
         selector = ast.DiscreteSet(values) if selection.is_register else values
         return ast.IndexExpression(ast.Identifier(selection.source_name), selector)

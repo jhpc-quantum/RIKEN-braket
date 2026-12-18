@@ -153,6 +153,13 @@ class StaticBitAliasWriteAndIterationTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert('OPENQASM 3.0; ' + body)
 
+    def test_loop_body_alias_declarations_remain_unsupported(self):
+        for bounds in ('[0:1]', '[1:0]'):
+            with self.subTest(bounds=bounds):
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'loop body AliasStatement'):
+                    convert('OPENQASM 3.0; bit[4] bits; for int i in ' + bounds
+                            + ' {let a=bits[1:2]; bit value=a[0];}')
+
 
 class DiagonalPowerErrorGoalParsingTests(unittest.TestCase):
     def test_decimal_syntax_is_parsed_exactly(self):

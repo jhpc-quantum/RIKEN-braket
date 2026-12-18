@@ -9495,7 +9495,8 @@ Non-integer elements require a supported explicit integer cast;
 implicit conversion of floating-point, Boolean, or complex elements is not
 supported. Signed/unsigned integer-array, floating-point-array, Boolean-array,
 complex-array, angle-array, and bit-register iteration use the runtime lowering
-described below; alias iteration remains unsupported.
+described below. Iteration over supported static classical-bit aliases is
+described in [static bit-register aliases](#static-bit-register-aliases).
 The installed parser requires a nonempty set in
 source code: the spelling `{}` is rejected. An empty discrete-set AST supplied
 directly to the converter emits no body instructions but still validates its
@@ -9937,7 +9938,8 @@ captured value against their range before executing its body. All set elements
 are still captured at entry; `break` can skip the range check of a later
 element. Unsigned expressions follow the normalization and promotion rules above. Signed/unsigned integer-array,
 floating-point-array, Boolean-array, complex-array, angle-array, and bit-register
-iteration are described below; alias iteration remains unsupported.
+iteration are described below. Supported static classical-bit aliases can also
+be iterated as described in [static bit-register aliases](#static-bit-register-aliases).
 The parser still rejects
 an empty source set `{}`.
 
@@ -10020,7 +10022,7 @@ constant or set-loop body copies still consume their usual budgets, and an
 array loop inside an expanded loop contributes its generated statements and
 instructions. Unsigned-integer-array, floating-point-array, Boolean-array,
 complex-array, angle-array, and bit-register iteration are described below.
-Iteration over unsupported array types, aliases, or arbitrary array expressions
+Iteration over unsupported array types, array aliases, or arbitrary array expressions
 remains unsupported. Static and runtime slice iteration are described below.
 
 <a name="integer-array-for-local-integers"></a>
@@ -11524,13 +11526,51 @@ once. The converter always emits the corresponding `DO AMPLITUDES` instruction
 after all circuit operations. Indices must be unique and within the state
 vector defined by the program's qubit declarations.
 
+## Static bit-register aliases
+
+The converter supports `let` aliases of a named `bit[n]` register or another
+supported bit-register alias. The source can be the whole register or a
+nonempty, compile-time-known range or discrete index set. The alias denotes
+the original bits in selection order; it is not a copy. Negative positions are
+normalized against the source width, and reads may select a position more than
+once. Both mutable and constant bit registers can be aliased.
+
+```qasm
+OPENQASM 3.0;
+bit[4] bits = "1010";
+let middle = bits[1:2];
+bit[2] copy = middle;
+middle = "11";                 // Writes bits[1] and bits[2].
+int count = 0;
+for bit value in middle {
+    if (value) { count += 1; }
+}
+```
+
+Supported reads include a whole alias, a static sub-selection or individual
+element, in supported bit-register assignment and expression contexts. Plain
+assignments, supported bitwise and shift compound assignments, and measurement
+targets can write through a mutable alias. Assignment snapshots an overlapping
+right-hand side before writing. A destination may not repeat an underlying
+bit, and an alias of a constant register is read-only. `for bit` iteration
+visits alias positions in order and reads each original bit at its visit, so a
+source update during the loop can affect later iterations.
+
+Aliases follow their declaration scope and can be declared in supported
+blocks. Alias declarations inside loop bodies are not yet supported. Scalar-bit
+aliases, quantum aliases, array aliases, register concatenation, runtime-dependent
+alias selectors, and runtime indexing of aliases are outside this subset.
+Other consumers must already support the corresponding static bit selection;
+an alias does not enable arbitrary register expressions or casts.
+
 ## Not yet in scope
 
 The current prototype does not reliably support:
 
 - delays, iteration over arrays other than the supported
   `int`/`uint`/`float`/`bool`/`complex`/`angle` subset,
-  alias iteration, or `switch` statements;
+  alias iteration beyond the supported static classical-bit subset, or
+  `switch` statements beyond the supported 3.1 subset;
 - user-defined gates beyond the basic subset above, gate durations, runtime floating-point `pow` exponents,
   mixed runtime-integer/floating-point power chains, floating-point powers
   outside the fixed, phase, Pauli-rotation, `u2`/`u3`/`U`, and certified
