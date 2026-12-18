@@ -11557,9 +11557,25 @@ visits alias positions in order and reads each original bit at its visit, so a
 source update during the loop can affect later iterations.
 
 Aliases follow their declaration scope and can be declared in supported
-blocks. Alias declarations inside loop bodies are not yet supported. Scalar-bit
-aliases, quantum aliases, array aliases, register concatenation, runtime-dependent
-alias selectors, and runtime indexing of aliases are outside this subset.
+blocks and `for` and `while` loop bodies. Their selections are resolved at
+conversion time and cannot depend on a loop iterator, including an iterator of
+an expanded constant loop. Loop-local aliases refer to the original bits on
+each visit; their declarations and uses are validated even in skipped loops.
+Nested loops can iterate over a loop-local alias, and nested blocks can shadow
+an outer alias.
+
+```qasm
+OPENQASM 3.0;
+bit[4] bits = "0000";
+int last = 2;
+for int i in [0:last] {
+    let middle = bits[1:2];
+    middle ^= "11";             // Toggles the original bits on each visit.
+}
+```
+
+Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
+runtime-dependent alias selectors, and runtime indexing of aliases are outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts.
 
