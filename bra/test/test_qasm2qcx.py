@@ -24,6 +24,30 @@ def convert(source: str) -> list[str]:
     return qasm2qcx.convert(source)
 
 
+class StaticBitAliasCharacterizationTests(unittest.TestCase):
+    def test_parser_distinguishes_register_range_and_set_aliases(self):
+        program = qasm2qcx.openqasm3.parse('''OPENQASM 3.0;
+            bit[4] bits;
+            let all_bits = bits;
+            let middle = bits[1:2];
+            let reordered = bits[{3, 1}];''')
+        whole, middle, reordered = program.statements[1:]
+        ast = qasm2qcx.ast
+        self.assertIsInstance(whole, ast.AliasStatement)
+        self.assertIsInstance(whole.value, ast.Identifier)
+        self.assertIsInstance(middle.value, ast.IndexExpression)
+        self.assertIsInstance(middle.value.index[0], ast.RangeDefinition)
+        self.assertIsInstance(reordered.value.index, ast.DiscreteSet)
+        self.assertEqual([item.value for item in reordered.value.index.values], [3, 1])
+
+    def test_aliases_are_currently_rejected(self):
+        for declaration in ('let selected = bits;', 'let selected = bits[1:2];',
+                            'let selected = bits[{3, 1}];'):
+            with self.subTest(declaration=declaration):
+                with self.assertRaisesRegex(qasm2qcx.UnsupportedOpenQASMError, 'alias'):
+                    convert('OPENQASM 3.0; bit[4] bits; ' + declaration)
+
+
 class DiagonalPowerErrorGoalParsingTests(unittest.TestCase):
     def test_decimal_syntax_is_parsed_exactly(self):
         for text, expected in (('0.1', Fraction(1, 10)), ('.5', Fraction(1, 2)),
