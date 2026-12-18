@@ -59,3 +59,29 @@ retain that restriction even when a loop is expanded at conversion time.
 Runtime selectors, runtime alias indexing, qubit aliases, and array aliases remain
 outside this task. Test shadowing, repeated loop entry, alias-to-alias sources,
 constant sources and attempted writes, nested iteration, and use outside scope.
+
+## Runtime single-bit alias reads (#872)
+
+Recognize a scalar runtime index on an active static bit-register alias before
+attempting static alias expansion. Describe it using the already-resolved
+ordered `_StaticBitSelection` and the unevaluated index expression; retain the
+original source register, duplicate positions, and alias width. Name resolution
+and iterator shadowing must match existing static alias reads. Width and type
+checks must not evaluate the index or emit QCX while validating a skipped body.
+
+At execution, evaluate the `INT` or `UINT` index once. Reuse the existing index
+capture's checked conversion, bounds assertions against the alias width, and
+negative-index normalization. In particular, bra rejects UINT values outside
+the INT range during `:INT:` conversion; they must not become negative indices.
+Create an ordered position table, load the mapped source position, then read the
+live mutable source bit or use the constant-register lookup. A one-bit source
+uses scalar QCX storage, but its alias index still requires bounds checks.
+Preserve all temporaries until their final use and apply existing output and
+allocation limits when generating position tables.
+
+Integrate scalar reads in assignments, initializers, conditions and supported
+expressions, including loop-local and nested aliases. Test both bounds,
+negative indices, UINT conversion, duplicate and reordered positions, constant
+and mutable sources, one-bit registers, skipped paths, source updates, shadowing,
+and an index expression requiring temporary storage. Runtime writes and
+runtime alias range or set selections remain separate work.

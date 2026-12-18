@@ -11556,6 +11556,26 @@ bit, and an alias of a constant register is read-only. `for bit` iteration
 visits alias positions in order and reads each original bit at its visit, so a
 source update during the loop can affect later iterations.
 
+An individual bit can also be read through a runtime `int` or `uint` index:
+
+```qasm
+OPENQASM 3.0;
+bit[4] bits = "1010";
+let selected = bits[{3, 0, 3}];
+int index = -2;
+bit result = selected[index];  // Reads bits[0].
+```
+
+The index is evaluated once and checked against the alias width. Signed
+indices in `[-width, -1]` count from the end; nonnegative indices must be less
+than the width. A runtime `uint` outside QCX `INT` range fails its checked
+conversion before the bounds check. The alias position is mapped to the
+original source position, preserving ordering and repeated bits. Reads work
+for mutable and constant sources, including loop-local aliases; source updates
+are observed when the read executes. Runtime bounds checks and index
+computations execute only when the read is reached. Alias and source widths
+must fit the converter's runtime indexing and generated-output limits.
+
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
 conversion time and cannot depend on a loop iterator, including an iterator of
@@ -11575,7 +11595,8 @@ for int i in [0:last] {
 ```
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
-runtime-dependent alias selectors, and runtime indexing of aliases are outside this subset.
+runtime-dependent alias declarations, runtime-indexed writes through aliases,
+and runtime range or set selections of aliases are outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts.
 
