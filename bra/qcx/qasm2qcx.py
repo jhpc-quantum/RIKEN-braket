@@ -465,6 +465,18 @@ class _RuntimeBitAliasRead:
 
 
 @dataclasses.dataclass(frozen=True)
+class _RuntimeBitAliasSetSelection:
+    selection: _StaticBitSelection
+    indices: tuple[ast.Expression, ...]
+    index_types: tuple[ValueType, ...]
+    source_width: int
+
+    @property
+    def width(self) -> int:
+        return len(self.indices)
+
+
+@dataclasses.dataclass(frozen=True)
 class _RuntimeSingletonBitSelection:
     # Only loop-source metadata: a runtime index does not make ordinary
     # register expressions or assignments support dynamic set selections.
@@ -3267,6 +3279,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         index_type, runtime = self.__bit_index_info(expression.index[0], iterators, role='bit alias index')
         if not runtime:
             return None
+        source_width = self.__runtime_bit_alias_source_width(selection)
+        return _RuntimeBitAliasRead(selection, expression.index[0], index_type, source_width)
+
+    def __runtime_bit_alias_source_width(self, selection: _StaticBitSelection) -> int:
         if not 1 <= selection.width <= min(self.QCX_INT_MAX, self.MAX_RUNTIME_BIT_RANGE_POSITIONS):
             raise InvalidBitOperandException('Runtime-indexed bit alias width exceeds the supported limit')
         source_name = selection.source_name
@@ -3282,7 +3298,57 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 raise NoVariableNameException(source_name)
         if not 1 <= source_width <= self.QCX_INT_MAX:
             raise InvalidBitOperandException('Runtime-indexed bit alias source width must fit QCX INT')
-        return _RuntimeBitAliasRead(selection, expression.index[0], index_type, source_width)
+        return source_width
+
+    def __runtime_bit_alias_set_selection(
+            self, operand: ast.QASMNode,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitAliasSetSelection | None:
+        if (not isinstance(operand, ast.IndexExpression)
+                or not isinstance(operand.collection, ast.Identifier)
+                or not isinstance(operand.index, ast.DiscreteSet)):
+            return None
+        name = operand.collection.name
+        if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
+                or any(name in scope for scope in self.__loop_bindings)):
+            return None
+        selection = self.__static_bit_selection(operand.collection, iterators)
+        entries = tuple(operand.index.values)
+        info = tuple(self.__bit_index_info(entry, iterators, role='bit alias index') for entry in entries)
+        if not any(runtime for _, runtime in info):
+            return None
+        if len(entries) > self.QCX_INT_MAX:
+            raise InvalidBitOperandException('Runtime bit alias selection width exceeds QCX INT range')
+        source_width = self.__runtime_bit_alias_source_width(selection)
+        return _RuntimeBitAliasSetSelection(selection, entries, tuple(kind for kind, _ in info), source_width)
+
+    @contextlib.contextmanager
+    def __captured_runtime_bit_alias_set_positions(
+            self, selection: _RuntimeBitAliasSetSelection) -> Iterator[tuple[str, ...]]:
+        previous = (self.__expression_kind, self.__value, self.__value_type,
+                    self.__value_kind, self.__evaluate_constant)
+        previous_used = self.__used_temporary_variables.copy()
+        owned = None
+        try:
+            self.__expression_kind = ExpressionKind.ARITHMETIC
+            self.__check_runtime_register_output(selection.selection.width + 1 + 8 * selection.width)
+            indices = tuple(self.__capture_array_index(index, selection.selection.width)
+                            for index in selection.indices)
+            positions = self.__add_temporary_int_array(selection.selection.width, 'ALIAS_POSITIONS')
+            for offset, source_index in enumerate(selection.selection.indices):
+                self.__qcx_lines.append(f'LET {positions}:{offset} := {source_index}')
+            mapped = []
+            for index in indices:
+                source_index = self.__add_new_temporary_variable(ValueType.INT)
+                self.__qcx_lines.append(f'LET {source_index} := {positions}:{index}')
+                mapped.append(source_index)
+            self.__check_runtime_register_output()
+            owned = self.__used_temporary_variables - previous_used
+            yield tuple(mapped)
+        finally:
+            (self.__expression_kind, self.__value, self.__value_type,
+             self.__value_kind, self.__evaluate_constant) = previous
+            for temporary in (owned if owned is not None else self.__used_temporary_variables - previous_used):
+                self.__release_temporary_variable(temporary)
 
     def __runtime_bit_alias_destination_info(
             self, target: ast.QASMNode,

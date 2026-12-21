@@ -239,6 +239,114 @@ class RuntimeBitAliasSetReadCharacterizationTests(unittest.TestCase):
         self.assertEqual([line for line in actual if not line.startswith('VAR QASM2QCX_LOCAL_')], baseline)
 
 
+class RuntimeBitAliasSetReadFoundationTests(unittest.TestCase):
+    @staticmethod
+    def converter(source):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + source)
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        return converter
+
+    @staticmethod
+    def expression(source):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; bit[3] value=' + source + ';')
+        return program.statements[0].init_expression
+
+    def test_metadata_retains_alias_mapping_and_unevaluated_entries(self):
+        c = self.converter('bit[4] bits; let a=bits[{3,1,3}]; int i=0; uint u=0;')
+        expression = self.expression('a[{i,-1,u}]')
+        before = c._QASM2QCXConverter__qcx_lines.copy()
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(expression)
+        self.assertEqual((info.selection.source_name, info.selection.indices, info.source_width, info.width),
+                         ('bits', (3, 1, 3), 4, 3))
+        self.assertEqual(info.index_types, (qasm2qcx.ValueType.INT, qasm2qcx.ValueType.INT,
+                                            qasm2qcx.ValueType.UINT))
+        self.assertIs(info.indices[0], expression.index.values[0])
+        self.assertEqual(c._QASM2QCXConverter__qcx_lines, before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+        self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{0,1}]')))
+        self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('bits[{i,0}]')))
+
+    def test_singleton_type_validation_and_source_width_limits(self):
+        c = self.converter('bit[4] bits; let a=bits[{3,1,3}]; int i=0; float f=0.0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i}]'))
+        self.assertEqual(info.width, 1)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i,f}]'))
+        with patch.object(c, 'QCX_INT_MAX', 2):
+            with self.assertRaises(qasm2qcx.InvalidBitOperandException):
+                c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i}]'))
+
+    def test_metadata_does_not_evaluate_runtime_indices(self):
+        c = self.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        before = c._QASM2QCXConverter__qcx_lines.copy()
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i/0,-1}]'))
+        self.assertEqual(info.width, 2)
+        self.assertEqual(c._QASM2QCXConverter__qcx_lines, before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_source_shadowing_does_not_change_a_constant_alias(self):
+        c = self.converter('const bit[4] bits="1010"; let a=bits[{3,1}]; int i=0;')
+        binding = qasm2qcx._RuntimeIteratorBinding('LOOP_BITS', qasm2qcx.ValueType.INT)
+        with c._QASM2QCXConverter__iterator_binding('bits', binding):
+            info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i,0}]'))
+        self.assertEqual((info.selection.source_name, info.source_width), ('bits', 4))
+
+    def test_alias_name_shadowed_by_iterator_is_not_resolved_as_alias(self):
+        c = self.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        binding = qasm2qcx._RuntimeIteratorBinding('LOOP_A', qasm2qcx.ValueType.INT)
+        with c._QASM2QCXConverter__iterator_binding('a', binding):
+            self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i,0}]')))
+
+    def test_selection_can_repeat_a_single_source_position(self):
+        c = self.converter('bit[1] bits; let a=bits; int i=0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i,0,i}]'))
+        self.assertEqual((info.selection.indices, info.source_width, info.width), ((0,), 1, 3))
+        with c._QASM2QCXConverter__captured_runtime_bit_alias_set_positions(info) as positions:
+            self.assertEqual(len(positions), 3)
+
+    def test_capture_maps_after_all_indices_and_preserves_caller_storage(self):
+        c = self.converter('bit[4] bits; let a=bits[{3,1,3}]; int i=0; int j=1;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i,j,i}]'))
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        start = len(c._QASM2QCXConverter__qcx_lines)
+        with c._QASM2QCXConverter__captured_runtime_bit_alias_set_positions(info) as positions:
+            lines = c._QASM2QCXConverter__qcx_lines[start:]
+            captures = [n for n, line in enumerate(lines) if line.endswith(' := I1') or line.endswith(' := J1')]
+            mapped = [n for n, line in enumerate(lines) if ' := QASM2QCX_ALIAS_POSITIONS_' in line]
+            self.assertEqual((len(captures), len(mapped), len(positions)), (3, 3, 3))
+            self.assertLess(max(captures), min(mapped))
+            self.assertTrue(set(positions).issubset(c._QASM2QCXConverter__used_temporary_variables))
+            consumer = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller, consumer})
+
+    def test_capture_failure_and_consumer_failure_restore_state(self):
+        c = self.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i,0}]'))
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.UINT)
+        fields = ('expression_kind', 'value', 'value_type', 'value_kind', 'evaluate_constant')
+        before = [getattr(c, '_QASM2QCXConverter__' + field) for field in fields]
+        with patch.object(c, '_QASM2QCXConverter__add_temporary_int_array', side_effect=RuntimeError('capture')):
+            with self.assertRaisesRegex(RuntimeError, 'capture'):
+                with c._QASM2QCXConverter__captured_runtime_bit_alias_set_positions(info):
+                    self.fail('capture should fail')
+        with self.assertRaisesRegex(RuntimeError, 'consumer'):
+            with c._QASM2QCXConverter__captured_runtime_bit_alias_set_positions(info):
+                raise RuntimeError('consumer')
+        self.assertEqual([getattr(c, '_QASM2QCXConverter__' + field) for field in fields], before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+    def test_output_limit_failure_preserves_caller_storage(self):
+        c = self.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_selection(self.expression('a[{i,0}]'))
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        with patch.object(c, 'MAX_LOOP_OUTPUT_LINES', len(c._QASM2QCXConverter__qcx_lines)):
+            with self.assertRaises(qasm2qcx.QASM2QCXError):
+                with c._QASM2QCXConverter__captured_runtime_bit_alias_set_positions(info):
+                    self.fail('output limit should reject capture')
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+
 class RuntimeBitAliasWriteCharacterizationTests(unittest.TestCase):
     def test_runtime_alias_destinations_support_assignments_and_measurement(self):
         for body in ('a[i]=1;', 'a[i]&=rhs;', 'a[i]|=rhs;', 'a[i]^=rhs;',
