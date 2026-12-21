@@ -163,8 +163,8 @@ validation, including skipped loops; runtime bounds and duplicate checks run
 only on reached paths. Singleton index sets retain register semantics. The
 existing runtime index-set assignment backend is reused for fixed-width RHS
 expressions. Bitwise and shift compound assignments were subsequently
-addressed below; measurement destinations and RHS expressions with
-variable-length runtime ranges remain outside this subset.
+addressed below; measurement destinations are addressed in #887 below. RHS
+expressions with variable-length runtime ranges remain outside this subset.
 
 ## Runtime index-set alias bitwise compounds (#883)
 
@@ -179,8 +179,8 @@ has been computed and copied.
 Preserve temporary ownership and expression state on success and failure.
 Check singleton sources, reordered and repeated aliases, negative and UINT
 indices, overlapping operands, skipped paths, nested and loop-local aliases,
-and source-name shadowing. Shift compounds are addressed below; measurement
-destinations and variable-length runtime-range RHS expressions remain
+and source-name shadowing. Shift compounds and measurement destinations are
+addressed below; variable-length runtime-range RHS expressions remain
 separate work.
 
 ## Runtime index-set alias shift compounds (#885)
@@ -196,5 +196,23 @@ Follow the converter's existing count policy: `INT` and `UINT` counts are
 accepted, negative signed counts fail when reached, and counts at least the
 selection width produce zero. Test both directions and count boundaries,
 repeated mappings, overlapping count reads, singleton sources, skipped paths,
-shadowing, loop-local aliases, and cleanup. Measurement destinations and
-variable-length runtime-range RHS expressions remain separate work.
+shadowing, loop-local aliases, and cleanup. Measurement destinations are
+addressed below; variable-length runtime-range RHS expressions remain separate
+work.
+
+## Runtime index-set alias measurement destinations (#887)
+
+Both measurement syntaxes reuse the static alias mapping and runtime index-set
+destination capture. Validate the target's mutability and index types and the
+static qubit source's register shape and width, including in skipped bodies.
+Capture and normalize each destination index against the alias width, map it
+to the original register, and check mapped positions for duplicates before
+any measurement. Keep captured positions reserved throughout measurement and
+writeback. Each `M` is followed by a copy of `:OUTCOME` to private storage;
+write those snapshots in selection order only after all measurements finish.
+
+Test duplicate mappings, negative and checked UINT indices, singleton
+registers, repeated source qubits, bounds failures, skipped measurements,
+loop-local and nested aliases, shadowing, outcome ordering, entangled-state
+correlations, output budgets, and temporary cleanup. Runtime qubit selectors
+and runtime range selections through aliases remain separate work.
