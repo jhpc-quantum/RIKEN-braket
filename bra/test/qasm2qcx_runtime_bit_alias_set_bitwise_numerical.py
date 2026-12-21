@@ -54,6 +54,9 @@ def main():
         ('BITS15:1', 'BITS15:3'), ['1', '1'])
     check_program(bra, '''bit[4] bits="1000"; let first=bits[{3,1,0}]; let a=first[{2,0}];
         for int bits in [0:0] {a[{bits,1}]^="11";}''', ('BITS15:0', 'BITS15:3'), ['1', '0'])
+    check_program(bra, '''bit[4] bits="1000"; bit[2] other="00"; let a=bits[{3,0}]; int i=0; int j=1;
+        {let bits=other[0:1]; a[{i,j}]^="11";}''',
+        ('BITS15:0', 'BITS15:3', 'OTHER31:0', 'OTHER31:1'), ['1', '0', '0', '0'])
     print('Runtime bit alias-set bitwise assignment numerical checks passed')
 
 

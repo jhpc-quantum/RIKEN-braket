@@ -11635,15 +11635,38 @@ Checks run only on reached paths; skipped bodies still validate names, types,
 widths, and supported syntax. Loop-local aliases and source-name shadowing
 follow the alias's original binding.
 
-Compound assignments and measurement into runtime alias index sets are not yet
-supported. Variable-length runtime-range RHS expressions are also outside
-this assignment subset. Alias declarations still require a
+The bitwise compound operators `&=`, `|=`, and `^=` also accept these
+destinations and matching-width, supported fixed-width register expressions:
+
+```qasm
+bit[4] flags = "1000";
+let target = flags[{3, 1, 0}];
+int i = 0;
+int j = 2;
+target[{i, j}] ^= target[{j, i}]; // Uses the original selected bits.
+```
+
+After capturing and checking the mapped destinations, the converter copies
+the original destination bits before evaluating the RHS. It computes and
+copies the complete result before writing, so overlapping RHS selections
+use the original bits and failed checks do not partially update the target.
+Each explicit RHS access has its own index capture and checks; the implicit
+left-hand read does not recapture the destination indices. As for plain
+assignment, duplicate mapped destinations are rejected, constant aliases are
+read-only, and runtime checks execute only on reached paths.
+
+Shift compound assignments and measurement into runtime alias index sets are
+not yet supported. Variable-length runtime-range RHS expressions are also
+outside this assignment subset. Alias declarations still require a
 compile-time-known selection.
 `bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these
 reads with bra, including bounds, source shadowing, overlapping assignments,
 and source changes during iteration. The companion
 `bra/test/qasm2qcx_runtime_bit_alias_set_assignment_numerical.py` checks mapped
 destination duplicates, overlapping writes, bounds, skipped paths, and loops.
+`bra/test/qasm2qcx_runtime_bit_alias_set_bitwise_numerical.py` checks the
+compound operators, including overlapping operands, repeated alias positions,
+checked indices, nested aliases, and source-name shadowing.
 
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
@@ -11665,8 +11688,8 @@ for int i in [0:last] {
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
 runtime-dependent alias declarations, runtime range selections of aliases,
-and compound assignment or measurement into runtime alias index sets are
-outside this subset.
+and shift compound assignment or measurement into runtime alias index sets
+are outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts. Runtime
 index-set reads use the supported runtime register-expression consumers.

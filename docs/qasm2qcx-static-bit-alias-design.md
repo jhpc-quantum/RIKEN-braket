@@ -162,5 +162,22 @@ sources, invalid index types, and mismatched widths are rejected during
 validation, including skipped loops; runtime bounds and duplicate checks run
 only on reached paths. Singleton index sets retain register semantics. The
 existing runtime index-set assignment backend is reused for fixed-width RHS
-expressions. Compound assignments, measurement destinations, and RHS
-expressions with variable-length runtime ranges remain outside this subset.
+expressions. Bitwise compound assignments were subsequently addressed below;
+shift compounds, measurement destinations, and RHS expressions with
+variable-length runtime ranges remain outside this subset.
+
+## Runtime index-set alias bitwise compounds (#883)
+
+The `&=`, `|=`, and `^=` operators reuse the mapped destination capture and
+duplicate checks used for plain assignment. Snapshot the selected original
+source bits after destination checks and before evaluating the matching-width
+RHS. Bind that snapshot to the implicit left-hand read so the destination
+indices are not evaluated again. Explicit RHS reads retain their own captures
+and see the original source values because writes occur only after the result
+has been computed and copied.
+
+Preserve temporary ownership and expression state on success and failure.
+Check singleton sources, reordered and repeated aliases, negative and UINT
+indices, overlapping operands, skipped paths, nested and loop-local aliases,
+and source-name shadowing. Shift compounds, measurement destinations, and
+variable-length runtime-range RHS expressions remain separate work.
