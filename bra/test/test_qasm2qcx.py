@@ -197,6 +197,53 @@ class RuntimeBitAliasReadCharacterizationTests(unittest.TestCase):
                     self.assertTrue(any(' += 4' in line for line in lines))
 
 
+class RuntimeBitAliasRangeCopyCharacterizationTests(unittest.TestCase):
+    def test_runtime_alias_range_copies_are_currently_rejected(self):
+        for declaration in ('bit[4] bits="1010";', 'const bit[4] bits="1010";'):
+            for rhs in ('a[first:last]', 'a[first:step:last]'):
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    with self.subTest(declaration=declaration, rhs=rhs, wrapper=wrapper):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert('OPENQASM 3.0; ' + declaration
+                                    + ' let a=bits[{3,1,3}]; bit[2] result; '
+                                    + 'int first=0; int step=1; int last=1; '
+                                    + wrapper.format(f'result={rhs};'))
+
+    def test_loop_local_alias_range_copy_is_currently_rejected(self):
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            convert('''OPENQASM 3.0; bit[4] bits; bit[2] result; int first=0; int last=1;
+                for int k in [0:1] {let a=bits[{3,1}]; result=a[first:last];}''')
+
+    def test_direct_in_place_copy_captures_range_and_snapshots_before_write(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits="1000"; int first=3; int step=-1; int last=0;')
+        node = qasm2qcx.openqasm3.parse('OPENQASM 3.0; bits=bits[first:step:last];').statements[0]
+        bounds = node.rvalue.index[0]
+        original = c._QASM2QCXConverter__capture_bit_range_integer
+        captured = []
+        def capture(expression, label):
+            captured.append(expression)
+            return original(expression, label)
+        start = len(c._QASM2QCXConverter__qcx_lines)
+        with patch.object(c, '_QASM2QCXConverter__capture_bit_range_integer', side_effect=capture):
+            c.visit(node)
+        self.assertEqual(captured, [bounds.start, bounds.step, bounds.end])
+        lines = c._QASM2QCXConverter__qcx_lines[start:]
+        checks = [n for n, line in enumerate(lines) if line.startswith('ASSERT ')]
+        reads = [n for n, line in enumerate(lines) if ' := BITS15:QASM2QCX_' in line]
+        writes = [n for n, line in enumerate(lines) if line.startswith('LET BITS15:QASM2QCX_')]
+        self.assertEqual((len(reads), len(writes)), (1, 1))
+        self.assertLess(max(checks), reads[0])
+        self.assertLess(reads[0], writes[0])
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_empty_loop_defers_direct_copy_domains_and_count_checks(self):
+        prefix = 'OPENQASM 3.0; bit[4] bits; bit[2] result; int zero=0; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        actual = convert(prefix + 'for int k in [1:0] {result=bits[1/zero:0:k];}')
+        self.assertEqual(actual, baseline)
+
+
 class RuntimeBitAliasRangeLoopCharacterizationTests(unittest.TestCase):
     def test_runtime_range_loops_through_aliases_are_lowered(self):
         for declaration in ('bit[4] bits="1000";', 'const bit[4] bits="1000";'):
