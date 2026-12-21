@@ -286,15 +286,14 @@ class RuntimeBitAliasSetReadIntegrationTests(unittest.TestCase):
 
 
 class RuntimeBitAliasSetShiftCharacterizationTests(unittest.TestCase):
-    def test_alias_set_shifts_are_not_yet_lowered(self):
+    def test_alias_set_shifts_are_lowered(self):
         prefix = ('OPENQASM 3.0; bit[4] bits="1000"; let a=bits[{3,1,3}]; '
                   'int i=0; uint count=1; ')
         for operator in ('<<=', '>>='):
             for rhs in ('count', 'int(bits[0])', '1/0'):
                 for wrapper in ('{}', 'if(false) {{ {} }}'):
                     with self.subTest(operator=operator, rhs=rhs, wrapper=wrapper):
-                        with self.assertRaises(qasm2qcx.QASM2QCXError):
-                            convert(prefix + wrapper.format(f'a[{{i,1}}] {operator} {rhs};'))
+                        convert(prefix + wrapper.format(f'a[{{i,1}}] {operator} {rhs};'))
 
     def test_direct_shift_captures_destination_and_old_bits_before_count(self):
         for operator in ('<<=', '>>='):
@@ -322,6 +321,51 @@ class RuntimeBitAliasSetShiftCharacterizationTests(unittest.TestCase):
                 actual = convert(prefix + 'for int k in [1:0] {'
                                  + f'bits[{{1/zero,k}}] {operator} 1/zero;' + '}')
                 self.assertEqual(actual, baseline)
+
+
+class RuntimeBitAliasSetShiftLoweringTests(unittest.TestCase):
+    def test_destination_capture_and_original_bits_precede_count(self):
+        for operator in ('<<=', '>>='):
+            c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+                'bit[4] bits="1000"; let a=bits[{3,1,0}]; int i=0; uint j=2; int count=1;')
+            statement = qasm2qcx.openqasm3.parse(
+                f'OPENQASM 3.0; a[{{i,j}}] {operator} count;').statements[0]
+            original = c._QASM2QCXConverter__capture_array_index
+            captures = []
+            def capture(expression, size):
+                captures.append((expression, size))
+                return original(expression, size)
+            start = len(c._QASM2QCXConverter__qcx_lines)
+            with self.subTest(operator=operator), patch.object(
+                    c, '_QASM2QCXConverter__capture_array_index', side_effect=capture):
+                c.visit(statement)
+            self.assertEqual(captures, [(entry, 3) for entry in statement.lvalue.indices[0].values])
+            lines = c._QASM2QCXConverter__qcx_lines[start:]
+            duplicate = next(n for n, line in enumerate(lines)
+                             if line.startswith('ASSERT ') and ' \\= ' in line)
+            reads = [n for n, line in enumerate(lines) if ' := BITS15:QASM2QCX_' in line]
+            count = next(n for n, line in enumerate(lines) if line.endswith(' := COUNT31'))
+            writes = [n for n, line in enumerate(lines) if line.startswith('LET BITS15:QASM2QCX_')]
+            self.assertEqual((len(reads), len(writes)), (2, 2))
+            self.assertLess(duplicate, min(reads))
+            self.assertLess(max(reads), count)
+            self.assertLess(count, min(writes))
+            self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+            self.assertEqual(c._QASM2QCXConverter__captured_bit_register_values, {})
+
+    def test_count_failure_restores_caller_temporaries_and_snapshot_bindings(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; let a=bits[{3,1}]; int i=0; int count=1;')
+        statement = qasm2qcx.openqasm3.parse('OPENQASM 3.0; a[{i,1}]<<=count;').statements[0]
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        fields = ('expression_kind', 'value', 'value_type', 'value_kind', 'evaluate_constant')
+        before = [getattr(c, '_QASM2QCXConverter__' + field) for field in fields]
+        with patch.object(c, '_QASM2QCXConverter__shift_bit_register_value', side_effect=RuntimeError('count')):
+            with self.assertRaisesRegex(RuntimeError, 'count'):
+                c.visit(statement)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+        self.assertEqual(c._QASM2QCXConverter__captured_bit_register_values, {})
+        self.assertEqual([getattr(c, '_QASM2QCXConverter__' + field) for field in fields], before)
 
 
 class RuntimeBitAliasSetShiftValidationTests(unittest.TestCase):

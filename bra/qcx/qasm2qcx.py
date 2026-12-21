@@ -15867,8 +15867,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         alias_set = self.__runtime_bit_alias_set_assignment_info(statement)
         if alias_set is not None:
-            if statement.op.name in ('<<=', '>>='):
-                raise UnsupportedOpenQASMError('runtime bit alias set shift assignment is not yet lowered')
             operator = None if statement.op.name == '=' else statement.op.name[:-1]
             self.__emit_runtime_bit_set_assignment(alias_set, statement.rvalue, operator)
             return
