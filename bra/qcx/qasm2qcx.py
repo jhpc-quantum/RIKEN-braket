@@ -3357,6 +3357,29 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidBitOperandException('A constant bit register is read-only')
         return info
 
+    def __runtime_bit_alias_set_destination_info(
+            self, target: ast.QASMNode,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitAliasSetSelection | None:
+        if (not isinstance(target, ast.IndexedIdentifier) or len(target.indices) != 1
+                or not isinstance(target.indices[0], ast.DiscreteSet)):
+            return None
+        expression = ast.IndexExpression(target.name, target.indices[0])
+        selection = self.__runtime_bit_alias_set_selection(expression, iterators)
+        if selection is not None and selection.source_name in self.__const_bit_register_values:
+            raise InvalidBitOperandException('A constant bit register is read-only')
+        return selection
+
+    @contextlib.contextmanager
+    def __captured_runtime_bit_alias_set_destination_positions(
+            self, selection: _RuntimeBitAliasSetSelection) -> Iterator[tuple[str, ...]]:
+        comparisons = selection.width * (selection.width - 1) // 2
+        self.__check_runtime_register_output(comparisons)
+        with self.__captured_runtime_bit_alias_set_positions(selection) as positions:
+            # Distinct alias indices may still designate the same source bit.
+            self.__check_distinct_bit_indices(positions)
+            self.__check_runtime_register_output()
+            yield positions
+
     @contextlib.contextmanager
     def __captured_runtime_bit_alias_position(self, info: _RuntimeBitAliasRead) -> Iterator[str]:
         previous_used = self.__used_temporary_variables.copy()

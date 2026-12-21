@@ -325,6 +325,94 @@ class RuntimeBitAliasSetAssignmentCharacterizationTests(unittest.TestCase):
         self.assertEqual(actual, baseline)
 
 
+class RuntimeBitAliasSetDestinationFoundationTests(unittest.TestCase):
+    @staticmethod
+    def converter(source):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + source)
+        converter = qasm2qcx.QASM2QCXConverter(program)
+        converter.visit(program)
+        return converter
+
+    @staticmethod
+    def target(statement):
+        program = qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + statement)
+        return program.statements[0].lvalue
+
+    def test_metadata_preserves_mapping_and_does_not_evaluate_indices(self):
+        c = self.converter('bit[4] bits; let a=bits[{3,1,3}]; int i=0; uint u=0;')
+        target = self.target('a[{i/0,u,-1}]="101";')
+        lines = c._QASM2QCXConverter__qcx_lines.copy()
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(target)
+        self.assertEqual((info.source_name, info.source_width, info.width), ('bits', 4, 3))
+        self.assertEqual(info.selection.indices, (3, 1, 3))
+        self.assertEqual(info.index_types, (qasm2qcx.ValueType.INT, qasm2qcx.ValueType.UINT,
+                                            qasm2qcx.ValueType.INT))
+        self.assertTrue(all(a is b for a, b in zip(info.indices, target.indices[0].values)))
+        self.assertEqual(c._QASM2QCXConverter__qcx_lines, lines)
+        self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(
+            self.target('a[{0,1}]="10";')))
+        self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(
+            self.target('bits[{i,1}]="10";')))
+
+    def test_constant_sources_and_invalid_indices_are_rejected(self):
+        c = self.converter('const bit[4] bits="1010"; let a=bits[{3,1}]; int i=0;')
+        with self.assertRaisesRegex(qasm2qcx.InvalidBitOperandException, 'read-only'):
+            c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(self.target('a[{i,0}]="10";'))
+        c = self.converter('bit[4] bits; let a=bits[{3,1}]; int i=0; bool bad=true;')
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(self.target('a[{i,bad}]="10";'))
+
+    def test_nested_aliases_and_shadowing(self):
+        c = self.converter('bit[4] bits; let first=bits[{3,1,3}]; '
+                           'let a=first[{2,0,1}]; int i=0;')
+        target = self.target('a[{i,1}]="10";')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(target)
+        self.assertEqual(info.selection.indices, (3, 3, 1))
+        binding = qasm2qcx._RuntimeIteratorBinding('LOOP_BITS', qasm2qcx.ValueType.INT)
+        with c._QASM2QCXConverter__iterator_binding('bits', binding):
+            info = c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(target)
+            self.assertEqual(info.source_name, 'bits')
+        binding = qasm2qcx._RuntimeIteratorBinding('LOOP_A', qasm2qcx.ValueType.INT)
+        with c._QASM2QCXConverter__iterator_binding('a', binding):
+            self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(target))
+
+    def test_duplicate_check_uses_mapped_positions_and_preserves_caller_temporaries(self):
+        c = self.converter('bit[4] bits; let a=bits[{3,1,3}]; int i=0; int j=2;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(self.target('a[{i,j}]="10";'))
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        start = len(c._QASM2QCXConverter__qcx_lines)
+        with c._QASM2QCXConverter__captured_runtime_bit_alias_set_destination_positions(info) as mapped:
+            lines = c._QASM2QCXConverter__qcx_lines[start:]
+            self.assertIn(f'ASSERT {mapped[1]} \\= {mapped[0]}', lines)
+            self.assertTrue(all(any(line.startswith(f'LET {p} := QASM2QCX_ALIAS_POSITIONS_')
+                                    for line in lines) for p in mapped))
+            consumer = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller, consumer})
+
+    def test_check_failure_and_consumer_failure_release_only_owned_storage(self):
+        c = self.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(self.target('a[{i,0}]="10";'))
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        for failure in ('check', 'consumer'):
+            with self.subTest(failure=failure):
+                with patch.object(c, '_QASM2QCXConverter__check_distinct_bit_indices',
+                                  side_effect=RuntimeError('check') if failure == 'check' else None):
+                    with self.assertRaisesRegex(RuntimeError, failure):
+                        with c._QASM2QCXConverter__captured_runtime_bit_alias_set_destination_positions(info):
+                            raise RuntimeError('consumer')
+                self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+
+    def test_duplicate_check_budget_is_preflighted(self):
+        c = self.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        info = c._QASM2QCXConverter__runtime_bit_alias_set_destination_info(self.target('a[{i,0}]="10";'))
+        with patch.object(c, 'MAX_LOOP_OUTPUT_LINES', len(c._QASM2QCXConverter__qcx_lines)):
+            with patch.object(c, '_QASM2QCXConverter__capture_array_index') as capture:
+                with self.assertRaises(qasm2qcx.QASM2QCXError):
+                    with c._QASM2QCXConverter__captured_runtime_bit_alias_set_destination_positions(info):
+                        self.fail('output limit should reject capture')
+                capture.assert_not_called()
+
+
 class RuntimeBitAliasSetReadFoundationTests(unittest.TestCase):
     @staticmethod
     def converter(source):
