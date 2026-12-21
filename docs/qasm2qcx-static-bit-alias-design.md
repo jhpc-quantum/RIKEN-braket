@@ -115,11 +115,10 @@ remain outside this task.
 
 ## Runtime index-set alias reads (#878)
 
-An index set with a runtime entry is currently rejected when its source is a
-static alias, although the corresponding direct register selection is supported
-in initializers, assignments, register expressions, comparisons, `popcount`,
-and iteration. In an empty loop the alias form can instead fail name validation;
-neither error should be treated as its intended semantics.
+An index set with a runtime entry can read through a static alias in the
+supported direct-register contexts, including initializers, assignments,
+register expressions, comparisons, `popcount`, and iteration. Skipped and
+empty loop bodies still validate the alias and its indices.
 
 Represent the ordered static alias-to-source mapping separately from the
 unevaluated set entries and their integer types. The number of set entries is
@@ -136,8 +135,10 @@ extract them from the constant source. Keep the captured state and snapshots
 alive until the consumer finishes, and preserve caller-owned temporaries on
 success and failure. Source-name shadowing must not change the alias's binding.
 
-Reuse existing register-expression consumers where feasible, including loops,
-while retaining explicit errors for unsupported consumers. Check INT and UINT
+Reuse existing register-expression consumers where feasible, while retaining
+explicit errors for unsupported consumers. A loop captures its mapped positions
+once and reads the original source bit on each iteration, so later visits see
+source updates. Check INT and UINT
 boundaries, checked UINT conversion, one-bit sources, nested and loop-local
 aliases, skipped paths, output limits, and temporary cleanup. Runtime index-set
 destinations, runtime ranges, and runtime-dependent alias declarations remain
