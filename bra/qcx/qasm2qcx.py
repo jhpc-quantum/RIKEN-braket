@@ -8786,8 +8786,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_bit_selection_for(
             self, statement: ast.ForInLoop,
             selection: _StaticBitSelection | _RuntimeBitSetSelection | _RuntimeBitRangeSelection) -> None:
-        if isinstance(selection, _RuntimeBitAliasRangeSelection):
-            raise UnsupportedOpenQASMError('runtime bit alias range iteration is not yet lowered')
         previous = (self.__expression_kind, self.__value, self.__value_type,
                     self.__value_kind, self.__evaluate_constant)
         previous_used = self.__used_temporary_variables.copy()
@@ -8799,7 +8797,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         end_label = f'QASM2QCX_LOOP_{loop_index}_END'
         try:
             constant = (self.__const_bit_register_values.get(selection.source_name)
-                        if isinstance(selection, _RuntimeBitAliasSetSelection)
+                        if isinstance(selection, (_RuntimeBitAliasSetSelection, _RuntimeBitAliasRangeSelection))
                         else self.__constant_bit_register(selection.source_name)
                         if selection.source_name in self.__const_bit_register_values else None)
             source = self.__capitalize_variable_name(selection.source_name)
@@ -8810,7 +8808,24 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if isinstance(selection, _RuntimeBitRangeSelection):
                 label = f'QASM2QCX_BIT_RANGE_{self.__array_index}'
                 self.__array_index += 1
-                positions, count = self.__capture_bit_range_positions(selection.bounds, size, label)
+                range_width = (selection.selection.width
+                               if isinstance(selection, _RuntimeBitAliasRangeSelection) else size)
+                positions, count = self.__capture_bit_range_positions(selection.bounds, range_width, label)
+                if isinstance(selection, _RuntimeBitAliasRangeSelection):
+                    # Resolve all alias positions before entering the body;
+                    # the source bits themselves are read live on each visit.
+                    self.__check_runtime_register_output(selection.selection.width + 10)
+                    mapping = self.__add_temporary_int_array(selection.selection.width, 'ALIAS_POSITIONS')
+                    for offset, source_index in enumerate(selection.selection.indices):
+                        self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
+                    self.__qcx_lines.extend([
+                        f'LET {index} := 0', f'@{label}_MAP',
+                        f'JUMPIF {label}_MAP_END {index} >= {count}',
+                        f'LET {bit_index} := {positions}:{index}',
+                        f'LET {bit_index} := {mapping}:{bit_index}',
+                        f'LET {positions}:{index} := {bit_index}', f'LET {index} += 1',
+                        f'JUMP {label}_MAP', f'@{label}_MAP_END',
+                    ])
             else:
                 positions = self.__add_temporary_int_array(selection.width, 'POSITIONS')
                 count = selection.width
