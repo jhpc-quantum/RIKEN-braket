@@ -15867,8 +15867,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if self.__is_initialization_process:
             return
 
-        if self.__runtime_bit_alias_range_copy_info(statement) is not None:
-            raise UnsupportedOpenQASMError('runtime bit alias range copy is not yet lowered')
+        alias_range_copy = self.__runtime_bit_alias_range_copy_info(statement)
+        if alias_range_copy is not None:
+            self.__emit_runtime_bit_range_copy(alias_range_copy)
+            return
 
         angle_range_copy = self.__runtime_angle_range_destination_copy_info(statement)
         if angle_range_copy is not None:
@@ -16420,19 +16422,33 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             selection = info.selection
             # Bound private storage by the known destination width. Excess
             # entries, empty ranges and bad indices fail before any source read.
+            range_width = (selection.selection.width
+                           if isinstance(selection, _RuntimeBitAliasRangeSelection) else selection.source_width)
             positions, count = self.__capture_bit_range_positions(
-                selection.bounds, selection.source_width, label, capacity=info.width)
+                selection.bounds, range_width, label, capacity=info.width)
             self.__qcx_lines.append(f'ASSERT {count} == {info.width}')
+            mapping = None
+            if isinstance(selection, _RuntimeBitAliasRangeSelection):
+                # Positions are alias-relative; retain their order and map to
+                # the original register only after the length check succeeds.
+                self.__check_runtime_register_output(selection.selection.width + 1)
+                mapping = self.__add_temporary_int_array(selection.selection.width, 'ALIAS_POSITIONS')
+                for offset, source_index in enumerate(selection.selection.indices):
+                    self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
             snapshot = self.__add_temporary_int_array(info.width, 'RANGE_COPY_SOURCE')
             index = self.__add_new_temporary_variable(ValueType.INT)
             position = self.__add_new_temporary_variable(ValueType.INT)
-            constant = (self.__constant_bit_register(selection.source_name)
+            constant = (self.__const_bit_register_values.get(selection.source_name)
+                        if isinstance(selection, _RuntimeBitAliasRangeSelection)
+                        else self.__constant_bit_register(selection.source_name)
                         if selection.source_name in self.__const_bit_register_values else None)
             words = self.__prepare_constant_bit_lookup(constant) if constant is not None else None
             self.__qcx_lines.extend([
                 f'LET {index} := 0', f'@{label}_SNAPSHOT',
                 f'LET {position} := {positions}:{index}',
             ])
+            if mapping is not None:
+                self.__qcx_lines.append(f'LET {position} := {mapping}:{position}')
             if words is None:
                 source = self.__capitalize_variable_name(selection.source_name)
                 operand = source if selection.source_width == 1 else f'{source}:{position}'
