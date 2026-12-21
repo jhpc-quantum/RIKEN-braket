@@ -7442,7 +7442,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidLoopRangeException('Bit-selection loop size exceeds QCX INT range')
         return selection
 
-    def __runtime_bit_alias_range_loop_info(
+    def __runtime_bit_alias_range_info(
             self, source: ast.QASMNode,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitAliasRangeSelection | None:
         if (not isinstance(source, ast.IndexExpression) or not isinstance(source.collection, ast.Identifier)
@@ -7455,7 +7455,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return None
         selection = self.__static_bit_selection(source.collection, iterators)
         if not selection.is_register:
-            raise UnsupportedOpenQASMError('bit-selection iteration requires a bit-register alias')
+            raise UnsupportedOpenQASMError('bit range requires a bit-register alias')
         bounds = source.index[0]
         if bounds.start is None or bounds.end is None:
             raise InvalidLoopRangeException('Bit-register range requires both bounds')
@@ -7466,10 +7466,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if not (start_runtime or step_runtime or stop_runtime):
             return None
         source_width = self.__runtime_bit_alias_source_width(selection)
-        if 2 * selection.width > self.QCX_INT_MAX:
-            raise InvalidLoopRangeException('Runtime bit-range position capacity must fit QCX INT indexing')
         return _RuntimeBitAliasRangeSelection(selection.source_name, source_width, bounds,
                                               start_type, step_type, stop_type, selection)
+
+    def __runtime_bit_alias_range_loop_info(
+            self, source: ast.QASMNode,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitAliasRangeSelection | None:
+        selection = self.__runtime_bit_alias_range_info(source, iterators)
+        if selection is not None and 2 * selection.selection.width > self.QCX_INT_MAX:
+            raise InvalidLoopRangeException('Runtime bit-range position capacity must fit QCX INT indexing')
+        return selection
 
     def __validate_loop_header(
             self, statement: ast.ForInLoop,
@@ -8210,6 +8216,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_register_operator_assignment(
             self, statement: ast.ClassicalAssignment,
             iterators: dict[str, ValueType] | None = None) -> bool:
+        if self.__runtime_bit_alias_range_copy_info(statement, iterators) is not None:
+            return True
         if self.__runtime_bit_alias_set_assignment_info(statement, iterators) is not None:
             return True
         target_name = self.__operand_name(statement.lvalue)
@@ -8346,6 +8354,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             # skipped body. Sized angle bit selections were handled above.
             self.__loop_index_info(node, iterators)
         if isinstance(node, ast.ClassicalAssignment):
+            if self.__runtime_bit_alias_range_copy_info(node, iterators) is not None:
+                return
             if self.__runtime_bit_alias_set_assignment_info(node, iterators) is not None:
                 return
             if self.__runtime_angle_range_destination_copy_info(node, iterators) is not None:
@@ -12752,6 +12762,23 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # copies need no 2*source_width position capacity or distinctness test.
         return _RuntimeBitRangeCopyInfo(selection, name, destination_width, indices, runtime_destination, operator)
 
+    def __runtime_bit_alias_range_copy_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+        selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
+        if selection is None:
+            return None
+        if statement.op.name != '=' or not isinstance(statement.lvalue, ast.Identifier):
+            raise UnsupportedOpenQASMError('runtime bit alias range copies require a whole-register assignment')
+        name = statement.lvalue.name
+        if (name in self.__static_bit_aliases and not (iterators is not None and name in iterators)
+                and not any(name in scope for scope in self.__loop_bindings)):
+            raise UnsupportedOpenQASMError('runtime bit alias range copy destination must be a named register')
+        width = self.__runtime_register_assignment_destination_width(statement.lvalue, iterators)
+        if width > self.MAX_RUNTIME_BIT_RANGE_POSITIONS:
+            raise InvalidBitOperandException('Runtime range copy destination exceeds storage limit')
+        return _RuntimeBitRangeCopyInfo(selection, name, width)
+
     def __runtime_bit_range_destination(
             self, target: ast.Identifier | ast.IndexedIdentifier,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeSelection | None:
@@ -15839,6 +15866,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidDeclarationException('A local constant is read-only')
         if self.__is_initialization_process:
             return
+
+        if self.__runtime_bit_alias_range_copy_info(statement) is not None:
+            raise UnsupportedOpenQASMError('runtime bit alias range copy is not yet lowered')
 
         angle_range_copy = self.__runtime_angle_range_destination_copy_info(statement)
         if angle_range_copy is not None:
