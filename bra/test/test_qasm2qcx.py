@@ -286,10 +286,10 @@ class RuntimeBitAliasSetReadIntegrationTests(unittest.TestCase):
 
 
 class RuntimeBitAliasSetBitwiseCharacterizationTests(unittest.TestCase):
-    def test_runtime_alias_set_compounds_are_rejected(self):
+    def test_runtime_alias_set_compounds_are_not_yet_lowered(self):
         for operator in ('&=', '|=', '^='):
             for rhs in ('"10"', 'bits[{j,i}]', 'a[{j,i}]'):
-                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                for wrapper in ('{}', 'if(false) {{ {} }}'):
                     statement = f'a[{{i,j}}] {operator} {rhs};'
                     with self.subTest(operator=operator, rhs=rhs, wrapper=wrapper):
                         with self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -322,6 +322,61 @@ class RuntimeBitAliasSetBitwiseCharacterizationTests(unittest.TestCase):
                 actual = convert(prefix + 'for int k in [1:0] {'
                                  + f'bits[{{1/zero,k}}] {operator} bits[{{k,0}}];' + '}')
                 self.assertEqual(actual, baseline)
+
+
+class RuntimeBitAliasSetBitwiseValidationTests(unittest.TestCase):
+    @staticmethod
+    def statement(source):
+        return qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + source).statements[0]
+
+    def test_compound_metadata_validates_width_without_emitting_code(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; let a=bits[{3,1,3}]; int i=0; uint j=1; bit[2] pair;')
+        previous_lines = c._QASM2QCXConverter__qcx_lines.copy()
+        for operator in ('&=', '|=', '^='):
+            for rhs in ('pair', 'bits[{j,i}]', 'a[{j,i}]', '~pair'):
+                with self.subTest(operator=operator, rhs=rhs):
+                    statement = self.statement(f'a[{{i,j}}] {operator} {rhs};')
+                    info = c._QASM2QCXConverter__runtime_bit_alias_set_assignment_info(statement)
+                    self.assertEqual((info.source_name, info.source_width, info.width), ('bits', 4, 2))
+                    self.assertEqual(info.selection.indices, (3, 1, 3))
+                    self.assertEqual(info.index_types, (qasm2qcx.ValueType.INT, qasm2qcx.ValueType.UINT))
+                    self.assertTrue(c._QASM2QCXConverter__validate_register_operator_assignment(statement))
+        self.assertEqual(c._QASM2QCXConverter__qcx_lines, previous_lines)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_invalid_compounds_and_constant_targets_are_rejected(self):
+        for source in ('bit[4] bits;', 'const bit[4] bits="1010";'):
+            c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+                source + ' let a=bits[{3,1}]; int i=0; bool bad=true; bit scalar=0;')
+            for operator in ('&=', '|=', '^='):
+                for statement in (f'a[{{i,0}}] {operator} "1";',
+                                  f'a[{{i,bad}}] {operator} "10";',
+                                  f'a[{{i,0}}] {operator} scalar;'):
+                    with self.subTest(source=source, statement=statement):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            c._QASM2QCXConverter__runtime_bit_alias_set_assignment_info(self.statement(statement))
+                if source.startswith('const '):
+                    with self.assertRaisesRegex(qasm2qcx.InvalidBitOperandException, 'read-only'):
+                        c._QASM2QCXConverter__runtime_bit_alias_set_assignment_info(
+                            self.statement(f'a[{{i,0}}] {operator} "10";'))
+
+    def test_empty_loops_validate_but_do_not_evaluate(self):
+        prefix = 'OPENQASM 3.0; bit[4] bits; let a=bits[1:2]; int zero=0; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        for operator in ('&=', '|=', '^='):
+            with self.subTest(operator=operator):
+                body = f'a[{{1/zero,k}}] {operator} bits[{{k,1/zero}}];'
+                self.assertEqual(convert(prefix + 'for int k in [1:0] {' + body + '}'), baseline)
+                with self.assertRaises(qasm2qcx.QASM2QCXError):
+                    convert(prefix + 'for int k in [1:0] {a[{k,0}] ' + operator + ' "1";}')
+
+    def test_shift_and_arithmetic_compounds_remain_unsupported(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter('bit[4] bits; let a=bits[1:2]; int i=0;')
+        for operator in ('<<=', '>>=', '+='):
+            with self.subTest(operator=operator), self.assertRaises(qasm2qcx.UnsupportedOpenQASMError):
+                c._QASM2QCXConverter__runtime_bit_alias_set_assignment_info(
+                    self.statement(f'a[{{i,0}}] {operator} 1;'))
 
 
 class RuntimeBitAliasSetAssignmentCharacterizationTests(unittest.TestCase):
@@ -368,7 +423,7 @@ class RuntimeBitAliasSetAssignmentCharacterizationTests(unittest.TestCase):
 
     def test_invalid_alias_set_assignments_are_rejected_even_in_empty_loops(self):
         for statement in ('a[{i,0}]="1";', 'a[{i,true}]="10";',
-                          'a[{i,0}]^="10";', 'a[{i,0}]=measure q;'):
+                          'a[{i,0}]=measure q;'):
             for wrapper in ('{}', 'for int k in [1:0] {{ {} }}'):
                 with self.subTest(statement=statement, wrapper=wrapper):
                     with self.assertRaises(qasm2qcx.QASM2QCXError):

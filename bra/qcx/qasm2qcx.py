@@ -12784,8 +12784,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         selection = self.__runtime_bit_alias_set_destination_info(statement.lvalue, iterators)
         if selection is None:
             return None
-        if statement.op.name != '=':
-            raise UnsupportedOpenQASMError('runtime bit alias set assignment supports only =')
+        if statement.op.name not in ('=', '&=', '|=', '^='):
+            raise UnsupportedOpenQASMError('unsupported runtime bit alias set assignment operator')
         width = self.__bit_register_expression_width(statement.rvalue, iterators)
         if width != selection.width:
             raise InvalidBitOperandException('A runtime bit alias selection assignment requires a matching-width bit register')
@@ -15861,6 +15861,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         alias_set = self.__runtime_bit_alias_set_assignment_info(statement)
         if alias_set is not None:
+            if statement.op.name != '=':
+                raise UnsupportedOpenQASMError('runtime bit alias set compound assignment is not yet lowered')
             self.__emit_runtime_bit_set_assignment(alias_set, statement.rvalue)
             return
 
