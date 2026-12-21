@@ -11184,10 +11184,12 @@ hoisted and cleanup preserves caller-owned storage on success and failure.
 
 Runtime ranges also support [plain and bitwise compound assignments](#runtime-bit-register-range-assignments).
 They also support [copies into registers or selections](#copies-from-runtime-bit-register-ranges).
-Other runtime range expressions, arithmetic compound range destinations,
-omitted bounds, aliases,
-computed register sources, further indexing of selections, and block-local
-declarations remain unsupported. No new bra instruction or build option is needed.
+Runtime ranges through static bit aliases also support iteration as described
+under [static bit-register aliases](#static-bit-register-aliases). Other
+runtime range expressions, arithmetic compound range destinations, omitted
+bounds, computed register sources, further indexing of selections, and
+block-local declarations remain unsupported in this subset. No new bra
+instruction or build option is needed.
 
 ## Angle bit-selection for loops
 
@@ -11729,6 +11731,46 @@ skipped paths, loop-local aliases, and source-name shadowing.
 measurement syntaxes, ordering, duplicate mapped destinations, repeated
 qubits, skipped paths, shadowing, and entangled-state correlations.
 
+`for bit` loops can iterate over runtime-dependent ranges through static
+aliases of mutable and constant bit registers:
+
+```qasm
+bit[4] flags = "1000";
+let selected = flags[{3, 1, 3}];
+int first = 0;
+int last = 2;
+int visits = 0;
+int total = 0;
+for bit value in selected[first:last] {
+    if (visits == 0) { flags[3] = 0; }
+    total += int(value);
+    visits += 1;
+}
+// visits is 3 and total is 1: the last visit sees the updated flags[3].
+```
+
+At loop entry, start, optional step, and stop are evaluated once in textual
+order. The converter builds the inclusive raw progression, normalizes each
+selected position against the alias width, and maps it to the original
+register before entering the body. Negative positions, descending and
+nonunit steps, and repeated mapped positions follow the existing
+[direct range loop](#runtime-dependent-bit-register-range-loops) behavior.
+A zero step, empty selection, out-of-bounds selected position, or exceeded
+capacity fails before the body executes. Mutable source bits are read on each
+visit; constant source bits retain their constant values. Changes to range
+operands in the body do not change the captured positions.
+
+Both bounds are required, and each operand must have a supported `INT` or
+`UINT` type. The original source width and twice the alias width must fit
+QCX `INT`; the alias width is limited to 1,000,000 entries, and the captured
+position table to the smaller of twice the alias width and 1,000,000 entries.
+Loop-local aliases, source shadowing,
+reentry, `break`, and `continue` follow the existing selection-loop rules.
+Skipped paths validate names and types without evaluating the bounds.
+`bra/test/qasm2qcx_runtime_bit_alias_range_loop_numerical.py` checks mutable
+and constant sources, range ordering, repeated mappings, live updates,
+invalid bounds, loop-local aliases, and shadowing.
+
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
 conversion time and cannot depend on a loop iterator, including an iterator of
@@ -11748,8 +11790,8 @@ for int i in [0:last] {
 ```
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
-runtime-dependent alias declarations, and runtime range selections of aliases
-are outside this subset.
+runtime-dependent alias declarations, and runtime alias range consumers
+other than `for bit` iteration are outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts. Runtime
 index-set reads use the supported runtime register-expression consumers.

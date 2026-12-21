@@ -84,8 +84,8 @@ expressions, including loop-local and nested aliases. Test both bounds,
 negative indices, UINT conversion, duplicate and reordered positions, constant
 and mutable sources, one-bit registers, skipped paths, source updates, shadowing,
 and an index expression requiring temporary storage. Runtime single-bit writes
-and index-set selections are addressed below; runtime alias ranges remain
-separate work.
+and index-set selections are addressed below; runtime alias range iteration is
+addressed in #889.
 
 ## Runtime single-bit alias destinations (#874)
 
@@ -143,8 +143,8 @@ source updates. Check INT and UINT
 boundaries, checked UINT conversion, one-bit sources, nested and loop-local
 aliases, skipped paths, output limits, and temporary cleanup. Runtime index-set
 destinations were subsequently addressed for plain assignment as described
-below. Runtime ranges and runtime-dependent alias declarations remain separate
-work.
+below. Runtime alias range iteration is addressed in #889; runtime-dependent
+alias declarations remain separate work.
 
 ## Runtime index-set alias assignments (#880)
 
@@ -214,5 +214,25 @@ write those snapshots in selection order only after all measurements finish.
 Test duplicate mappings, negative and checked UINT indices, singleton
 registers, repeated source qubits, bounds failures, skipped measurements,
 loop-local and nested aliases, shadowing, outcome ordering, entangled-state
-correlations, output budgets, and temporary cleanup. Runtime qubit selectors
-and runtime range selections through aliases remain separate work.
+correlations, output budgets, and temporary cleanup. Runtime alias range
+iteration is addressed below; runtime qubit selectors and other runtime alias
+range consumers remain separate work.
+
+## Runtime alias range iteration (#889)
+
+Resolve the static alias mapping before binding the iterator. Capture the
+runtime range in textual operand order using the alias width, preserving the
+existing inclusive progression and negative-index normalization rules. The
+position table is bounded by twice the alias width and the configured storage
+limit. After the entire range has passed its checks, map its entries through
+the alias into original register positions before the first loop visit.
+Repeated mapped positions are retained.
+
+Reuse the existing scalar-bit loop to read mutable source bits on every
+visit, or to read a constant source. Captured positions remain unchanged if
+the body modifies the range operands, while later visits observe mutations to
+the original bit register. Validate skipped bodies without evaluating runtime
+bounds. Test source and alias shadowing, nested and loop-local aliases,
+nonunit and descending ranges, invalid bounds and zero steps, capacity limits,
+loop transfers, and temporary cleanup. Alias range assignment, casts, and
+measurement remain separate work.
