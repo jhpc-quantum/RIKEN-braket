@@ -5491,6 +5491,9 @@ Plain `=` assignment can copy a runtime-dependent range from a named mutable or
 constant `bit[N]` register into a whole mutable `bit[k]` register or a static or
 runtime range/discrete-set selection on a named mutable bit register:
 
+Whole-register copies from runtime ranges through static bit aliases are also
+supported as described under [static bit-register aliases](#static-bit-register-aliases).
+
 ```qasm
 result = flags[start:stop];
 result = C[start:step:stop];
@@ -11771,6 +11774,44 @@ Skipped paths validate names and types without evaluating the bounds.
 and constant sources, range ordering, repeated mappings, live updates,
 invalid bounds, loop-local aliases, and shadowing.
 
+A plain `=` assignment can copy a runtime range through a static bit alias
+into a whole, named, mutable bit register:
+
+```qasm
+bit[4] flags = "1001";
+let selected = flags[{3, 0, 1}];
+int first = 0;
+int last = 1;
+bit[2] result;
+result = selected[first:last]; // result is "11".
+```
+
+The source alias may refer to a mutable or constant bit register. Start,
+optional step, and stop are captured once, and the inclusive progression is
+checked and normalized against the alias width before positions are mapped to
+the original register. Repeated mapped source positions are retained in
+selection order. The runtime count must equal the destination width; a zero
+step, empty selection, invalid selected position, or count mismatch fails
+before selected source bits are read or destination bits are written. A singleton range
+requires a `bit[1]` register destination.
+
+The converter snapshots all selected source bits before writing, including
+when source and destination are the same register. Range operands can read
+the original destination values. The source and destination widths must fit
+QCX `INT`; alias mapping and destination storage are each limited to
+1,000,000 entries. The position table is bounded by the destination width,
+so a copy does not require capacity for twice the alias width. Generated QCX
+remains subject to the converter's output limit. Runtime checks execute only
+on reached paths, while skipped bodies validate names, types,
+and supported syntax. Loop-local aliases and source-name shadowing retain
+their original bindings.
+
+This copy subset does not include selected or variable-length destinations,
+declaration initializers, nested register expressions, or compound
+assignments. `bra/test/qasm2qcx_runtime_alias_range_register_copy_numerical.py`
+checks source and destination overlap, repeated mappings, singleton and wide
+aliases, invalid ranges, source shadowing, and skipped paths.
+
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
 conversion time and cannot depend on a loop iterator, including an iterator of
@@ -11791,7 +11832,8 @@ for int i in [0:last] {
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
 runtime-dependent alias declarations, and runtime alias range consumers
-other than `for bit` iteration are outside this subset.
+other than `for bit` iteration and the whole-register copy subset above are
+outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts. Runtime
 index-set reads use the supported runtime register-expression consumers.

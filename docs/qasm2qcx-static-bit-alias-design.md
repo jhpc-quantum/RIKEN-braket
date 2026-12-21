@@ -234,5 +234,26 @@ the body modifies the range operands, while later visits observe mutations to
 the original bit register. Validate skipped bodies without evaluating runtime
 bounds. Test source and alias shadowing, nested and loop-local aliases,
 nonunit and descending ranges, invalid bounds and zero steps, capacity limits,
-loop transfers, and temporary cleanup. Alias range assignment, casts, and
-measurement remain separate work.
+loop transfers, and temporary cleanup. Whole-register copies are addressed
+below; other alias range assignment forms, casts, and measurement remain
+separate work.
+
+## Runtime alias range to whole-register copy (#891)
+
+For a plain assignment to a whole named mutable bit register, capture source
+range operands in textual order and validate the progression against the alias
+width. Bound the position and source-snapshot buffers by the destination
+width, and assert that the captured count matches that width before reading
+selected bits. Map each alias-relative position to the original register as
+its bit is copied into the snapshot; retain order and repeated mappings.
+Write the snapshot only after all selected bits have been read, preserving
+overlapping copies.
+
+Resolve mutable and constant alias sources in their declaration scope, even
+when their original names are shadowed. Validate source and destination
+visibility, types, and supported syntax in skipped bodies without evaluating
+the bounds. Test reverse and nonunit ranges, repeated mappings, singleton and
+wide aliases, invalid bounds and counts, overlap, loop-local aliases,
+shadowing, output limits, and temporary cleanup. Selected or variable-length
+destinations, initializers, nested register expressions, and compound
+assignments remain separate work.
