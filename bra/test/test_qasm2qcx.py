@@ -286,6 +286,45 @@ class RuntimeBitAliasSetReadIntegrationTests(unittest.TestCase):
         self.assertLess(max(captures), min(reads))
 
 
+class RuntimeBitAliasSetAssignmentCharacterizationTests(unittest.TestCase):
+    def test_runtime_alias_set_destinations_are_rejected(self):
+        for source in ('bit[4] bits="1010";', 'const bit[4] bits="1010";'):
+            for statement in ('a[{i,0}]="10";', 'a[{i,1}]=bits[{1,i}];',
+                              'a[{i}]="1";'):
+                for wrapper in ('{}', 'if(false) {{ {} }}',
+                                'for int k in [1:0] {{ {} }}'):
+                    with self.subTest(source=source, statement=statement, wrapper=wrapper):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert('OPENQASM 3.0; ' + source
+                                    + ' let a=bits[{3,1,3}]; int i=0; '
+                                    + wrapper.format(statement))
+
+    def test_static_alias_destination_rejects_duplicate_source_positions(self):
+        for statement in ('a[{0,2}]="10";', 'a[{0,-1}]="10";'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert('OPENQASM 3.0; bit[4] bits; let a=bits[{3,1,3}]; ' + statement)
+
+    def test_direct_runtime_destination_checks_before_rhs_and_writes(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits="1001"; int i=0; int j=3;
+            bits[{i,j}]=bits[{j,i}];''')
+        captures = [n for n, line in enumerate(lines)
+                    if line.endswith(' := I1') or line.endswith(' := J1')]
+        duplicate = next(n for n, line in enumerate(lines)
+                         if line.startswith('ASSERT ') and ' \\= ' in line)
+        reads = [n for n, line in enumerate(lines) if ' := BITS15:QASM2QCX_' in line]
+        writes = [n for n, line in enumerate(lines) if line.startswith('LET BITS15:QASM2QCX_')]
+        self.assertEqual((len(captures), len(reads), len(writes)), (4, 2, 2))
+        self.assertLess(max(captures[:2]), duplicate)
+        self.assertLess(duplicate, min(captures[2:]))
+        self.assertLess(max(reads), min(writes))
+
+    def test_skipped_direct_destination_defers_runtime_checks(self):
+        prefix = 'OPENQASM 3.0; bit[4] bits; int zero=0; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        actual = convert(prefix + 'for int k in [1:0] {bits[{1/zero,k}]=bits[{k,0}];}')
+        self.assertEqual(actual, baseline)
+
+
 class RuntimeBitAliasSetReadFoundationTests(unittest.TestCase):
     @staticmethod
     def converter(source):
