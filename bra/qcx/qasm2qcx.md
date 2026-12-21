@@ -6713,8 +6713,10 @@ fit QCX INT. Captured indices and outcomes are released on success and failed
 lowering while preserving caller-owned temporary storage. No new bra instruction
 or build option is required.
 
+Static bit aliases also support runtime index-set measurement destinations as
+described under [static bit-register aliases](#static-bit-register-aliases).
 Runtime ranges support the measurement subset described next. Runtime qubit
-indexing/selections, aliases, computed sources, and further indexing of selections
+indexing/selections, computed sources, and further indexing of selections
 remain unsupported.
 
 ### Runtime range measurement destinations
@@ -11677,9 +11679,41 @@ Duplicate mapped destinations are rejected before the count is evaluated;
 constant aliases remain read-only. Runtime checks are deferred on skipped
 paths, while names and types are still validated.
 
-Measurement into runtime alias index sets and variable-length runtime-range
-RHS expressions for alias assignments are not yet supported. Alias
-declarations still require a compile-time-known selection.
+Both measurement syntaxes accept runtime index-set destinations through a
+mutable alias:
+
+```qasm
+include "stdgates.inc";
+qubit[3] q;
+x q[1];
+bit[4] flags = "0101";
+let target = flags[{3, 1, 0}];
+int i = 0;
+uint j = 2;
+target[{i, j}] = measure q[{1, 0}]; // flags is "1100".
+measure q[{1, 0}] -> target[{i, j}]; // Equivalent syntax.
+```
+
+Each destination entry is captured once, checked against the alias width,
+and mapped to the original source before any measurement. Duplicate mapped
+destinations are rejected before measuring, including when distinct alias
+positions designate the same bit. Measurement outcomes are copied into
+temporary storage and written to the original register only after all
+measurements complete. This preserves unselected bits and ensures that all
+destination indices read the original classical values. As with direct
+runtime index-set measurements, repeated source qubits are allowed; runtime
+qubit selections are not supported.
+
+The source must be a whole qubit register or a static qubit-register
+selection of matching width. A singleton index set is a `bit[1]` register
+and requires a one-qubit register source, not a scalar qubit. Constant aliases
+are read-only. Runtime checks occur only on reached paths, while skipped bodies
+still validate names, types, widths, and source selections. Destination check
+ordering, duplicate rejection, and delayed writes are converter policies; no
+rollback is promised for backend failures after measurement begins.
+
+Variable-length runtime-range RHS expressions for alias assignments remain
+unsupported. Alias declarations still require a compile-time-known selection.
 `bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these
 reads with bra, including bounds, source shadowing, overlapping assignments,
 and source changes during iteration. The companion
@@ -11691,6 +11725,9 @@ checked indices, nested aliases, and source-name shadowing.
 `bra/test/qasm2qcx_runtime_bit_alias_set_shift_numerical.py` checks shift
 directions and counts, mapped destination duplicates, overlapping count reads,
 skipped paths, loop-local aliases, and source-name shadowing.
+`bra/test/qasm2qcx_runtime_bit_alias_set_measurement_numerical.py` checks both
+measurement syntaxes, ordering, duplicate mapped destinations, repeated
+qubits, skipped paths, shadowing, and entangled-state correlations.
 
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
@@ -11711,8 +11748,8 @@ for int i in [0:last] {
 ```
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
-runtime-dependent alias declarations, runtime range selections of aliases,
-and measurement into runtime alias index sets are outside this subset.
+runtime-dependent alias declarations, and runtime range selections of aliases
+are outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts. Runtime
 index-set reads use the supported runtime register-expression consumers.

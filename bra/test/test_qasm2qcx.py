@@ -267,9 +267,9 @@ class RuntimeBitAliasSetReadIntegrationTests(unittest.TestCase):
                         convert('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0}]; '
                                 + declaration + wrapper.format(body))
 
-    def test_runtime_set_measurement_destinations_remain_unsupported(self):
+    def test_runtime_set_measurement_destinations(self):
         for body in ('a[{i,0}]=measure q;',):
-            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+            with self.subTest(body=body):
                 convert('OPENQASM 3.0; qubit[2] q; bit[4] bits; '
                         'let a=bits[{3,0}]; int i=0; ' + body)
 
@@ -283,6 +283,185 @@ class RuntimeBitAliasSetReadIntegrationTests(unittest.TestCase):
         self.assertEqual(len(captures), 3)
         self.assertEqual(len(reads), 3)
         self.assertLess(max(captures), min(reads))
+
+
+class RuntimeBitAliasSetMeasurementCharacterizationTests(unittest.TestCase):
+    def test_runtime_alias_set_measurements_require_mutable_source(self):
+        sources = ('bit[4] bits="1010";', 'const bit[4] bits="1010";')
+        statements = ('a[{i,j}]=measure q;', 'measure q -> a[{i,j}];',
+                      'a[{i}]=measure q[{0}];', 'measure q[{0}] -> a[{i}];')
+        for source in sources:
+            for statement in statements:
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    with self.subTest(source=source, statement=statement, wrapper=wrapper):
+                        program = ('OPENQASM 3.0; qubit[2] q; ' + source
+                                   + ' let a=bits[{3,1,3}]; int i=0; uint j=1; '
+                                   + wrapper.format(statement))
+                        if source.startswith('const '):
+                            with self.assertRaises(qasm2qcx.QASM2QCXError):
+                                convert(program)
+                        else:
+                            convert(program)
+
+    def test_direct_set_captures_all_destinations_and_outcomes_before_writes(self):
+        for statement in ('bits[{i,j}]=measure q[{1,0}];',
+                          'measure q[{1,0}] -> bits[{i,j}];'):
+            with self.subTest(statement=statement):
+                lines = convert('OPENQASM 3.0; qubit[2] q; bit[4] bits="1010"; '
+                                'int i=0; uint j=3; ' + statement)
+                captures = [n for n, line in enumerate(lines)
+                            if line.endswith(' := I1') or line.endswith(' := :INT:J1')]
+                duplicate = next(n for n, line in enumerate(lines)
+                                 if line.startswith('ASSERT ') and ' \\= ' in line)
+                measurements = [n for n, line in enumerate(lines) if line.startswith('M ')]
+                writes = [n for n, line in enumerate(lines) if line.startswith('LET BITS15:QASM2QCX_')]
+                self.assertEqual((len(captures), len(measurements), len(writes)), (2, 2, 2))
+                self.assertEqual([lines[n] for n in measurements], ['M 1', 'M 0'])
+                self.assertLess(max(captures), duplicate)
+                self.assertLess(duplicate, min(measurements))
+                self.assertTrue(all(lines[n + 1].endswith(' := :OUTCOME') for n in measurements))
+                self.assertGreater(min(writes), max(measurements) + 1)
+                self.assertEqual([lines[n].split()[-1] for n in writes],
+                                 [lines[n + 1].split()[1] for n in measurements])
+
+    def test_skipped_direct_set_measurements_defer_destination_evaluation(self):
+        prefix = 'OPENQASM 3.0; qubit[2] q; bit[4] bits; int zero=0; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        for statement in ('bits[{1/zero,k}]=measure q;', 'measure q -> bits[{1/zero,k}];'):
+            with self.subTest(statement=statement):
+                self.assertEqual(convert(prefix + 'for int k in [1:0] {' + statement + '}'), baseline)
+
+
+class RuntimeBitAliasSetMeasurementLoweringTests(unittest.TestCase):
+    def test_mapped_checks_and_outcome_snapshots_precede_writes(self):
+        for source in ('a[{i,j}]=measure q[{2,0}];', 'measure q[{2,0}] -> a[{i,j}];'):
+            c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+                'qubit[3] q; bit[4] bits="1010"; let a=bits[{3,1,3}]; int i=0; uint j=1;')
+            statement = qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + source).statements[0]
+            original = c._QASM2QCXConverter__capture_array_index
+            captures = []
+            def capture(expression, size):
+                captures.append((expression, size))
+                return original(expression, size)
+            start = len(c._QASM2QCXConverter__qcx_lines)
+            with self.subTest(source=source), patch.object(
+                    c, '_QASM2QCXConverter__capture_array_index', side_effect=capture):
+                c.visit(statement)
+            self.assertEqual(captures, [(entry, 3) for entry in statement.target.indices[0].values])
+            lines = c._QASM2QCXConverter__qcx_lines[start:]
+            mappings = [n for n, line in enumerate(lines) if ' := QASM2QCX_ALIAS_POSITIONS_' in line]
+            duplicate = next(n for n, line in enumerate(lines)
+                             if line.startswith('ASSERT ') and ' \\= ' in line)
+            measurements = [n for n, line in enumerate(lines) if line.startswith('M ')]
+            writes = [n for n, line in enumerate(lines) if line.startswith('LET BITS15:QASM2QCX_')]
+            self.assertEqual((len(mappings), len(measurements), len(writes)), (2, 2, 2))
+            self.assertEqual([lines[n] for n in measurements], ['M 2', 'M 0'])
+            self.assertLess(max(mappings), duplicate)
+            self.assertLess(duplicate, min(measurements))
+            self.assertTrue(all(lines[n + 1].endswith(' := :OUTCOME') for n in measurements))
+            self.assertGreater(min(writes), max(measurements) + 1)
+            self.assertEqual([lines[n].split()[-1] for n in writes],
+                             [lines[n + 1].split()[1] for n in measurements])
+            self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_capture_failure_restores_state_and_caller_storage(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'qubit[2] q; bit[4] bits; let a=bits[1:2]; int i=0;')
+        node = qasm2qcx.openqasm3.parse('OPENQASM 3.0; a[{i,1}]=measure q;').statements[0]
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        fields = ('expression_kind', 'value', 'value_type', 'value_kind', 'evaluate_constant')
+        before = [getattr(c, '_QASM2QCXConverter__' + field) for field in fields]
+        start = len(c._QASM2QCXConverter__qcx_lines)
+        with patch.object(c, '_QASM2QCXConverter__check_distinct_bit_indices', side_effect=RuntimeError('duplicate')):
+            with self.assertRaisesRegex(RuntimeError, 'duplicate'):
+                c.visit(node)
+        self.assertFalse(any(line.startswith('M ') for line in c._QASM2QCXConverter__qcx_lines[start:]))
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+        self.assertEqual([getattr(c, '_QASM2QCXConverter__' + field) for field in fields], before)
+
+    def test_output_budget_rejects_before_any_measurement(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'qubit[2] q; bit[4] bits; let a=bits[1:2]; int i=0;')
+        node = qasm2qcx.openqasm3.parse('OPENQASM 3.0; a[{i,1}]=measure q;').statements[0]
+        start = len(c._QASM2QCXConverter__qcx_lines)
+        with patch.object(c, 'MAX_LOOP_OUTPUT_LINES', start + 7):
+            with self.assertRaises(qasm2qcx.QASM2QCXError):
+                c.visit(node)
+        self.assertFalse(any(line.startswith('M ') for line in c._QASM2QCXConverter__qcx_lines[start:]))
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+
+class RuntimeBitAliasSetMeasurementValidationTests(unittest.TestCase):
+    @staticmethod
+    def statement(source):
+        return qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + source).statements[0]
+
+    def test_both_syntaxes_validate_source_order_and_preserve_destination_metadata(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'qubit[3] q; bit[4] bits; let a=bits[{3,1,3}]; int i=0; uint j=1;')
+        before = c._QASM2QCXConverter__qcx_lines.copy()
+        for source in ('a[{i,j}]=measure q[{2,0}];', 'measure q[{2,0}] -> a[{i,j}];'):
+            with self.subTest(source=source):
+                node = self.statement(source)
+                info = c._QASM2QCXConverter__runtime_bit_set_measurement_info(node.measure, node.target)
+                self.assertIsInstance(info.destination, qasm2qcx._RuntimeBitAliasSetSelection)
+                self.assertEqual((info.destination.source_name, info.destination.source_width,
+                                  info.destination.selection.indices), ('bits', 4, (3, 1, 3)))
+                self.assertEqual((info.qubit_source_name, info.qubit_indices), ('q', (2, 0)))
+                self.assertTrue(all(a is b for a, b in zip(
+                    info.destination.indices, node.target.indices[0].values)))
+        self.assertEqual(c._QASM2QCXConverter__qcx_lines, before)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_singleton_register_source_remains_distinct_from_scalar(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'qubit[3] q; qubit[1] one; qubit scalar; bit[4] bits; let a=bits[1:2]; int i=0;')
+        for source in ('one', 'q[{0}]', 'q[0:0]'):
+            node = self.statement(f'a[{{i}}]=measure {source};')
+            self.assertEqual(len(c._QASM2QCXConverter__runtime_bit_set_measurement_info(
+                node.measure, node.target).qubit_indices), 1)
+        for source in ('scalar', 'q[0]', 'q'):
+            node = self.statement(f'a[{{i}}]=measure {source};')
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
+                c._QASM2QCXConverter__runtime_bit_set_measurement_info(node.measure, node.target)
+
+    def test_nested_alias_mapping_and_source_name_shadowing(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'qubit[2] q; bit[4] bits; let first=bits[{3,1,0}]; '
+            'let a=first[{2,0}]; int i=0;')
+        node = self.statement('a[{i,1}]=measure q;')
+        binding = qasm2qcx._RuntimeIteratorBinding('LOOP_BITS', qasm2qcx.ValueType.INT)
+        with c._QASM2QCXConverter__iterator_binding('bits', binding):
+            info = c._QASM2QCXConverter__runtime_bit_set_measurement_info(node.measure, node.target)
+            self.assertEqual((info.destination.source_name, info.destination.selection.indices), ('bits', (0, 3)))
+        binding = qasm2qcx._RuntimeIteratorBinding('LOOP_Q', qasm2qcx.ValueType.INT)
+        with c._QASM2QCXConverter__iterator_binding('q', binding):
+            with self.assertRaises(qasm2qcx.QASM2QCXError):
+                c._QASM2QCXConverter__runtime_bit_set_measurement_info(node.measure, node.target)
+
+    def test_readonly_types_widths_and_runtime_qubit_indices_are_rejected(self):
+        for declaration in ('bit[4] bits;', 'const bit[4] bits="1010";'):
+            c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+                'qubit[3] q; ' + declaration + ' let a=bits[1:2]; int i=0; bool bad=true;')
+            sources = ('a[{i,bad}]=measure q[0:1];', 'a[{i,0}]=measure q;',
+                       'a[{i,0}]=measure q[{i,0}];', 'a[{i,0}]=measure q[{3,0}];')
+            if declaration.startswith('const '):
+                sources += ('a[{i,0}]=measure q[0:1];',)
+            for source in sources:
+                node = self.statement(source)
+                with self.subTest(declaration=declaration, source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    c._QASM2QCXConverter__runtime_bit_set_measurement_info(node.measure, node.target)
+
+    def test_empty_loop_validates_without_measuring_or_evaluating_indices(self):
+        prefix = 'OPENQASM 3.0; qubit[2] q; bit[4] bits; let a=bits[1:2]; int zero=0; bool bad=true; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        for source in ('a[{1/zero,k}]=measure q;', 'measure q -> a[{1/zero,k}];'):
+            with self.subTest(source=source):
+                self.assertEqual(convert(prefix + 'for int k in [1:0] {' + source + '}'), baseline)
+        for source in ('a[{k,bad}]=measure q;', 'a[{k}]=measure q;',
+                       'a[{k,0}]=measure q[{k,0}];'):
+            with self.subTest(source=source), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + 'for int k in [1:0] {' + source + '}')
 
 
 class RuntimeBitAliasSetShiftCharacterizationTests(unittest.TestCase):
@@ -602,8 +781,7 @@ class RuntimeBitAliasSetAssignmentCharacterizationTests(unittest.TestCase):
         self.assertEqual(actual, baseline)
 
     def test_invalid_alias_set_assignments_are_rejected_even_in_empty_loops(self):
-        for statement in ('a[{i,0}]="1";', 'a[{i,true}]="10";',
-                          'a[{i,0}]=measure q;'):
+        for statement in ('a[{i,0}]="1";', 'a[{i,true}]="10";'):
             for wrapper in ('{}', 'for int k in [1:0] {{ {} }}'):
                 with self.subTest(statement=statement, wrapper=wrapper):
                     with self.assertRaises(qasm2qcx.QASM2QCXError):
