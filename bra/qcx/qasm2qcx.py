@@ -3693,6 +3693,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return
         runtime_target = self.__runtime_bit_set_measurement_info(measurement, target)
         if runtime_target is not None:
+            if isinstance(runtime_target.destination, _RuntimeBitAliasSetSelection):
+                raise UnsupportedOpenQASMError('measurement into a runtime bit alias index set is not yet lowered')
             self.__emit_runtime_bit_set_measurement(runtime_target)
             return
         if static_register_source:
@@ -12095,9 +12097,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitSetMeasurementInfo | None:
         if target is None:
             return None
-        if self.__runtime_bit_alias_set_destination_info(target, iterators) is not None:
-            raise UnsupportedOpenQASMError('measurement into a runtime bit alias index set')
-        destination = self.__runtime_bit_set_selection(target, iterators, destination=True)
+        destination = self.__runtime_bit_alias_set_destination_info(target, iterators)
+        if destination is None:
+            destination = self.__runtime_bit_set_selection(target, iterators, destination=True)
         if destination is None:
             return None
         name, indices = self.__static_measurement_qubit_source(
