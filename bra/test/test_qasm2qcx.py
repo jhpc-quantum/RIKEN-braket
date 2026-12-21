@@ -197,6 +197,48 @@ class RuntimeBitAliasReadCharacterizationTests(unittest.TestCase):
                     self.assertTrue(any(' += 4' in line for line in lines))
 
 
+class RuntimeBitAliasSetReadCharacterizationTests(unittest.TestCase):
+    def test_runtime_set_read_contexts_are_currently_rejected_for_aliases(self):
+        bodies = ('bit[2] pair=selected[{i,2}];',
+                  'bit[2] pair; pair=selected[{i,2}];',
+                  'bit[2] pair=~selected[{i,2}];',
+                  'bool equal=selected[{i,2}]=="01";',
+                  'uint count=popcount(selected[{i,2}]);',
+                  'for bit value in selected[{i,2}] {}',
+                  'for int k in [1:0] {bit[2] pair=selected[{i,2}];}')
+        for declaration in ('bit[4] bits="1010";', 'const bit[4] bits="1010";'):
+            for body in bodies:
+                with self.subTest(declaration=declaration, body=body):
+                    with self.assertRaises(qasm2qcx.QASM2QCXError):
+                        convert('OPENQASM 3.0; ' + declaration
+                                + ' let selected=bits[{3,1,0}]; int i=0; ' + body)
+
+    def test_existing_register_reads_capture_every_index_before_any_bit_read(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits="1010"; int i=0; int j=1;
+            bit[3] pair=bits[{i,j,i}];''')
+        captures = [position for position, line in enumerate(lines)
+                    if line.endswith(' := I1') or line.endswith(' := J1')]
+        reads = [position for position, line in enumerate(lines)
+                 if ' := BITS15:QASM2QCX_' in line]
+        self.assertEqual(len(captures), 3)
+        self.assertEqual(len(reads), 3)
+        self.assertLess(max(captures), min(reads))
+
+    def test_loop_local_alias_set_read_is_currently_rejected(self):
+        source = '''OPENQASM 3.0; bit[4] bits; int i=0;
+            for int k in [0:1] {let selected=bits[{3,1,0}];
+                bit[2] pair=selected[{i,2}];}'''
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            convert(source)
+
+    def test_existing_register_read_validates_skipped_body_without_evaluation(self):
+        prefix = 'OPENQASM 3.0; bit[4] bits; int zero=0; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        actual = convert(prefix + 'for int k in [1:0] {bit[2] pair=bits[{1/zero,0}];}')
+        # Local storage may be hoisted even though the body does not execute.
+        self.assertEqual([line for line in actual if not line.startswith('VAR QASM2QCX_LOCAL_')], baseline)
+
+
 class RuntimeBitAliasWriteCharacterizationTests(unittest.TestCase):
     def test_runtime_alias_destinations_support_assignments_and_measurement(self):
         for body in ('a[i]=1;', 'a[i]&=rhs;', 'a[i]|=rhs;', 'a[i]^=rhs;',

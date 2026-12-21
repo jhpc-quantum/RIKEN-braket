@@ -1,7 +1,7 @@
 # Static classical-bit aliases: implementation plan
 
-Issue #868 introduces a bounded subset of OpenQASM `let` aliases for
-classical bit registers. The converter currently rejects every alias statement.
+Issue #868 introduced a bounded subset of OpenQASM `let` aliases for
+classical bit registers.
 The parser represents a whole-register source as an identifier, a range as an
 index expression containing a range definition, and an index set as an index
 expression containing a discrete set.
@@ -112,3 +112,33 @@ including when the RHS reads the same alias or source register. Also test
 source and iterator shadowing, local aliases, measurement, errors, and resource
 cleanup. Runtime alias range/set destinations and dynamically declared aliases
 remain outside this task.
+
+## Runtime index-set alias reads (#878)
+
+An index set with a runtime entry is currently rejected when its source is a
+static alias, although the corresponding direct register selection is supported
+in initializers, assignments, register expressions, comparisons, `popcount`,
+and iteration. In an empty loop the alias form can instead fail name validation;
+neither error should be treated as its intended semantics.
+
+Represent the ordered static alias-to-source mapping separately from the
+unevaluated set entries and their integer types. The number of set entries is
+the result width, including for a singleton set. Validate source visibility,
+shadowing, types, and resource limits without evaluating indices or emitting
+QCX. Check runtime indices against the alias width, not the source width. The
+original source width still governs storage access and constant-bit lookup.
+
+Capture every set entry once, in existing runtime-set order, before reading any
+source bit. Normalize each captured index and map it through the static alias
+positions; preserve order and repetitions even when different alias positions
+refer to the same source bit. Then snapshot the selected live mutable bits or
+extract them from the constant source. Keep the captured state and snapshots
+alive until the consumer finishes, and preserve caller-owned temporaries on
+success and failure. Source-name shadowing must not change the alias's binding.
+
+Reuse existing register-expression consumers where feasible, including loops,
+while retaining explicit errors for unsupported consumers. Check INT and UINT
+boundaries, checked UINT conversion, one-bit sources, nested and loop-local
+aliases, skipped paths, output limits, and temporary cleanup. Runtime index-set
+destinations, runtime ranges, and runtime-dependent alias declarations remain
+separate work.
