@@ -509,6 +509,11 @@ class _RuntimeBitRangeSelection:
 
 
 @dataclasses.dataclass(frozen=True)
+class _RuntimeBitAliasRangeSelection(_RuntimeBitRangeSelection):
+    selection: _StaticBitSelection
+
+
+@dataclasses.dataclass(frozen=True)
 class _RuntimeBitRangePopcountShift:
     expression: ast.BinaryExpression
     count_type: ValueType
@@ -7372,6 +7377,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if not isinstance(iteration_type, ast.BitType) or iteration_type.size is not None:
                 raise UnsupportedOpenQASMError('bit-selection iteration requires a scalar bit iterator')
             return alias_selection
+        alias_range = self.__runtime_bit_alias_range_loop_info(source, iterators)
+        if alias_range is not None:
+            if not isinstance(iteration_type, ast.BitType) or iteration_type.size is not None:
+                raise UnsupportedOpenQASMError('bit-selection iteration requires a scalar bit iterator')
+            return alias_range
         if isinstance(source, ast.Expression):
             expanded = self.__expanded_bit_alias(source, iterators)
             if expanded is not None:
@@ -7431,6 +7441,35 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         elif selection.width > self.QCX_INT_MAX:
             raise InvalidLoopRangeException('Bit-selection loop size exceeds QCX INT range')
         return selection
+
+    def __runtime_bit_alias_range_loop_info(
+            self, source: ast.QASMNode,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitAliasRangeSelection | None:
+        if (not isinstance(source, ast.IndexExpression) or not isinstance(source.collection, ast.Identifier)
+                or not isinstance(source.index, list) or len(source.index) != 1
+                or not isinstance(source.index[0], ast.RangeDefinition)):
+            return None
+        name = source.collection.name
+        if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
+                or any(name in scope for scope in self.__loop_bindings)):
+            return None
+        selection = self.__static_bit_selection(source.collection, iterators)
+        if not selection.is_register:
+            raise UnsupportedOpenQASMError('bit-selection iteration requires a bit-register alias')
+        bounds = source.index[0]
+        if bounds.start is None or bounds.end is None:
+            raise InvalidLoopRangeException('Bit-register range requires both bounds')
+        start_type, start_runtime = self.__bit_index_info(bounds.start, iterators)
+        step_type, step_runtime = ((ValueType.INT, False) if bounds.step is None
+                                  else self.__bit_index_info(bounds.step, iterators))
+        stop_type, stop_runtime = self.__bit_index_info(bounds.end, iterators)
+        if not (start_runtime or step_runtime or stop_runtime):
+            return None
+        source_width = self.__runtime_bit_alias_source_width(selection)
+        if 2 * selection.width > self.QCX_INT_MAX:
+            raise InvalidLoopRangeException('Runtime bit-range position capacity must fit QCX INT indexing')
+        return _RuntimeBitAliasRangeSelection(selection.source_name, source_width, bounds,
+                                              start_type, step_type, stop_type, selection)
 
     def __validate_loop_header(
             self, statement: ast.ForInLoop,
@@ -7575,6 +7614,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # an actual iteration, rather than fabricating an outer value.
         bounds = statement.set_declaration
         iterator_names = set(iterators)
+        if self.__runtime_bit_alias_range_loop_info(bounds, iterators) is not None:
+            self.__bit_selection_loop_info(bounds, statement.type, iterators)
+            return None, True
         if (isinstance(bounds, ast.Expression)
                 and self.__expanded_bit_alias(bounds, iterators) is not None):
             self.__bit_selection_loop_info(bounds, statement.type, iterators)
@@ -8529,6 +8571,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def visit_ForInLoop(self, statement: ast.ForInLoop) -> None:
         self.__validate_loop_header(statement)
         source = statement.set_declaration
+        if self.__runtime_bit_alias_range_loop_info(source) is not None:
+            self.__visit_bit_selection_for(statement)
+            return
         if isinstance(source, ast.Expression) and self.__expanded_bit_alias(source) is not None:
             self.__visit_bit_selection_for(statement)
             return
@@ -8741,6 +8786,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __emit_bit_selection_for(
             self, statement: ast.ForInLoop,
             selection: _StaticBitSelection | _RuntimeBitSetSelection | _RuntimeBitRangeSelection) -> None:
+        if isinstance(selection, _RuntimeBitAliasRangeSelection):
+            raise UnsupportedOpenQASMError('runtime bit alias range iteration is not yet lowered')
         previous = (self.__expression_kind, self.__value, self.__value_type,
                     self.__value_kind, self.__evaluate_constant)
         previous_used = self.__used_temporary_variables.copy()
