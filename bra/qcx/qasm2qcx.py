@@ -15861,9 +15861,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         alias_set = self.__runtime_bit_alias_set_assignment_info(statement)
         if alias_set is not None:
-            if statement.op.name != '=':
-                raise UnsupportedOpenQASMError('runtime bit alias set compound assignment is not yet lowered')
-            self.__emit_runtime_bit_set_assignment(alias_set, statement.rvalue)
+            operator = None if statement.op.name == '=' else statement.op.name[:-1]
+            self.__emit_runtime_bit_set_assignment(alias_set, statement.rvalue, operator)
             return
 
         whole_to_runtime_slice = self.__whole_to_runtime_array_slice_assignment_info(statement)
@@ -16157,8 +16156,6 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             target = self.__capitalize_variable_name(selection.source_name)
             with contextlib.ExitStack() as stack:
                 if isinstance(selection, _RuntimeBitAliasSetSelection):
-                    if operator is not None:
-                        raise UnsupportedOpenQASMError('runtime bit alias set assignment supports only =')
                     indices = stack.enter_context(self.__captured_runtime_bit_alias_set_destination_positions(selection))
                 else:
                     indices = tuple(self.__capture_array_index(index, selection.source_width) for index in selection.indices)
