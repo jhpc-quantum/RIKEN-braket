@@ -84,7 +84,8 @@ expressions, including loop-local and nested aliases. Test both bounds,
 negative indices, UINT conversion, duplicate and reordered positions, constant
 and mutable sources, one-bit registers, skipped paths, source updates, shadowing,
 and an index expression requiring temporary storage. Runtime single-bit writes
-are addressed below; runtime alias range or set selections remain separate work.
+and index-set selections are addressed below; runtime alias ranges remain
+separate work.
 
 ## Runtime single-bit alias destinations (#874)
 
@@ -110,8 +111,8 @@ source storage, and short-circuit/skipped-path behavior. Test that RHS reads
 and index computations cannot overwrite the reserved destination temporary,
 including when the RHS reads the same alias or source register. Also test
 source and iterator shadowing, local aliases, measurement, errors, and resource
-cleanup. Runtime alias range/set destinations and dynamically declared aliases
-remain outside this task.
+cleanup. Runtime alias index-set assignments are addressed below; range
+destinations and dynamically declared aliases remain outside this task.
 
 ## Runtime index-set alias reads (#878)
 
@@ -141,5 +142,25 @@ once and reads the original source bit on each iteration, so later visits see
 source updates. Check INT and UINT
 boundaries, checked UINT conversion, one-bit sources, nested and loop-local
 aliases, skipped paths, output limits, and temporary cleanup. Runtime index-set
-destinations, runtime ranges, and runtime-dependent alias declarations remain
-separate work.
+destinations were subsequently addressed for plain assignment as described
+below. Runtime ranges and runtime-dependent alias declarations remain separate
+work.
+
+## Runtime index-set alias assignments (#880)
+
+Plain assignment captures each destination index against the alias width,
+then maps the captured indices to original register positions. Check the
+mapped positions for duplicates, since distinct alias indices can designate
+the same source bit. Only after those checks succeed does the converter
+evaluate and snapshot the matching-width RHS; it then writes in selection
+order. This preserves overlapping copies and leaves unselected bits intact.
+Destination capture remains owned until the writes finish, while error and
+success paths preserve caller-owned temporary storage.
+
+Source and alias shadowing retain the resolved alias binding. Constant
+sources, invalid index types, and mismatched widths are rejected during
+validation, including skipped loops; runtime bounds and duplicate checks run
+only on reached paths. Singleton index sets retain register semantics. The
+existing runtime index-set assignment backend is reused for fixed-width RHS
+expressions. Compound assignments, measurement destinations, and RHS
+expressions with variable-length runtime ranges remain outside this subset.
