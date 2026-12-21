@@ -11655,10 +11655,31 @@ left-hand read does not recapture the destination indices. As for plain
 assignment, duplicate mapped destinations are rejected, constant aliases are
 read-only, and runtime checks execute only on reached paths.
 
-Shift compound assignments and measurement into runtime alias index sets are
-not yet supported. Variable-length runtime-range RHS expressions are also
-outside this assignment subset. Alias declarations still require a
-compile-time-known selection.
+The shift compound operators `<<=` and `>>=` also accept runtime index-set
+destinations through mutable aliases:
+
+```qasm
+bit[4] flags = "1000";
+let target = flags[{3, 0}];
+int i = 0;
+uint distance = 1;
+target[{i, 1}] <<= distance; // Clears flags[3] and sets flags[0].
+```
+
+The first selected position is the low bit of the selected register. The
+converter captures and checks all mapped destination positions, then snapshots
+the selected bits before evaluating the count. The shift acts within the
+selection width, and unselected original bits remain unchanged. As with
+[direct runtime index-set shifts](#runtime-bit-register-index-set-assignments),
+the converter accepts nonnegative `INT` and `UINT` counts, rejects a negative
+count when reached, and yields zero for a count at least the selection width.
+Duplicate mapped destinations are rejected before the count is evaluated;
+constant aliases remain read-only. Runtime checks are deferred on skipped
+paths, while names and types are still validated.
+
+Measurement into runtime alias index sets and variable-length runtime-range
+RHS expressions for alias assignments are not yet supported. Alias
+declarations still require a compile-time-known selection.
 `bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these
 reads with bra, including bounds, source shadowing, overlapping assignments,
 and source changes during iteration. The companion
@@ -11667,6 +11688,9 @@ destination duplicates, overlapping writes, bounds, skipped paths, and loops.
 `bra/test/qasm2qcx_runtime_bit_alias_set_bitwise_numerical.py` checks the
 compound operators, including overlapping operands, repeated alias positions,
 checked indices, nested aliases, and source-name shadowing.
+`bra/test/qasm2qcx_runtime_bit_alias_set_shift_numerical.py` checks shift
+directions and counts, mapped destination duplicates, overlapping count reads,
+skipped paths, loop-local aliases, and source-name shadowing.
 
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
@@ -11688,8 +11712,7 @@ for int i in [0:last] {
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
 runtime-dependent alias declarations, runtime range selections of aliases,
-and shift compound assignment or measurement into runtime alias index sets
-are outside this subset.
+and measurement into runtime alias index sets are outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts. Runtime
 index-set reads use the supported runtime register-expression consumers.

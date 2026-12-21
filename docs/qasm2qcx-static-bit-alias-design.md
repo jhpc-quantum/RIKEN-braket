@@ -162,8 +162,8 @@ sources, invalid index types, and mismatched widths are rejected during
 validation, including skipped loops; runtime bounds and duplicate checks run
 only on reached paths. Singleton index sets retain register semantics. The
 existing runtime index-set assignment backend is reused for fixed-width RHS
-expressions. Bitwise compound assignments were subsequently addressed below;
-shift compounds, measurement destinations, and RHS expressions with
+expressions. Bitwise and shift compound assignments were subsequently
+addressed below; measurement destinations and RHS expressions with
 variable-length runtime ranges remain outside this subset.
 
 ## Runtime index-set alias bitwise compounds (#883)
@@ -179,5 +179,22 @@ has been computed and copied.
 Preserve temporary ownership and expression state on success and failure.
 Check singleton sources, reordered and repeated aliases, negative and UINT
 indices, overlapping operands, skipped paths, nested and loop-local aliases,
-and source-name shadowing. Shift compounds, measurement destinations, and
+and source-name shadowing. Shift compounds are addressed below; measurement
+destinations and variable-length runtime-range RHS expressions remain
+separate work.
+
+## Runtime index-set alias shift compounds (#885)
+
+The `<<=` and `>>=` operators use the same destination capture, mapped
+duplicate checks, and original-bit snapshot as the bitwise compounds. The
+implicit left-hand read uses that snapshot without recapturing indices. Only
+after destination validation and snapshotting does the converter evaluate the
+scalar shift count. The existing register-shift backend produces a result at
+the selection width, which is fully computed before any destination write.
+
+Follow the converter's existing count policy: `INT` and `UINT` counts are
+accepted, negative signed counts fail when reached, and counts at least the
+selection width produce zero. Test both directions and count boundaries,
+repeated mappings, overlapping count reads, singleton sources, skipped paths,
+shadowing, loop-local aliases, and cleanup. Measurement destinations and
 variable-length runtime-range RHS expressions remain separate work.
