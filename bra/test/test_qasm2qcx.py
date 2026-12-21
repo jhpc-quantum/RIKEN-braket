@@ -285,6 +285,49 @@ class RuntimeBitAliasSetReadIntegrationTests(unittest.TestCase):
         self.assertLess(max(captures), min(reads))
 
 
+class RuntimeBitAliasSetMeasurementCharacterizationTests(unittest.TestCase):
+    def test_runtime_alias_set_measurements_are_rejected(self):
+        sources = ('bit[4] bits="1010";', 'const bit[4] bits="1010";')
+        statements = ('a[{i,j}]=measure q;', 'measure q -> a[{i,j}];',
+                      'a[{i}]=measure q[{0}];', 'measure q[{0}] -> a[{i}];')
+        for source in sources:
+            for statement in statements:
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    with self.subTest(source=source, statement=statement, wrapper=wrapper):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert('OPENQASM 3.0; qubit[2] q; ' + source
+                                    + ' let a=bits[{3,1,3}]; int i=0; uint j=1; '
+                                    + wrapper.format(statement))
+
+    def test_direct_set_captures_all_destinations_and_outcomes_before_writes(self):
+        for statement in ('bits[{i,j}]=measure q[{1,0}];',
+                          'measure q[{1,0}] -> bits[{i,j}];'):
+            with self.subTest(statement=statement):
+                lines = convert('OPENQASM 3.0; qubit[2] q; bit[4] bits="1010"; '
+                                'int i=0; uint j=3; ' + statement)
+                captures = [n for n, line in enumerate(lines)
+                            if line.endswith(' := I1') or line.endswith(' := :INT:J1')]
+                duplicate = next(n for n, line in enumerate(lines)
+                                 if line.startswith('ASSERT ') and ' \\= ' in line)
+                measurements = [n for n, line in enumerate(lines) if line.startswith('M ')]
+                writes = [n for n, line in enumerate(lines) if line.startswith('LET BITS15:QASM2QCX_')]
+                self.assertEqual((len(captures), len(measurements), len(writes)), (2, 2, 2))
+                self.assertEqual([lines[n] for n in measurements], ['M 1', 'M 0'])
+                self.assertLess(max(captures), duplicate)
+                self.assertLess(duplicate, min(measurements))
+                self.assertTrue(all(lines[n + 1].endswith(' := :OUTCOME') for n in measurements))
+                self.assertGreater(min(writes), max(measurements) + 1)
+                self.assertEqual([lines[n].split()[-1] for n in writes],
+                                 [lines[n + 1].split()[1] for n in measurements])
+
+    def test_skipped_direct_set_measurements_defer_destination_evaluation(self):
+        prefix = 'OPENQASM 3.0; qubit[2] q; bit[4] bits; int zero=0; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        for statement in ('bits[{1/zero,k}]=measure q;', 'measure q -> bits[{1/zero,k}];'):
+            with self.subTest(statement=statement):
+                self.assertEqual(convert(prefix + 'for int k in [1:0] {' + statement + '}'), baseline)
+
+
 class RuntimeBitAliasSetShiftCharacterizationTests(unittest.TestCase):
     def test_alias_set_shifts_are_lowered(self):
         prefix = ('OPENQASM 3.0; bit[4] bits="1000"; let a=bits[{3,1,3}]; '
