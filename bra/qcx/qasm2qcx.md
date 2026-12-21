@@ -11586,6 +11586,39 @@ and index computations execute only when the access is reached. Alias and
 source widths must fit the converter's runtime indexing and generated-output
 limits.
 
+A discrete index set containing runtime `int` or `uint` indices can also read
+through an alias of a mutable or constant bit register:
+
+```qasm
+bit[4] bits = "1010";
+let selected = bits[{3, 1, 0}];
+int i = 0;
+int j = 2;
+bit[3] copy = selected[{i, j, i}];
+uint ones = popcount(selected[{i, j, i}]);
+for bit value in selected[{i, j}] {
+    // Each visit reads the corresponding original bit.
+}
+```
+
+Each index occurrence is evaluated once, in order, and checked against the
+alias width. Negative indices count from the end of the alias. The resulting
+positions are mapped to the original source, preserving selection order and
+repeated positions; a singleton set is a `bit[1]` value. As with
+[runtime index sets on registers](#runtime-bit-register-index-set-expressions),
+expression reads capture all positions and snapshot the selected bits before
+the consumer operates or a destination is written. Iteration captures all
+positions before the loop but reads each original bit on its visit. These
+reads also work through loop-local aliases and respect the alias's original
+source when a later declaration shadows its name. Runtime checks execute only
+on reached paths, while skipped bodies still undergo static validation.
+
+Runtime index-set destinations through aliases are not supported. Alias
+declarations still require a compile-time-known selection.
+`bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these
+reads with bra, including bounds, source shadowing, overlapping assignments,
+and source changes during iteration.
+
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
 conversion time and cannot depend on a loop iterator, including an iterator of
@@ -11605,10 +11638,11 @@ for int i in [0:last] {
 ```
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
-runtime-dependent alias declarations, and runtime range or set selections
-of aliases are outside this subset.
+runtime-dependent alias declarations, runtime range selections of aliases,
+and runtime index-set destinations through aliases are outside this subset.
 Other consumers must already support the corresponding static bit selection;
-an alias does not enable arbitrary register expressions or casts.
+an alias does not enable arbitrary register expressions or casts. Runtime
+index-set reads use the supported runtime register-expression consumers.
 
 ## Not yet in scope
 
