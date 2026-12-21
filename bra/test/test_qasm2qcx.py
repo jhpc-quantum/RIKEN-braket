@@ -285,6 +285,45 @@ class RuntimeBitAliasSetReadIntegrationTests(unittest.TestCase):
         self.assertLess(max(captures), min(reads))
 
 
+class RuntimeBitAliasSetShiftCharacterizationTests(unittest.TestCase):
+    def test_alias_set_shifts_are_currently_rejected(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits="1000"; let a=bits[{3,1,3}]; '
+                  'int i=0; uint count=1; ')
+        for operator in ('<<=', '>>='):
+            for rhs in ('count', 'int(bits[0])', '1/0'):
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    with self.subTest(operator=operator, rhs=rhs, wrapper=wrapper):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert(prefix + wrapper.format(f'a[{{i,1}}] {operator} {rhs};'))
+
+    def test_direct_shift_captures_destination_and_old_bits_before_count(self):
+        for operator in ('<<=', '>>='):
+            with self.subTest(operator=operator):
+                lines = convert('OPENQASM 3.0; bit[4] bits="1000"; int i=0; int j=3; '
+                                f'int count=1; bits[{{i,j}}] {operator} count;')
+                captures = [n for n, line in enumerate(lines)
+                            if line.endswith(' := I1') or line.endswith(' := J1')]
+                duplicate = next(n for n, line in enumerate(lines)
+                                 if line.startswith('ASSERT ') and ' \\= ' in line)
+                reads = [n for n, line in enumerate(lines) if ' := BITS15:QASM2QCX_' in line]
+                count = next(n for n, line in enumerate(lines) if line.endswith(' := COUNT31'))
+                writes = [n for n, line in enumerate(lines) if line.startswith('LET BITS15:QASM2QCX_')]
+                self.assertEqual((len(captures), len(reads), len(writes)), (2, 2, 2))
+                self.assertLess(max(captures), duplicate)
+                self.assertLess(duplicate, min(reads))
+                self.assertLess(max(reads), count)
+                self.assertLess(count, min(writes))
+
+    def test_skipped_direct_shift_defers_bounds_and_count(self):
+        prefix = 'OPENQASM 3.0; bit[4] bits; int zero=0; '
+        baseline = convert(prefix + 'for int k in [1:0] {}')
+        for operator in ('<<=', '>>='):
+            with self.subTest(operator=operator):
+                actual = convert(prefix + 'for int k in [1:0] {'
+                                 + f'bits[{{1/zero,k}}] {operator} 1/zero;' + '}')
+                self.assertEqual(actual, baseline)
+
+
 class RuntimeBitAliasSetBitwiseCharacterizationTests(unittest.TestCase):
     def test_runtime_alias_set_compounds_are_lowered(self):
         for operator in ('&=', '|=', '^='):
