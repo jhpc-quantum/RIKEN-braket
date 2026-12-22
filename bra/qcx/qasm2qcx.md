@@ -5480,7 +5480,7 @@ Variable-length runtime ranges also support `popcount`,
 [runtime index-set assignments](#assigning-runtime-range-expressions-to-runtime-index-sets), and
 [runtime-range destination assignments](#assigning-runtime-range-expressions-to-runtime-ranges).
 Other runtime range expressions with variable result widths, computed register sources,
-aliases, concatenation,
+alias consumers outside the [supported subset](#static-bit-register-aliases), concatenation,
 and further indexing of selection results remain
 unsupported. Runtime ranges also retain their separate
 [loop-source subset](#runtime-dependent-bit-register-range-loops).
@@ -5491,8 +5491,9 @@ Plain `=` assignment can copy a runtime-dependent range from a named mutable or
 constant `bit[N]` register into a whole mutable `bit[k]` register or a static or
 runtime range/discrete-set selection on a named mutable bit register:
 
-Whole-register copies from runtime ranges through static bit aliases are also
-supported as described under [static bit-register aliases](#static-bit-register-aliases).
+Whole-register copies and mutable register initializers from runtime ranges
+through static bit aliases are also supported as described under
+[static bit-register aliases](#static-bit-register-aliases).
 
 ```qasm
 result = flags[start:stop];
@@ -11806,9 +11807,32 @@ on reached paths, while skipped bodies validate names, types,
 and supported syntax. Loop-local aliases and source-name shadowing retain
 their original bindings.
 
+The same source form is supported in a mutable `bit[n]` declaration
+initializer, including in supported local blocks and loop bodies:
+
+```qasm
+bit[4] flags = "1000";
+let selected = flags[{3, 1, 3}];
+int first = 0;
+int last = 1;
+bit[2] result = selected[first:last]; // result is "01".
+flags[3] = 0;                        // result retains its copied value.
+```
+
+The initializer uses the same bounds, length checks, mapping, and snapshot
+rules as assignment. A local declaration performs the copy each time its
+block is entered; source aliases retain their original bindings even when a
+local declaration shadows a name. The selected length must equal the declared
+width. Runtime checks are performed only when the declaration is reached.
+Constant register declaration initializers and nested expressions involving
+runtime alias ranges remain unsupported.
+`bra/test/qasm2qcx_runtime_alias_range_initializer_numerical.py` checks
+mutable and constant sources, repeated positions, bounds and length failures,
+copy independence, local reentry, shadowing, and skipped paths.
+
 This copy subset does not include selected or variable-length destinations,
-declaration initializers, nested register expressions, or compound
-assignments. `bra/test/qasm2qcx_runtime_alias_range_register_copy_numerical.py`
+nested register expressions, or compound assignments.
+`bra/test/qasm2qcx_runtime_alias_range_register_copy_numerical.py`
 checks source and destination overlap, repeated mappings, singleton and wide
 aliases, invalid ranges, source shadowing, and skipped paths.
 
@@ -11832,7 +11856,8 @@ for int i in [0:last] {
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
 runtime-dependent alias declarations, and runtime alias range consumers
-other than `for bit` iteration and the whole-register copy subset above are
+other than `for bit` iteration and the whole-register copy and initializer
+subset above are
 outside this subset.
 Other consumers must already support the corresponding static bit selection;
 an alias does not enable arbitrary register expressions or casts. Runtime

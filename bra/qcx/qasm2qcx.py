@@ -12779,6 +12779,21 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidBitOperandException('Runtime range copy destination exceeds storage limit')
         return _RuntimeBitRangeCopyInfo(selection, name, width)
 
+    def __runtime_bit_alias_range_initializer_info(
+            self, variable_type: ast.QASMNode, name: str, initializer: ast.QASMNode | None,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+        if not isinstance(variable_type, ast.BitType) or variable_type.size is None:
+            return None
+        selection = self.__runtime_bit_alias_range_info(initializer, iterators)
+        if selection is None:
+            return None
+        width = self.__bit_type_size(variable_type, name)
+        if width > self.QCX_INT_MAX:
+            raise InvalidBitOperandException('Runtime register initializer width must fit QCX INT indexing')
+        if width > self.MAX_RUNTIME_BIT_RANGE_POSITIONS:
+            raise InvalidBitOperandException('Runtime register initializer exceeds storage limit')
+        return _RuntimeBitRangeCopyInfo(selection, name, width)
+
     def __runtime_bit_range_destination(
             self, target: ast.Identifier | ast.IndexedIdentifier,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeSelection | None:
@@ -15668,6 +15683,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if initializer is None:
             self.__bit_register_source_sizes[name] = width
             return
+        alias_range = self.__runtime_bit_alias_range_initializer_info(variable_type, name, initializer, iterators)
+        if alias_range is not None:
+            self.__bit_register_source_sizes[name] = width
+            return
         if isinstance(initializer, ast.BitstringLiteral):
             if initializer.width != width:
                 raise InvalidBitOperandException(
@@ -15812,6 +15831,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__declare_classical_variable(variable_type, variable_name, num_elements)
 
         if statement.init_expression is None:
+            return
+
+        alias_range_initializer = self.__runtime_bit_alias_range_initializer_info(
+            variable_type, source_name, statement.init_expression)
+        if alias_range_initializer is not None:
+            self.__emit_runtime_bit_range_copy(alias_range_initializer)
             return
 
         if isinstance(variable_type, ast.AngleType):
