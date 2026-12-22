@@ -15833,9 +15833,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if statement.init_expression is None:
             return
 
-        if self.__runtime_bit_alias_range_initializer_info(
-                variable_type, source_name, statement.init_expression) is not None:
-            raise UnsupportedOpenQASMError('runtime bit alias range initializer is not yet lowered')
+        alias_range_initializer = self.__runtime_bit_alias_range_initializer_info(
+            variable_type, source_name, statement.init_expression)
+        if alias_range_initializer is not None:
+            self.__emit_runtime_bit_range_copy(alias_range_initializer)
+            return
 
         if isinstance(variable_type, ast.AngleType):
             if not isinstance(statement.init_expression, ast.Expression):

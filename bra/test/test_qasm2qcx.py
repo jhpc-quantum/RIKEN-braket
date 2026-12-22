@@ -198,7 +198,7 @@ class RuntimeBitAliasReadCharacterizationTests(unittest.TestCase):
 
 
 class RuntimeBitAliasRangeInitializerCharacterizationTests(unittest.TestCase):
-    def test_runtime_alias_range_initializers_are_not_yet_lowered(self):
+    def test_runtime_alias_range_initializers_are_lowered(self):
         for declaration in ('bit[4] bits="1010";', 'const bit[4] bits="1010";'):
             for rhs in ('a[first:last]', 'a[first:step:last]'):
                 for wrapper in ('{}', '{{ {} }}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
@@ -206,16 +206,11 @@ class RuntimeBitAliasRangeInitializerCharacterizationTests(unittest.TestCase):
                         program = ('OPENQASM 3.0; ' + declaration
                                    + ' let a=bits[{3,1,3}]; int first=0; int step=1; int last=1; '
                                    + wrapper.format(f'bit[2] result={rhs};'))
-                        if wrapper.startswith('for '):
-                            convert(program)
-                        else:
-                            with self.assertRaises(qasm2qcx.QASM2QCXError):
-                                convert(program)
+                        convert(program)
 
-    def test_local_alias_initializer_is_currently_rejected(self):
-        with self.assertRaises(qasm2qcx.QASM2QCXError):
-            convert('''OPENQASM 3.0; bit[4] bits; int first=0; int last=1;
-                for int k in [0:1] {let a=bits[{3,1}]; bit[2] result=a[first:last];}''')
+    def test_local_alias_initializer(self):
+        convert('''OPENQASM 3.0; bit[4] bits; int first=0; int last=1;
+            for int k in [0:1] {let a=bits[{3,1}]; bit[2] result=a[first:last];}''')
 
     def test_direct_initializer_checks_length_before_destination_write(self):
         lines = convert('''OPENQASM 3.0; bit[4] bits="1010"; int first=1; int step=1; int last=2;
@@ -243,6 +238,65 @@ class RuntimeBitAliasRangeInitializerCharacterizationTests(unittest.TestCase):
         baseline = convert(prefix + 'for int k in [1:0] {}')
         actual = convert(prefix + 'for int k in [1:0] {bit[2] result=bits[1/zero:0:k];}')
         self.assertEqual([line for line in actual if not line.startswith('VAR QASM2QCX_LOCAL_')], baseline)
+
+
+class RuntimeBitAliasRangeInitializerLoweringTests(unittest.TestCase):
+    def test_top_level_initializer_checks_length_before_snapshot_and_write(self):
+        for declaration in ('bit[4] bits="1000";', 'const bit[4] bits="1000";'):
+            with self.subTest(declaration=declaration):
+                lines = convert('OPENQASM 3.0; ' + declaration
+                                + ' let a=bits[{3,1,3}]; int first=-1; int last=3; '
+                                + 'bit[5] result=a[first:last];')
+                check = next(n for n, line in enumerate(lines)
+                             if line.startswith('ASSERT ') and line.endswith(' == 5'))
+                snapshot = next(n for n, line in enumerate(lines)
+                                if line.startswith('@QASM2QCX_RANGE_COPY_') and line.endswith('_SNAPSHOT'))
+                mapping = next(n for n, line in enumerate(lines) if ' := QASM2QCX_ALIAS_POSITIONS_' in line)
+                write = next(n for n, line in enumerate(lines)
+                             if line.startswith('@QASM2QCX_RANGE_COPY_') and line.endswith('_WRITE'))
+                self.assertLess(check, snapshot)
+                self.assertLess(snapshot, mapping)
+                self.assertLess(mapping, write)
+                self.assertTrue(any(line.startswith('VAR QASM2QCX_POSITIONS_5_') for line in lines))
+
+    def test_local_initializer_checks_and_writes_only_inside_loop_body(self):
+        lines = convert('''OPENQASM 3.0; bit[4] bits="1000"; let a=bits[{3,0}];
+            int first=0; int last=1; int limit=1; int total=0;
+            for int k in [0:limit] {bit[2] saved=a[first:last]; total+=int(uint[2](saved));}''')
+        body = next(n for n, line in enumerate(lines) if line.startswith('@QASM2QCX_LOOP_') and line.endswith('_BODY'))
+        check = next(n for n, line in enumerate(lines) if line.startswith('ASSERT ') and line.endswith(' == 2'))
+        write = next(n for n, line in enumerate(lines)
+                     if line.startswith('@QASM2QCX_RANGE_COPY_') and line.endswith('_WRITE'))
+        self.assertLess(body, check)
+        self.assertLess(check, write)
+
+    def test_initializer_mapping_failure_preserves_caller_storage(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; let a=bits[1:2]; int first=0; int last=1;')
+        node = qasm2qcx.openqasm3.parse('OPENQASM 3.0; bit[2] saved=a[first:last];').statements[0]
+        info = c._QASM2QCXConverter__runtime_bit_alias_range_initializer_info(
+            node.type, node.identifier.name, node.init_expression)
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        fields = ('expression_kind', 'value', 'value_type', 'value_kind', 'evaluate_constant')
+        before = [getattr(c, '_QASM2QCXConverter__' + field) for field in fields]
+        original = c._QASM2QCXConverter__add_temporary_int_array
+        def allocate(size, name):
+            result = original(size, name)
+            if name == 'ALIAS_POSITIONS':
+                raise RuntimeError('mapping failure')
+            return result
+        with patch.object(c, '_QASM2QCXConverter__add_temporary_int_array', side_effect=allocate):
+            with self.assertRaisesRegex(RuntimeError, 'mapping failure'):
+                c._QASM2QCXConverter__emit_runtime_bit_range_copy(info)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
+        self.assertEqual([getattr(c, '_QASM2QCXConverter__' + field) for field in fields], before)
+
+    def test_constants_nested_expressions_and_forward_sources_remain_rejected(self):
+        prefix = 'OPENQASM 3.0; bit[4] bits; let a=bits[1:2]; int first=0; int last=1; '
+        for body in ('const bit[2] saved=a[first:last];', 'bit[2] saved=~a[first:last];',
+                     'bit[2] saved=a[first:later]; int later=1;'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + body)
 
 
 class RuntimeBitAliasRangeInitializerValidationTests(unittest.TestCase):
@@ -446,7 +500,7 @@ class RuntimeBitAliasRangeCopyLoweringTests(unittest.TestCase):
     def test_out_of_scope_consumers_remain_rejected(self):
         prefix = 'OPENQASM 3.0; bit[4] bits; let a=bits[1:2]; bit[2] result; int first=0; int last=1; '
         for body in ('result[0:1]=a[first:last];', 'result^=a[first:last];',
-                     'result=~a[first:last];', 'bit[2] local=a[first:last];'):
+                     'result=~a[first:last];'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + body)
 
