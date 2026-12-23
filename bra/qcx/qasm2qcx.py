@@ -12762,6 +12762,26 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # copies need no 2*source_width position capacity or distinctness test.
         return _RuntimeBitRangeCopyInfo(selection, name, destination_width, indices, runtime_destination, operator)
 
+    def __runtime_bit_alias_range_register_compound_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+        target = statement.lvalue
+        if not isinstance(target, ast.Identifier):
+            return None
+        selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
+        if selection is None or statement.op.name == '=':
+            return None
+        if statement.op.name not in ('&=', '|=', '^='):
+            raise UnsupportedOpenQASMError('runtime bit alias range register compound operator')
+        name = target.name
+        if (name in self.__static_bit_aliases and not (iterators is not None and name in iterators)
+                and not any(name in scope for scope in self.__loop_bindings)):
+            raise UnsupportedOpenQASMError('runtime bit alias range copy destination must be a named register')
+        width = self.__runtime_register_assignment_destination_width(target, iterators)
+        if width > self.MAX_RUNTIME_BIT_RANGE_POSITIONS:
+            raise InvalidBitOperandException('Runtime range bitwise snapshot exceeds storage limit')
+        return _RuntimeBitRangeCopyInfo(selection, name, width, operator=statement.op.name)
+
     def __runtime_bit_alias_range_to_range_copy_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeToRangeCopyInfo | None:
