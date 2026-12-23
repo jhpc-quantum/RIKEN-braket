@@ -12791,6 +12791,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
         if selection is None:
             return None
+        static_destination = self.__runtime_bit_alias_range_static_destination_info(statement, iterators)
+        if static_destination is not None:
+            return static_destination
         if statement.op.name != '=' or not isinstance(statement.lvalue, ast.Identifier):
             raise UnsupportedOpenQASMError('runtime bit alias range copies require a whole-register assignment')
         name = statement.lvalue.name
