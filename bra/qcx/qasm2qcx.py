@@ -12862,6 +12862,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
         if selection is None:
             return None
+        compound = self.__runtime_bit_alias_range_register_compound_info(statement, iterators)
+        if compound is not None:
+            return compound
         range_destination = self.__runtime_bit_alias_range_to_range_copy_info(statement, iterators)
         if range_destination is not None:
             return range_destination
