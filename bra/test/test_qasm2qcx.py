@@ -434,6 +434,45 @@ class RuntimeBitAliasRangeCopyCharacterizationTests(unittest.TestCase):
         self.assertEqual(actual, baseline)
 
 
+class RuntimeBitAliasRangeToRangeCharacterizationTests(unittest.TestCase):
+    def test_alias_ranges_to_runtime_ranges_are_currently_rejected(self):
+        for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
+            for destination, rhs in (('result[lo:hi]', 'a[first:last]'),
+                                     ('result[hi:step:lo]', 'a[last:step:first]')):
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    program = ('OPENQASM 3.0; ' + source + ' let a=bits[{3,0,3}]; bit[4] result; '
+                               'int lo=0; int hi=1; int step=-1; int first=0; int last=1; '
+                               + wrapper.format(destination + '=' + rhs + ';'))
+                    with self.subTest(source=source, destination=destination, wrapper=wrapper):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert(program)
+
+    def test_direct_range_copies_to_runtime_ranges_are_supported(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits="1001"; bit[4] result; '
+                  'int lo=0; int hi=1; int first=0; int last=1; ')
+        for body in ('result[lo:hi]=bits[first:last];', 'bits[lo:hi]=bits[first:last];',
+                     'if(false) {result[lo:hi]=bits[first:last];}',
+                     'for int k in [1:0] {result[lo:hi]=bits[first:k];}'):
+            with self.subTest(body=body):
+                convert(prefix + body)
+
+    def test_direct_range_rejects_invalid_destinations_and_types(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; bit[4] result; const bit[4] C="1001"; '
+                  'int lo=0; int hi=1; int first=0; int last=1; bool flag=true; ')
+        for body in ('C[lo:hi]=bits[first:last];', 'missing[lo:hi]=bits[first:last];',
+                     'result[flag:hi]=bits[first:last];', 'result[lo:hi]=bits[flag:last];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + body)
+
+    def test_alias_destinations_and_compounds_remain_unsupported(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[1:3]; bit[4] result; '
+                  'int lo=0; int hi=1; int first=0; int last=1; ')
+        for body in ('a[lo:hi]=a[first:last];', 'result[lo:hi]^=a[first:last];',
+                     'result[lo:hi]=~a[first:last];'):
+            with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + body)
+
+
 class RuntimeBitAliasRangeRuntimeSetDestinationCharacterizationTests(unittest.TestCase):
     def test_runtime_set_destinations_are_supported_for_alias_ranges(self):
         for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
