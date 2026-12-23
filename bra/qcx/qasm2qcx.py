@@ -849,7 +849,7 @@ class _RuntimeBitRangeCopyInfo:
 @dataclasses.dataclass(frozen=True)
 class _RuntimeBitRangeToRangeCopyInfo:
     destination: _RuntimeBitRangeSelection
-    source: _RuntimeBitRangeSelection
+    source: _RuntimeBitRangeSelection | _RuntimeBitAliasRangeSelection
     capacity: int
     operator: str = '='
 
@@ -12761,6 +12761,32 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # Source aliases may repeat. Only the runtime count must equal width;
         # copies need no 2*source_width position capacity or distinctness test.
         return _RuntimeBitRangeCopyInfo(selection, name, destination_width, indices, runtime_destination, operator)
+
+    def __runtime_bit_alias_range_to_range_copy_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeToRangeCopyInfo | None:
+        target = statement.lvalue
+        if (not isinstance(target, ast.IndexedIdentifier) or len(target.indices) != 1
+                or not isinstance(target.indices[0], list) or len(target.indices[0]) != 1
+                or not isinstance(target.indices[0][0], ast.RangeDefinition)):
+            return None
+        source = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
+        if source is None:
+            return None
+        if statement.op.name != '=':
+            raise UnsupportedOpenQASMError('runtime bit alias range destination requires plain assignment')
+        name = target.name.name
+        if (name in self.__static_bit_aliases and not (iterators is not None and name in iterators)
+                and not any(name in scope for scope in self.__loop_bindings)):
+            raise UnsupportedOpenQASMError('runtime bit alias range copy destination must be a named register')
+        self.__runtime_register_assignment_destination_width(target.name, iterators)
+        destination = self.__runtime_bit_range_destination(target, iterators)
+        if destination is None:
+            return None
+        capacity = min(destination.source_width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS)
+        if not 1 <= capacity <= self.QCX_INT_MAX:
+            raise InvalidBitOperandException('Runtime range copy capacity must fit QCX INT indexing')
+        return _RuntimeBitRangeToRangeCopyInfo(destination, source, capacity)
 
     def __runtime_bit_alias_range_runtime_set_destination_info(
             self, statement: ast.ClassicalAssignment,
