@@ -434,6 +434,34 @@ class RuntimeBitAliasRangeCopyCharacterizationTests(unittest.TestCase):
         self.assertEqual(actual, baseline)
 
 
+class RuntimeBitAliasRangeRuntimeSetDestinationCharacterizationTests(unittest.TestCase):
+    def test_runtime_set_destinations_are_currently_rejected_for_alias_ranges(self):
+        for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
+            for target in ('result[{i,j}]', 'result[{i,2}]', 'result[{i}]'):
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    with self.subTest(source=source, target=target, wrapper=wrapper):
+                        program = ('OPENQASM 3.0; ' + source
+                                   + ' let a=bits[{3,0,3}]; bit[4] result; '
+                                   + 'int i=0; int j=1; int first=0; int last=1; '
+                                   + wrapper.format(target + '=a[first:last];'))
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert(program)
+
+    def test_direct_range_runtime_set_destinations_are_supported(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits="1001"; bit[4] result; '
+                  'int i=0; int j=1; int first=0; int last=1; ')
+        for target in ('result[{i,j}]', 'result[{i,2}]', 'result[{i}]', 'bits[{i,j}]'):
+            with self.subTest(target=target):
+                convert(prefix + target + '=bits[first:last];')
+
+    def test_existing_runtime_destination_rejects_invalid_types_and_targets(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; bit[4] result; const bit[4] C="0000"; '
+                  'int i=0; int first=0; int last=1; bool flag=true; ')
+        for target in ('result[{i,flag}]', 'C[{i,1}]', 'missing[{i,1}]'):
+            with self.subTest(target=target), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + target + '=bits[first:last];')
+
+
 class RuntimeBitAliasRangeStaticDestinationCharacterizationTests(unittest.TestCase):
     def test_alias_range_static_destinations_are_supported(self):
         for declaration in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
