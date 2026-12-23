@@ -5491,8 +5491,8 @@ Plain `=` assignment can copy a runtime-dependent range from a named mutable or
 constant `bit[N]` register into a whole mutable `bit[k]` register or a static or
 runtime range/discrete-set selection on a named mutable bit register:
 
-Whole-register copies, static-selection and runtime index-set copies, and mutable
-register initializers from runtime ranges through static bit aliases are also supported under
+Whole-register copies, selection copies, and mutable register initializers from
+runtime ranges through static bit aliases are also supported under
 [static bit-register aliases](#static-bit-register-aliases).
 
 ```qasm
@@ -11777,7 +11777,7 @@ invalid bounds, loop-local aliases, and shadowing.
 
 A plain `=` assignment can copy a runtime range through a static bit alias
 into a whole, named, mutable bit register, a static selection, or a
-runtime-dependent discrete index set on one:
+runtime-dependent range or discrete index set on one:
 
 ```qasm
 bit[4] flags = "1001";
@@ -11792,6 +11792,7 @@ output_bits[{3, 1}] = selected[first:last];
 int i = 3;
 int j = 1;
 output_bits[{i, j}] = selected[first:last];
+output_bits[j:2] = selected[first:last];
 ```
 
 The source alias may refer to a mutable or constant bit register. Start,
@@ -11806,15 +11807,19 @@ requires a `bit[1]` register destination or a one-element register selection.
 Destination ranges and discrete index sets retain their specified order;
 invalid or duplicate destination positions are rejected. For a runtime index
 set, each destination index is captured and checked once before the source
-range operands are evaluated. Duplicate normalized destinations fail before
-source evaluation. Scalar-bit destinations are outside this copy subset.
+range operands are evaluated. A runtime destination range is likewise
+captured and checked first; its runtime count must equal the source count.
+Duplicate normalized destinations fail before source evaluation. Scalar-bit
+destinations are outside this copy subset.
 
 The converter snapshots all selected source bits before writing, including
 when source and destination are the same register. Range operands can read
 the original destination values. The source and destination widths must fit
 QCX `INT`; alias mapping and destination storage are each limited to
-1,000,000 entries. The position table is bounded by the destination selection width,
-so a copy does not require capacity for twice the alias width. Generated QCX
+1,000,000 entries. The position table is bounded by the destination selection
+width, or by the containing register width and storage limit when the
+destination range length is known only at runtime. A copy does not require
+capacity for twice the alias width. Generated QCX
 remains subject to the converter's output limit. Runtime checks execute only
 on reached paths, while skipped bodies validate names, types,
 and supported syntax. Loop-local aliases and source-name shadowing retain
@@ -11843,8 +11848,8 @@ runtime alias ranges remain unsupported.
 mutable and constant sources, repeated positions, bounds and length failures,
 copy independence, local reentry, shadowing, and skipped paths.
 
-This copy subset does not include runtime-dependent range destinations,
-variable-length destinations, nested register expressions, or compound assignments.
+This copy subset does not include destinations through aliases, nested register
+expressions, or compound assignments.
 `bra/test/qasm2qcx_runtime_alias_range_register_copy_numerical.py`
 checks source and destination overlap, repeated mappings, singleton and wide
 aliases, invalid ranges, source shadowing, and skipped paths.
@@ -11853,6 +11858,8 @@ destination order, overlap, source shadowing, and range failures.
 `bra/test/qasm2qcx_alias_range_runtime_set_destination_numerical.py` checks
 runtime destination indices, duplicates, overlap, loop-local aliases, source
 shadowing, skipped paths, and range failures.
+`bra/test/qasm2qcx_alias_range_to_range_numerical.py` checks runtime ranges on
+both sides, repeated source mappings, overlap, shadowing, and invalid ranges.
 
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
