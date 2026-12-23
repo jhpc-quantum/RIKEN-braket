@@ -435,7 +435,7 @@ class RuntimeBitAliasRangeCopyCharacterizationTests(unittest.TestCase):
 
 
 class RuntimeBitAliasRangeToRangeCharacterizationTests(unittest.TestCase):
-    def test_alias_ranges_to_runtime_ranges_are_currently_rejected(self):
+    def test_alias_ranges_to_runtime_ranges_are_supported(self):
         for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
             for destination, rhs in (('result[lo:hi]', 'a[first:last]'),
                                      ('result[hi:step:lo]', 'a[last:step:first]')):
@@ -444,8 +444,7 @@ class RuntimeBitAliasRangeToRangeCharacterizationTests(unittest.TestCase):
                                'int lo=0; int hi=1; int step=-1; int first=0; int last=1; '
                                + wrapper.format(destination + '=' + rhs + ';'))
                     with self.subTest(source=source, destination=destination, wrapper=wrapper):
-                        with self.assertRaises(qasm2qcx.QASM2QCXError):
-                            convert(program)
+                        convert(program)
 
     def test_direct_range_copies_to_runtime_ranges_are_supported(self):
         prefix = ('OPENQASM 3.0; bit[4] bits="1001"; bit[4] result; '
@@ -471,6 +470,52 @@ class RuntimeBitAliasRangeToRangeCharacterizationTests(unittest.TestCase):
                      'result[lo:hi]=~a[first:last];'):
             with self.subTest(body=body), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + body)
+
+
+class RuntimeBitAliasRangeToRangeLoweringTests(unittest.TestCase):
+    def test_destination_and_alias_width_capture_before_snapshot_and_write(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; let a=bits[{3,0,3}]; int lo=0; int hi=1; int first=0; int last=1;')
+        node = qasm2qcx.openqasm3.parse('OPENQASM 3.0; bits[lo:hi]=a[first:last];').statements[0]
+        original = c._QASM2QCXConverter__capture_bit_range_positions
+        captured = []
+        def capture(bounds, width, label, **kwargs):
+            captured.append((bounds, width, kwargs))
+            return original(bounds, width, label, **kwargs)
+        start = len(c._QASM2QCXConverter__qcx_lines)
+        with patch.object(c, '_QASM2QCXConverter__capture_bit_range_positions', side_effect=capture):
+            c.visit(node)
+        self.assertEqual(captured, [(node.lvalue.indices[0][0], 4, {'capacity': 4}),
+                                    (node.rvalue.index[0], 3, {'capacity': 4})])
+        lines = c._QASM2QCXConverter__qcx_lines[start:]
+        check = next(i for i, line in enumerate(lines) if line.startswith('ASSERT ') and ' == ' in line)
+        snapshot = next(i for i, line in enumerate(lines) if line.startswith('@QASM2QCX_RANGE_TO_RANGE_COPY_')
+                        and line.endswith('_SNAPSHOT'))
+        mapping = next(i for i, line in enumerate(lines) if ' := QASM2QCX_ALIAS_POSITIONS_' in line)
+        write = next(i for i, line in enumerate(lines) if line.startswith('@QASM2QCX_RANGE_TO_RANGE_COPY_')
+                     and line.endswith('_WRITE'))
+        self.assertLess(check, snapshot)
+        self.assertLess(snapshot, mapping)
+        self.assertLess(mapping, write)
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_mapping_failure_releases_temporaries_without_destination_writes(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; let a=bits[1:2]; bit[4] result; int lo=0; int hi=1;')
+        node = qasm2qcx.openqasm3.parse('OPENQASM 3.0; result[lo:hi]=a[lo:hi];').statements[0]
+        caller = c._QASM2QCXConverter__add_new_temporary_variable(qasm2qcx.ValueType.INT)
+        original = c._QASM2QCXConverter__add_temporary_int_array
+        def allocate(size, name):
+            result = original(size, name)
+            if name == 'ALIAS_POSITIONS':
+                raise RuntimeError('mapping failure')
+            return result
+        start = len(c._QASM2QCXConverter__qcx_lines)
+        with patch.object(c, '_QASM2QCXConverter__add_temporary_int_array', side_effect=allocate):
+            with self.assertRaisesRegex(RuntimeError, 'mapping failure'):
+                c.visit(node)
+        self.assertFalse(any(line.startswith('LET RESULT63:') for line in c._QASM2QCXConverter__qcx_lines[start:]))
+        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, {caller})
 
 
 class RuntimeBitAliasRangeToRangeValidationTests(unittest.TestCase):

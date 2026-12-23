@@ -12837,10 +12837,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __runtime_bit_alias_range_copy_info(
             self, statement: ast.ClassicalAssignment,
-            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+            iterators: set[str] | dict[str, ValueType] | None = None
+            ) -> _RuntimeBitRangeCopyInfo | _RuntimeBitRangeToRangeCopyInfo | None:
         selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
         if selection is None:
             return None
+        range_destination = self.__runtime_bit_alias_range_to_range_copy_info(statement, iterators)
+        if range_destination is not None:
+            return range_destination
         runtime_destination = self.__runtime_bit_alias_range_runtime_set_destination_info(statement, iterators)
         if runtime_destination is not None:
             return runtime_destination
@@ -15973,7 +15977,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         alias_range_copy = self.__runtime_bit_alias_range_copy_info(statement)
         if alias_range_copy is not None:
-            self.__emit_runtime_bit_range_copy(alias_range_copy)
+            if isinstance(alias_range_copy, _RuntimeBitRangeToRangeCopyInfo):
+                self.__emit_runtime_bit_range_to_range_copy(alias_range_copy)
+            else:
+                self.__emit_runtime_bit_range_copy(alias_range_copy)
             return
 
         angle_range_copy = self.__runtime_angle_range_destination_copy_info(statement)
@@ -16407,18 +16414,30 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 raise InvalidBitOperandException('Runtime range-to-range copy exceeds QCX output limit')
             original = (self.__snapshot_runtime_range_destination(
                 info, destination_positions, destination_count, label) if bitwise else None)
+            source_width = (info.source.selection.width
+                            if isinstance(info.source, _RuntimeBitAliasRangeSelection) else info.source.source_width)
             source_positions, source_count = self.__capture_bit_range_positions(
-                info.source.bounds, info.source.source_width, label + '_SOURCE', capacity=info.capacity)
+                info.source.bounds, source_width, label + '_SOURCE', capacity=info.capacity)
             self.__qcx_lines.append(f'ASSERT {source_count} == {destination_count}')
+            mapping = None
+            if isinstance(info.source, _RuntimeBitAliasRangeSelection):
+                self.__check_runtime_register_output(info.source.selection.width + 1)
+                mapping = self.__add_temporary_int_array(info.source.selection.width, 'ALIAS_POSITIONS')
+                for offset, source_index in enumerate(info.source.selection.indices):
+                    self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
             snapshot = self.__add_temporary_int_array(info.capacity, 'RANGE_COPY_SOURCE')
             index = self.__add_new_temporary_variable(ValueType.INT)
             position = self.__add_new_temporary_variable(ValueType.INT)
-            constant = (self.__constant_bit_register(info.source.source_name)
+            constant = (self.__const_bit_register_values.get(info.source.source_name)
+                        if isinstance(info.source, _RuntimeBitAliasRangeSelection)
+                        else self.__constant_bit_register(info.source.source_name)
                         if info.source.source_name in self.__const_bit_register_values else None)
             words = self.__prepare_constant_bit_lookup(constant) if constant is not None else None
             self.__qcx_lines.extend([
                 f'LET {index} := 0', f'@{label}_SNAPSHOT', f'LET {position} := {source_positions}:{index}',
             ])
+            if mapping is not None:
+                self.__qcx_lines.append(f'LET {position} := {mapping}:{position}')
             if words is None:
                 source = self.__capitalize_variable_name(info.source.source_name)
                 operand = source if info.source.source_width == 1 else f'{source}:{position}'
