@@ -12762,12 +12762,38 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # copies need no 2*source_width position capacity or distinctness test.
         return _RuntimeBitRangeCopyInfo(selection, name, destination_width, indices, runtime_destination, operator)
 
+    def __runtime_bit_alias_range_static_destination_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+        selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
+        if selection is None or not isinstance(statement.lvalue, ast.IndexedIdentifier):
+            return None
+        if statement.op.name != '=':
+            raise UnsupportedOpenQASMError('runtime bit alias range static destination requires plain assignment')
+        target = statement.lvalue
+        name = target.name.name
+        if (name in self.__static_bit_aliases and not (iterators is not None and name in iterators)
+                and not any(name in scope for scope in self.__loop_bindings)):
+            raise UnsupportedOpenQASMError('runtime bit alias range copy destination must be a named register')
+        destination_width = self.__runtime_register_assignment_destination_width(target.name, iterators)
+        if not self.__is_register_bit_selection(target):
+            raise InvalidBitOperandException('Runtime range copy requires a register selection, not a scalar bit')
+        destination = self.__static_bit_selection(
+            target, iterators, destination=True,
+            max_indices=min(self.QCX_INT_MAX, self.MAX_RUNTIME_BIT_RANGE_POSITIONS))
+        if not destination.is_register or not 1 <= len(destination.indices) <= self.QCX_INT_MAX:
+            raise InvalidBitOperandException('Runtime range copy selection width must fit QCX INT indexing')
+        return _RuntimeBitRangeCopyInfo(selection, name, destination_width, destination.indices)
+
     def __runtime_bit_alias_range_copy_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
         selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
         if selection is None:
             return None
+        static_destination = self.__runtime_bit_alias_range_static_destination_info(statement, iterators)
+        if static_destination is not None:
+            return static_destination
         if statement.op.name != '=' or not isinstance(statement.lvalue, ast.Identifier):
             raise UnsupportedOpenQASMError('runtime bit alias range copies require a whole-register assignment')
         name = statement.lvalue.name
