@@ -5491,8 +5491,8 @@ Plain `=` assignment can copy a runtime-dependent range from a named mutable or
 constant `bit[N]` register into a whole mutable `bit[k]` register or a static or
 runtime range/discrete-set selection on a named mutable bit register:
 
-Whole-register copies and mutable register initializers from runtime ranges
-through static bit aliases are also supported as described under
+Whole-register copies, static-selection copies, and mutable register initializers
+from runtime ranges through static bit aliases are also supported as described under
 [static bit-register aliases](#static-bit-register-aliases).
 
 ```qasm
@@ -11776,7 +11776,7 @@ and constant sources, range ordering, repeated mappings, live updates,
 invalid bounds, loop-local aliases, and shadowing.
 
 A plain `=` assignment can copy a runtime range through a static bit alias
-into a whole, named, mutable bit register:
+into a whole, named, mutable bit register or a static selection of one:
 
 ```qasm
 bit[4] flags = "1001";
@@ -11785,22 +11785,29 @@ int first = 0;
 int last = 1;
 bit[2] result;
 result = selected[first:last]; // result is "11".
+bit[4] output_bits;
+output_bits[0:1] = selected[first:last];
+output_bits[{3, 1}] = selected[first:last];
 ```
 
 The source alias may refer to a mutable or constant bit register. Start,
 optional step, and stop are captured once, and the inclusive progression is
 checked and normalized against the alias width before positions are mapped to
 the original register. Repeated mapped source positions are retained in
-selection order. The runtime count must equal the destination width; a zero
+selection order. The runtime count must equal the destination register or
+selection width; a zero
 step, empty selection, invalid selected position, or count mismatch fails
 before selected source bits are read or destination bits are written. A singleton range
-requires a `bit[1]` register destination.
+requires a `bit[1]` register destination or a one-element register selection.
+Static destination ranges and discrete index sets retain their specified
+order; invalid or duplicate destination positions are rejected. Scalar-bit
+destinations are outside this copy subset.
 
 The converter snapshots all selected source bits before writing, including
 when source and destination are the same register. Range operands can read
 the original destination values. The source and destination widths must fit
 QCX `INT`; alias mapping and destination storage are each limited to
-1,000,000 entries. The position table is bounded by the destination width,
+1,000,000 entries. The position table is bounded by the destination selection width,
 so a copy does not require capacity for twice the alias width. Generated QCX
 remains subject to the converter's output limit. Runtime checks execute only
 on reached paths, while skipped bodies validate names, types,
@@ -11830,11 +11837,13 @@ runtime alias ranges remain unsupported.
 mutable and constant sources, repeated positions, bounds and length failures,
 copy independence, local reentry, shadowing, and skipped paths.
 
-This copy subset does not include selected or variable-length destinations,
-nested register expressions, or compound assignments.
+This copy subset does not include runtime-dependent destination selections,
+variable-length destinations, nested register expressions, or compound assignments.
 `bra/test/qasm2qcx_runtime_alias_range_register_copy_numerical.py`
 checks source and destination overlap, repeated mappings, singleton and wide
 aliases, invalid ranges, source shadowing, and skipped paths.
+`bra/test/qasm2qcx_alias_range_static_destination_numerical.py` checks static
+destination order, overlap, source shadowing, and range failures.
 
 Aliases follow their declaration scope and can be declared in supported
 blocks and `for` and `while` loop bodies. Their selections are resolved at
@@ -11856,7 +11865,7 @@ for int i in [0:last] {
 
 Scalar-bit aliases, quantum aliases, array aliases, register concatenation,
 runtime-dependent alias declarations, and runtime alias range consumers
-other than `for bit` iteration and the whole-register copy and initializer
+other than `for bit` iteration and the register copy and initializer
 subset above are
 outside this subset.
 Other consumers must already support the corresponding static bit selection;
