@@ -468,7 +468,7 @@ class RuntimeBitAliasRangeStaticBitwiseCharacterizationTests(unittest.TestCase):
     def test_runtime_or_alias_destinations_and_nested_sources_remain_rejected(self):
         prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[1:3]; bit[4] result; '
                   'int first=0; int last=1; int i=0; ')
-        for statement in ('result[{i,1}] ^= a[first:last];', 'result[i:last] ^= a[first:last];',
+        for statement in ('result[i:last] ^= a[first:last];',
                           'a[0:1] ^= a[first:last];', 'result[0:1] ^= ~a[first:last];',
                           'result[0:1] <<= a[first:last];'):
             with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -872,6 +872,164 @@ class RuntimeBitAliasRangeToRangeValidationTests(unittest.TestCase):
             with self.subTest(statement=statement):
                 self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_range_to_range_copy_info(
                     self.assignment(statement)))
+
+
+class RuntimeBitAliasRangeRuntimeSetBitwiseCharacterizationTests(unittest.TestCase):
+    def test_alias_range_runtime_set_compounds_are_supported(self):
+        for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
+            for target in ('result[{i,j}]', 'result[{i,2}]', 'result[{i}]'):
+                for operator in ('&=', '|=', '^='):
+                    for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                        program = ('OPENQASM 3.0; ' + source + ' let a=bits[{3,0,3}]; bit[4] result; '
+                                   'int i=0; int j=1; int first=0; int last=1; '
+                                   + wrapper.format(target + ' ' + operator + ' a[first:last];'))
+                        with self.subTest(source=source, target=target, operator=operator, wrapper=wrapper):
+                            convert(program)
+
+    def test_direct_range_runtime_set_compounds_are_supported(self):
+        for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
+            for target in ('result[{i,j}]', 'result[{i,2}]', 'result[{i}]'):
+                for operator in ('&=', '|=', '^='):
+                    with self.subTest(source=source, target=target, operator=operator):
+                        convert('OPENQASM 3.0; ' + source + ' bit[4] result; '
+                                'int i=0; int j=1; int first=0; int last=1; '
+                                + target + ' ' + operator + ' bits[first:last];')
+        convert('''OPENQASM 3.0; bit[4] bits="1000"; int i=0; int j=1; int first=3; int last=2;
+            bits[{i,j}] ^= bits[first:-1:last];''')
+
+    def test_direct_range_rejects_invalid_types_and_targets(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; bit[4] result; const bit[4] C="1001"; '
+                  'int i=0; int first=0; int last=1; bool flag=true; ')
+        for target, rhs in (('result[{i,flag}]', 'bits[first:last]'), ('C[{i,1}]', 'bits[first:last]'),
+                            ('missing[{i,1}]', 'bits[first:last]'), ('result[{i,1}]', 'bits[flag:last]')):
+            with self.subTest(target=target, rhs=rhs), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + target + ' ^= ' + rhs + ';')
+
+    def test_runtime_range_alias_destinations_and_nested_sources_remain_rejected(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[1:3]; bit[4] result; '
+                  'int i=0; int first=0; int last=1; ')
+        for statement in ('result[i:last] ^= a[first:last];', 'a[{i,1}] ^= a[first:last];',
+                          'result[{i,1}] ^= ~a[first:last];', 'result[{i,1}] <<= a[first:last];'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + statement)
+
+
+class RuntimeBitAliasRangeRuntimeSetBitwiseLoweringTests(unittest.TestCase):
+    def test_capture_checks_and_both_snapshots_precede_writes(self):
+        for operator in ('&=', '|=', '^='):
+            with self.subTest(operator=operator):
+                c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+                    'bit[4] bits; let a=bits[{3,0,3}]; int i=0; int j=1; int first=0; int last=1;')
+                node = qasm2qcx.openqasm3.parse(
+                    'OPENQASM 3.0; bits[{i,j}] ' + operator + ' a[first:last];').statements[0]
+                original = c._QASM2QCXConverter__capture_array_index
+                captured = []
+                def capture(expression, width):
+                    captured.append((expression, width))
+                    return original(expression, width)
+                start = len(c._QASM2QCXConverter__qcx_lines)
+                with patch.object(c, '_QASM2QCXConverter__capture_array_index', side_effect=capture):
+                    c.visit(node)
+                self.assertEqual(captured, [(node.lvalue.indices[0].values[0], 4),
+                                            (node.lvalue.indices[0].values[1], 4)])
+                lines = c._QASM2QCXConverter__qcx_lines[start:]
+                distinct = next(i for i, line in enumerate(lines)
+                                if line.startswith('ASSERT ') and ' \\= ' in line)
+                original_reads = [i for i, line in enumerate(lines)
+                                  if line.startswith('LET QASM2QCX_RANGE_BITWISE_ORIGINAL_') and ' := BITS15:' in line]
+                count_check = next(i for i, line in enumerate(lines)
+                                   if line.startswith('ASSERT ') and line.endswith(' == 2'))
+                snapshot = next(i for i, line in enumerate(lines)
+                                if line.startswith('@QASM2QCX_RANGE_COPY_') and line.endswith('_SNAPSHOT'))
+                mapping = next(i for i, line in enumerate(lines) if ' := QASM2QCX_ALIAS_POSITIONS_' in line)
+                writes = [i for i, line in enumerate(lines) if line.startswith('LET BITS15:')
+                          and ' := QASM2QCX_RANGE_BITWISE_ORIGINAL_' in line]
+                self.assertEqual((len(original_reads), len(writes)), (2, 2))
+                self.assertLess(distinct, min(original_reads))
+                self.assertLess(max(original_reads), count_check)
+                self.assertLess(count_check, snapshot)
+                self.assertLess(snapshot, mapping)
+                self.assertLess(mapping, min(writes))
+                self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_skipped_paths_validate_names_types_and_targets(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[1:2]; bit[4] result; '
+                  'int i=0; int first=0; int last=1; bool flag=true; ')
+        for body in ('result[{i,flag}] ^= a[first:last];', 'missing[{i,1}] |= a[first:last];',
+                     'result[{i,later}] &= a[first:last];', 'result[{i,1}] ^= a[first:missing];'):
+            for wrapper in ('if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    convert(prefix + wrapper.format(body))
+
+
+class RuntimeBitAliasRangeRuntimeSetBitwiseValidationTests(unittest.TestCase):
+    @staticmethod
+    def assignment(source):
+        return qasm2qcx.openqasm3.parse('OPENQASM 3.0; ' + source).statements[0]
+
+    def test_metadata_preserves_operator_indices_and_mapping_without_emission(self):
+        for declaration in ('bit[4] bits;', 'const bit[4] bits="1001";'):
+            c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+                declaration + ' let a=bits[{3,0,3}]; bit[4] result; '
+                'int i=0; uint j=1; uint first=0; int step=-1; int last=1;')
+            for target, types in (('result[{i,j}]', (qasm2qcx.ValueType.INT, qasm2qcx.ValueType.UINT)),
+                                  ('result[{i,2}]', (qasm2qcx.ValueType.INT, qasm2qcx.ValueType.INT)),
+                                  ('result[{i}]', (qasm2qcx.ValueType.INT,))):
+                for operator in ('&=', '|=', '^='):
+                    with self.subTest(declaration=declaration, target=target, operator=operator):
+                        node = self.assignment(target + ' ' + operator + ' a[first:step:last];')
+                        lines = c._QASM2QCXConverter__qcx_lines.copy()
+                        used = c._QASM2QCXConverter__used_temporary_variables.copy()
+                        fields = ('expression_kind', 'value', 'value_type', 'value_kind', 'evaluate_constant')
+                        before = [getattr(c, '_QASM2QCXConverter__' + field) for field in fields]
+                        info = c._QASM2QCXConverter__runtime_bit_alias_range_runtime_set_destination_info(
+                            node, allow_compounds=True)
+                        self.assertEqual((info.destination_name, info.destination_width, info.width,
+                                          info.operator, info.binary_operator),
+                                         ('result', 4, len(types), operator, operator[0]))
+                        self.assertEqual(info.runtime_destination.index_types, types)
+                        self.assertEqual(info.runtime_destination.indices, tuple(node.lvalue.indices[0].values))
+                        self.assertEqual(info.selection.selection.indices, (3, 0, 3))
+                        self.assertIs(info.selection.bounds, node.rvalue.index[0])
+                        self.assertEqual(c._QASM2QCXConverter__qcx_lines, lines)
+                        self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, used)
+                        self.assertEqual([getattr(c, '_QASM2QCXConverter__' + field) for field in fields], before)
+
+    def test_invalid_targets_operators_and_bounds_are_rejected(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; const bit[4] C="1001"; let a=bits[1:2]; bit[4] result; '
+            'int i=0; int first=0; int last=1; bool flag=true; float real=1.0;')
+        for statement in ('C[{i,1}] ^= a[first:last];', 'missing[{i,1}] ^= a[first:last];',
+                          'a[{i,1}] ^= a[first:last];', 'result[{i,flag}] ^= a[first:last];',
+                          'result[{i,real}] ^= a[first:last];', 'result[{i,missing}] ^= a[first:last];',
+                          'result[{i,1}] <<= a[first:last];', 'result[{i,1}] ^= a[flag:last];',
+                          'result[{i,1}] ^= a[first:missing];'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                c._QASM2QCXConverter__runtime_bit_alias_range_runtime_set_destination_info(
+                    self.assignment(statement), allow_compounds=True)
+
+    def test_capacity_and_runtime_domains(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; let a=bits[1:2]; bit[4] result; '
+            'int i=0; int first=0; int last=1; int zero=0;')
+        node = self.assignment('result[{i,1}] ^= a[first:1/zero:last];')
+        self.assertEqual(c._QASM2QCXConverter__runtime_bit_alias_range_runtime_set_destination_info(
+            node, allow_compounds=True).width, 2)
+        with patch.object(c, 'MAX_RUNTIME_BIT_RANGE_POSITIONS', 1):
+            with self.assertRaises(qasm2qcx.QASM2QCXError):
+                c._QASM2QCXConverter__runtime_bit_alias_range_runtime_set_destination_info(node, allow_compounds=True)
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            c._QASM2QCXConverter__runtime_bit_alias_range_runtime_set_destination_info(node)
+
+    def test_other_forms_are_not_claimed(self):
+        c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+            'bit[4] bits; let a=bits[1:2]; bit[4] result; int i=0; int first=0; int last=1;')
+        for statement in ('result[0:1] ^= a[first:last];', 'result[first:last] ^= a[first:last];',
+                          'result ^= a[first:last];', 'result[{i,1}] ^= bits[first:last];',
+                          'result[{i,1}] ^= ~a[first:last];'):
+            with self.subTest(statement=statement):
+                self.assertIsNone(c._QASM2QCXConverter__runtime_bit_alias_range_runtime_set_destination_info(
+                    self.assignment(statement), allow_compounds=True))
 
 
 class RuntimeBitAliasRangeRuntimeSetDestinationCharacterizationTests(unittest.TestCase):
