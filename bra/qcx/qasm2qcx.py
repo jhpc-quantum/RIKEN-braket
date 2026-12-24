@@ -12702,10 +12702,36 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             outer_complemented=outer_complemented, rotations=tuple(rotations),
             rotation_complemented=total_complemented)
 
+    def __runtime_bit_range_static_alias_destination_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+        target = statement.lvalue
+        if not isinstance(target, ast.IndexedIdentifier):
+            return None
+        name = target.name.name
+        if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
+                or any(name in scope for scope in self.__loop_bindings)):
+            return None
+        source = self.__runtime_bit_range_source(statement.rvalue, iterators)
+        if source is None:
+            return None
+        if statement.op.name != '=':
+            raise UnsupportedOpenQASMError('runtime range copy to static bit alias requires plain assignment')
+        destination = self.__static_bit_selection(
+            target, iterators, destination=True,
+            max_indices=min(self.QCX_INT_MAX, self.MAX_RUNTIME_BIT_RANGE_POSITIONS))
+        if not destination.is_register:
+            raise InvalidBitOperandException('Runtime range copy requires a register selection, not a scalar bit')
+        destination_width = self.__runtime_bit_alias_source_width(destination)
+        return _RuntimeBitRangeCopyInfo(source, destination.source_name, destination_width, destination.indices)
+
     def __runtime_bit_range_copy_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None
             ) -> _RuntimeBitRangeCopyInfo | _RuntimeBitRangeToRangeCopyInfo | None:
+        alias_destination = self.__runtime_bit_range_static_alias_destination_info(statement, iterators)
+        if alias_destination is not None:
+            return alias_destination
         selection = self.__runtime_bit_range_source(statement.rvalue, iterators)
         if selection is None:
             return None
