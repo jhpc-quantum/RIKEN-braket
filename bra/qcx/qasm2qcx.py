@@ -12702,6 +12702,30 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             outer_complemented=outer_complemented, rotations=tuple(rotations),
             rotation_complemented=total_complemented)
 
+    def __runtime_bit_range_alias_set_destination_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+        target = statement.lvalue
+        if (not isinstance(target, ast.IndexedIdentifier) or len(target.indices) != 1
+                or not isinstance(target.indices[0], ast.DiscreteSet)):
+            return None
+        name = target.name.name
+        if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
+                or any(name in scope for scope in self.__loop_bindings)):
+            return None
+        source = self.__runtime_bit_range_source(statement.rvalue, iterators)
+        if source is None:
+            return None
+        if statement.op.name != '=':
+            raise UnsupportedOpenQASMError('runtime range copy to bit alias set requires plain assignment')
+        destination = self.__runtime_bit_alias_set_destination_info(target, iterators)
+        if destination is None:
+            return None
+        if not 1 <= destination.width <= min(self.QCX_INT_MAX, self.MAX_RUNTIME_BIT_RANGE_POSITIONS):
+            raise InvalidBitOperandException('Runtime range copy selection exceeds storage limit')
+        return _RuntimeBitRangeCopyInfo(source, destination.source_name, destination.source_width,
+                                        runtime_destination=destination)
+
     def __runtime_bit_range_static_alias_destination_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
