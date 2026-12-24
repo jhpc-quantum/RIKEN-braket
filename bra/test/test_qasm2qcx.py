@@ -468,7 +468,7 @@ class RuntimeBitAliasRangeStaticBitwiseCharacterizationTests(unittest.TestCase):
     def test_runtime_or_alias_destinations_and_nested_sources_remain_rejected(self):
         prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[1:3]; bit[4] result; '
                   'int first=0; int last=1; int i=0; ')
-        for statement in ('result[{i,1}] ^= a[first:last];', 'result[i:last] ^= a[first:last];',
+        for statement in ('result[i:last] ^= a[first:last];',
                           'a[0:1] ^= a[first:last];', 'result[0:1] ^= ~a[first:last];',
                           'result[0:1] <<= a[first:last];'):
             with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
@@ -875,7 +875,7 @@ class RuntimeBitAliasRangeToRangeValidationTests(unittest.TestCase):
 
 
 class RuntimeBitAliasRangeRuntimeSetBitwiseCharacterizationTests(unittest.TestCase):
-    def test_alias_range_runtime_set_compounds_are_currently_rejected(self):
+    def test_alias_range_runtime_set_compounds_are_supported(self):
         for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
             for target in ('result[{i,j}]', 'result[{i,2}]', 'result[{i}]'):
                 for operator in ('&=', '|=', '^='):
@@ -884,8 +884,7 @@ class RuntimeBitAliasRangeRuntimeSetBitwiseCharacterizationTests(unittest.TestCa
                                    'int i=0; int j=1; int first=0; int last=1; '
                                    + wrapper.format(target + ' ' + operator + ' a[first:last];'))
                         with self.subTest(source=source, target=target, operator=operator, wrapper=wrapper):
-                            with self.assertRaises(qasm2qcx.QASM2QCXError):
-                                convert(program)
+                            convert(program)
 
     def test_direct_range_runtime_set_compounds_are_supported(self):
         for source in ('bit[4] bits="1001";', 'const bit[4] bits="1001";'):
@@ -913,6 +912,54 @@ class RuntimeBitAliasRangeRuntimeSetBitwiseCharacterizationTests(unittest.TestCa
                           'result[{i,1}] ^= ~a[first:last];', 'result[{i,1}] <<= a[first:last];'):
             with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
                 convert(prefix + statement)
+
+
+class RuntimeBitAliasRangeRuntimeSetBitwiseLoweringTests(unittest.TestCase):
+    def test_capture_checks_and_both_snapshots_precede_writes(self):
+        for operator in ('&=', '|=', '^='):
+            with self.subTest(operator=operator):
+                c = RuntimeBitAliasSetDestinationFoundationTests.converter(
+                    'bit[4] bits; let a=bits[{3,0,3}]; int i=0; int j=1; int first=0; int last=1;')
+                node = qasm2qcx.openqasm3.parse(
+                    'OPENQASM 3.0; bits[{i,j}] ' + operator + ' a[first:last];').statements[0]
+                original = c._QASM2QCXConverter__capture_array_index
+                captured = []
+                def capture(expression, width):
+                    captured.append((expression, width))
+                    return original(expression, width)
+                start = len(c._QASM2QCXConverter__qcx_lines)
+                with patch.object(c, '_QASM2QCXConverter__capture_array_index', side_effect=capture):
+                    c.visit(node)
+                self.assertEqual(captured, [(node.lvalue.indices[0].values[0], 4),
+                                            (node.lvalue.indices[0].values[1], 4)])
+                lines = c._QASM2QCXConverter__qcx_lines[start:]
+                distinct = next(i for i, line in enumerate(lines)
+                                if line.startswith('ASSERT ') and ' \\= ' in line)
+                original_reads = [i for i, line in enumerate(lines)
+                                  if line.startswith('LET QASM2QCX_RANGE_BITWISE_ORIGINAL_') and ' := BITS15:' in line]
+                count_check = next(i for i, line in enumerate(lines)
+                                   if line.startswith('ASSERT ') and line.endswith(' == 2'))
+                snapshot = next(i for i, line in enumerate(lines)
+                                if line.startswith('@QASM2QCX_RANGE_COPY_') and line.endswith('_SNAPSHOT'))
+                mapping = next(i for i, line in enumerate(lines) if ' := QASM2QCX_ALIAS_POSITIONS_' in line)
+                writes = [i for i, line in enumerate(lines) if line.startswith('LET BITS15:')
+                          and ' := QASM2QCX_RANGE_BITWISE_ORIGINAL_' in line]
+                self.assertEqual((len(original_reads), len(writes)), (2, 2))
+                self.assertLess(distinct, min(original_reads))
+                self.assertLess(max(original_reads), count_check)
+                self.assertLess(count_check, snapshot)
+                self.assertLess(snapshot, mapping)
+                self.assertLess(mapping, min(writes))
+                self.assertEqual(c._QASM2QCXConverter__used_temporary_variables, set())
+
+    def test_skipped_paths_validate_names_types_and_targets(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[1:2]; bit[4] result; '
+                  'int i=0; int first=0; int last=1; bool flag=true; ')
+        for body in ('result[{i,flag}] ^= a[first:last];', 'missing[{i,1}] |= a[first:last];',
+                     'result[{i,later}] &= a[first:last];', 'result[{i,1}] ^= a[first:missing];'):
+            for wrapper in ('if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                with self.subTest(body=body, wrapper=wrapper), self.assertRaises(qasm2qcx.QASM2QCXError):
+                    convert(prefix + wrapper.format(body))
 
 
 class RuntimeBitAliasRangeRuntimeSetBitwiseValidationTests(unittest.TestCase):

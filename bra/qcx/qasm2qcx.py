@@ -12870,6 +12870,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if compound is not None:
             return compound
         if statement.op.name in ('&=', '|=', '^=') and isinstance(statement.lvalue, ast.IndexedIdentifier):
+            runtime_set = self.__runtime_bit_alias_range_runtime_set_destination_info(
+                statement, iterators, allow_compounds=True)
+            if runtime_set is not None:
+                return runtime_set
             return self.__runtime_bit_alias_range_static_destination_info(
                 statement, iterators, allow_compounds=True)
         range_destination = self.__runtime_bit_alias_range_to_range_copy_info(statement, iterators)
