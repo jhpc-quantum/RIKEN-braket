@@ -12834,11 +12834,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __runtime_bit_alias_range_static_destination_info(
             self, statement: ast.ClassicalAssignment,
-            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeCopyInfo | None:
+            iterators: set[str] | dict[str, ValueType] | None = None, *,
+            allow_compounds: bool = False) -> _RuntimeBitRangeCopyInfo | None:
         selection = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
         if selection is None or not isinstance(statement.lvalue, ast.IndexedIdentifier):
             return None
-        if statement.op.name != '=':
+        if statement.op.name != '=' and not (allow_compounds and statement.op.name in ('&=', '|=', '^=')):
             raise UnsupportedOpenQASMError('runtime bit alias range static destination requires plain assignment')
         target = statement.lvalue
         name = target.name.name
@@ -12853,7 +12854,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             max_indices=min(self.QCX_INT_MAX, self.MAX_RUNTIME_BIT_RANGE_POSITIONS))
         if not destination.is_register or not 1 <= len(destination.indices) <= self.QCX_INT_MAX:
             raise InvalidBitOperandException('Runtime range copy selection width must fit QCX INT indexing')
-        return _RuntimeBitRangeCopyInfo(selection, name, destination_width, destination.indices)
+        return _RuntimeBitRangeCopyInfo(selection, name, destination_width, destination.indices,
+                                        operator=statement.op.name)
 
     def __runtime_bit_alias_range_copy_info(
             self, statement: ast.ClassicalAssignment,
@@ -12865,6 +12867,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         compound = self.__runtime_bit_alias_range_register_compound_info(statement, iterators)
         if compound is not None:
             return compound
+        if statement.op.name in ('&=', '|=', '^=') and isinstance(statement.lvalue, ast.IndexedIdentifier):
+            return self.__runtime_bit_alias_range_static_destination_info(
+                statement, iterators, allow_compounds=True)
         range_destination = self.__runtime_bit_alias_range_to_range_copy_info(statement, iterators)
         if range_destination is not None:
             return range_destination
