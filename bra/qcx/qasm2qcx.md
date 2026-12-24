@@ -11719,6 +11719,30 @@ still validate names, types, widths, and source selections. Destination check
 ordering, duplicate rejection, and delayed writes are converter policies; no
 rollback is promised for backend failures after measurement begins.
 
+A runtime-dependent range through a mutable bit-register alias can be the
+destination of a plain assignment from a known-width bit-register expression:
+
+```qasm
+bit[4] flags = "0000";
+let selected = flags[{3, 0, 1}];
+bit[2] source = "10";
+int first = 0;
+int last = 1;
+selected[first:last] = source; // flags is "0001".
+```
+
+The range bounds and step are captured once and checked against the alias
+width. The selected positions are mapped to the original register in order;
+the selection must have the source width, and mapped destinations must be
+distinct. Source bits are snapshotted before any write, including for
+overlapping storage. Negative indices, reverse and nonunit steps, nested and
+loop-local aliases, and shadowed source names follow the existing alias and
+range rules. Aliases of constant registers are read-only. Runtime checks are
+performed only on reached paths. Compound assignments and variable-length
+runtime-range sources for these destinations remain unsupported.
+`bra/test/qasm2qcx_runtime_alias_range_destination_numerical.py` exercises
+these assignments with bra.
+
 Plain assignment to a static range, static discrete-set selection, or
 runtime-dependent discrete index set through a mutable bit-register alias can
 copy a runtime range from a named mutable or constant bit register:
@@ -11754,7 +11778,7 @@ runtime destination indices, mapped duplicates, overlap, shadowing, loops,
 and invalid ranges.
 
 Other variable-length runtime-range RHS expressions for alias assignments,
-including runtime-range alias destinations, alias-range sources, and
+including RHS copies to runtime-range alias destinations, alias-range sources, and
 compound assignments, remain unsupported. Alias declarations still require a
 compile-time-known selection.
 `bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these

@@ -7987,7 +7987,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     runtime_alias = self.__runtime_bit_alias_destination_info(child.lvalue, iterators)
                     runtime_alias_set = self.__runtime_bit_alias_set_assignment_info(child, iterators)
                     runtime_alias_range_copy = self.__runtime_bit_range_alias_set_destination_info(child, iterators)
-                    if runtime_alias is None and runtime_alias_set is None and runtime_alias_range_copy is None:
+                    runtime_alias_range = self.__runtime_bit_alias_range_assignment_info(child, iterators)
+                    if (runtime_alias is None and runtime_alias_set is None
+                            and runtime_alias_range_copy is None and runtime_alias_range is None):
                         alias_target = self.__static_bit_selection(child.lvalue, iterators, destination=True)
                         if len(set(alias_target.indices)) != len(alias_target.indices):
                             raise InvalidBitOperandException('A bit selection destination must not repeat an index')
@@ -8217,6 +8219,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __validate_register_operator_assignment(
             self, statement: ast.ClassicalAssignment,
             iterators: dict[str, ValueType] | None = None) -> bool:
+        if self.__runtime_bit_alias_range_assignment_info(statement, iterators) is not None:
+            return True
         if self.__runtime_bit_alias_range_copy_info(statement, iterators) is not None:
             return True
         if self.__runtime_bit_alias_set_assignment_info(statement, iterators) is not None:
@@ -8355,6 +8359,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             # skipped body. Sized angle bit selections were handled above.
             self.__loop_index_info(node, iterators)
         if isinstance(node, ast.ClassicalAssignment):
+            if self.__runtime_bit_alias_range_assignment_info(node, iterators) is not None:
+                return
             if self.__runtime_bit_alias_range_copy_info(node, iterators) is not None:
                 return
             if self.__runtime_bit_alias_set_assignment_info(node, iterators) is not None:
@@ -13005,6 +13011,24 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             raise InvalidBitOperandException('Runtime range destination width must fit QCX INT indexing')
         return _RuntimeBitRangeSelection(name, size, bounds, start_type, step_type, stop_type)
 
+    def __runtime_bit_alias_range_assignment_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeAssignmentInfo | None:
+        target = statement.lvalue
+        if not isinstance(target, ast.IndexedIdentifier) or len(target.indices) != 1:
+            return None
+        selection = self.__runtime_bit_alias_range_info(ast.IndexExpression(target.name, target.indices[0]), iterators)
+        if selection is None:
+            return None
+        if selection.source_name in self.__const_bit_register_values:
+            raise InvalidBitOperandException('A constant bit register is read-only')
+        if statement.op.name != '=':
+            raise UnsupportedOpenQASMError('runtime bit alias range destination requires plain assignment')
+        width = self.__bit_register_expression_width(statement.rvalue, iterators)
+        if width is None or not 1 <= width <= self.QCX_INT_MAX:
+            raise InvalidBitOperandException('A runtime range assignment requires a known-width bit register RHS')
+        return _RuntimeBitRangeAssignmentInfo(selection, width, '=')
+
     def __runtime_bit_range_assignment_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None
@@ -16165,6 +16189,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                                            ValueType.INT, value, value_type, value_kind)
                 return
 
+        alias_range = self.__runtime_bit_alias_range_assignment_info(statement)
+        if alias_range is not None:
+            self.__emit_runtime_bit_range_assignment(alias_range, statement.rvalue)
+            return
         alias_set = self.__runtime_bit_alias_set_assignment_info(statement)
         if alias_set is not None:
             operator = None if statement.op.name == '=' else statement.op.name[:-1]
@@ -16727,14 +16755,24 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__expression_kind = ExpressionKind.ARITHMETIC
             # A successful assignment has exactly the known RHS width. Bound
             # the table by that width; excess entries fail before any RHS read.
+            range_width = (selection.selection.width if isinstance(selection, _RuntimeBitAliasRangeSelection)
+                           else selection.source_width)
             positions, count = self.__capture_bit_range_positions(
-                selection.bounds, selection.source_width, label, capacity=width)
+                selection.bounds, range_width, label, capacity=width)
             self.__qcx_lines.append(f'ASSERT {count} == {width}')
+            mapping = None
+            if isinstance(selection, _RuntimeBitAliasRangeSelection):
+                self.__check_runtime_register_output(selection.selection.width + 1)
+                mapping = self.__add_temporary_int_array(selection.selection.width, 'ALIAS_POSITIONS')
+                for offset, source_index in enumerate(selection.selection.indices):
+                    self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
             indices = []
             for position in range(width):
                 index = self.__add_new_temporary_variable(ValueType.INT)
                 indices.append(index)
                 self.__qcx_lines.append(f'LET {index} := {positions}:{position}')
+                if mapping is not None:
+                    self.__qcx_lines.append(f'LET {index} := {mapping}:{index}')
             if len(self.__qcx_lines) + comparisons + width > self.MAX_LOOP_OUTPUT_LINES:
                 raise InvalidBitOperandException('Runtime range assignment exceeds QCX output limit')
             self.__check_distinct_bit_indices(tuple(indices))
