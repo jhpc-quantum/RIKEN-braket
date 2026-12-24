@@ -7986,7 +7986,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 if alias_name in self.__static_bit_aliases and alias_name not in iterators:
                     runtime_alias = self.__runtime_bit_alias_destination_info(child.lvalue, iterators)
                     runtime_alias_set = self.__runtime_bit_alias_set_assignment_info(child, iterators)
-                    if runtime_alias is None and runtime_alias_set is None:
+                    runtime_alias_range_copy = self.__runtime_bit_range_alias_set_destination_info(child, iterators)
+                    if runtime_alias is None and runtime_alias_set is None and runtime_alias_range_copy is None:
                         alias_target = self.__static_bit_selection(child.lvalue, iterators, destination=True)
                         if len(set(alias_target.indices)) != len(alias_target.indices):
                             raise InvalidBitOperandException('A bit selection destination must not repeat an index')
@@ -12753,6 +12754,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None
             ) -> _RuntimeBitRangeCopyInfo | _RuntimeBitRangeToRangeCopyInfo | None:
+        alias_set_destination = self.__runtime_bit_range_alias_set_destination_info(statement, iterators)
+        if alias_set_destination is not None:
+            return alias_set_destination
         alias_destination = self.__runtime_bit_range_static_alias_destination_info(statement, iterators)
         if alias_destination is not None:
             return alias_destination
@@ -13057,6 +13061,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __runtime_bit_alias_set_assignment_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitAliasSetSelection | None:
+        if self.__runtime_bit_range_alias_set_destination_info(statement, iterators) is not None:
+            return None  # The range-copy path validates and lowers this RHS.
         selection = self.__runtime_bit_alias_set_destination_info(statement.lvalue, iterators)
         if selection is None:
             return None
@@ -16615,6 +16621,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__value_kind, self.__evaluate_constant)
         previous_used = self.__used_temporary_variables.copy()
         previous_temporaries = self.__declared_temporary_variables.copy()
+        captured_destinations = contextlib.ExitStack()
         label = f'QASM2QCX_RANGE_COPY_{self.__array_index}'
         self.__array_index += 1
         try:
@@ -16623,11 +16630,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if runtime_destination is not None:
                 # Reserve all captured addresses throughout source evaluation.
                 # Check destination failures before evaluating source bounds.
-                destinations = tuple(self.__capture_array_index(expression, info.destination_width)
-                                     for expression in runtime_destination.indices)
+                if isinstance(runtime_destination, _RuntimeBitAliasSetSelection):
+                    destinations = captured_destinations.enter_context(
+                        self.__captured_runtime_bit_alias_set_destination_positions(runtime_destination))
+                else:
+                    destinations = tuple(self.__capture_array_index(expression, info.destination_width)
+                                         for expression in runtime_destination.indices)
                 if len(self.__qcx_lines) + comparisons + original_lines + write_lines > self.MAX_LOOP_OUTPUT_LINES:
                     raise InvalidBitOperandException('Runtime range copy exceeds QCX output limit')
-                self.__check_distinct_bit_indices(destinations)
+                if not isinstance(runtime_destination, _RuntimeBitAliasSetSelection):
+                    self.__check_distinct_bit_indices(destinations)
             # Resolve and validate destination addresses before reading their
             # original values. Keep those values reserved throughout the RHS.
             original = (self.__snapshot_bit_range_destination(info, label, destinations) if bitwise else None)
@@ -16694,6 +16706,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__qcx_lines.append(f'LET {operand} := {snapshot}:{offset}')
             self.__hoist_temporary_declarations(previous_temporaries)
         finally:
+            captured_destinations.close()
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
             for temporary in self.__used_temporary_variables - previous_used:
