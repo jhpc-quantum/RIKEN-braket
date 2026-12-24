@@ -11719,9 +11719,9 @@ still validate names, types, widths, and source selections. Destination check
 ordering, duplicate rejection, and delayed writes are converter policies; no
 rollback is promised for backend failures after measurement begins.
 
-Plain assignment to a static range or discrete-set selection through a mutable
-bit-register alias can copy a runtime range from a named mutable or constant
-bit register:
+Plain assignment to a static range, static discrete-set selection, or
+runtime-dependent discrete index set through a mutable bit-register alias can
+copy a runtime range from a named mutable or constant bit register:
 
 ```qasm
 bit[4] flags = "1001";
@@ -11730,12 +11730,17 @@ bit[4] source = "1010";
 int first = 0;
 int last = 1;
 selected[0:1] = source[first:last]; // flags is "0001".
+int i = 0;
+int j = 2;
+selected[{i, j}] = source[first:last]; // flags is "0011".
 ```
 
 The destination selection is resolved through the alias to original register
 positions in selection order. Invalid or duplicate mapped destination positions
 are rejected, including when distinct alias positions refer to the same bit.
-The source bounds are captured once and checked on reached paths; the runtime
+For runtime index sets, destination indices are captured once, normalized
+against the alias width, and mapped and checked for duplicates before the
+source bounds are evaluated. The source bounds are captured once and checked on reached paths; the runtime
 count must equal the destination selection width. Source bits are snapshotted
 before any destination write, including for overlapping storage. Nested and
 loop-local aliases and source-name shadowing retain their bindings. Skipped
@@ -11744,9 +11749,12 @@ bounds. Storage and generated output remain subject to the existing limits.
 `bra/test/qasm2qcx_runtime_range_static_alias_destination_numerical.py` checks
 mutable and constant sources, mapped order, overlap, nested aliases, scope,
 invalid ranges, loops, and skipped paths.
+`bra/test/qasm2qcx_runtime_range_alias_set_destination_numerical.py` checks
+runtime destination indices, mapped duplicates, overlap, shadowing, loops,
+and invalid ranges.
 
 Other variable-length runtime-range RHS expressions for alias assignments,
-including runtime-dependent alias destinations, alias-range sources, and
+including runtime-range alias destinations, alias-range sources, and
 compound assignments, remain unsupported. Alias declarations still require a
 compile-time-known selection.
 `bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these
