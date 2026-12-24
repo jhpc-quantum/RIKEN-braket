@@ -12784,7 +12784,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __runtime_bit_alias_range_to_range_copy_info(
             self, statement: ast.ClassicalAssignment,
-            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeToRangeCopyInfo | None:
+            iterators: set[str] | dict[str, ValueType] | None = None, *,
+            allow_compounds: bool = False) -> _RuntimeBitRangeToRangeCopyInfo | None:
         target = statement.lvalue
         if (not isinstance(target, ast.IndexedIdentifier) or len(target.indices) != 1
                 or not isinstance(target.indices[0], list) or len(target.indices[0]) != 1
@@ -12793,7 +12794,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         source = self.__runtime_bit_alias_range_info(statement.rvalue, iterators)
         if source is None:
             return None
-        if statement.op.name != '=':
+        if statement.op.name != '=' and not (allow_compounds and statement.op.name in ('&=', '|=', '^=')):
             raise UnsupportedOpenQASMError('runtime bit alias range destination requires plain assignment')
         name = target.name.name
         if (name in self.__static_bit_aliases and not (iterators is not None and name in iterators)
@@ -12806,7 +12807,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         capacity = min(destination.source_width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS)
         if not 1 <= capacity <= self.QCX_INT_MAX:
             raise InvalidBitOperandException('Runtime range copy capacity must fit QCX INT indexing')
-        return _RuntimeBitRangeToRangeCopyInfo(destination, source, capacity)
+        return _RuntimeBitRangeToRangeCopyInfo(destination, source, capacity, statement.op.name)
 
     def __runtime_bit_alias_range_runtime_set_destination_info(
             self, statement: ast.ClassicalAssignment,
