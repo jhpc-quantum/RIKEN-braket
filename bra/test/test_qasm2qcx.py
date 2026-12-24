@@ -388,6 +388,43 @@ class RuntimeBitAliasRangeInitializerValidationTests(unittest.TestCase):
                 node.type, node.identifier.name, node.init_expression))
 
 
+class RuntimeRangeAliasSetDestinationCharacterizationTests(unittest.TestCase):
+    def test_runtime_range_to_runtime_alias_set_is_currently_rejected(self):
+        for source in ('bit[4] src="1010";', 'const bit[4] src="1010";'):
+            for target in ('a[{i,j}]', 'a[{i,1}]', 'a[{i}]'):
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    program = ('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0,1}]; ' + source
+                               + ' int i=0; int j=1; int first=0; int last=1; '
+                               + wrapper.format(target + '=src[first:last];'))
+                    with self.subTest(source=source, target=target, wrapper=wrapper):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert(program)
+
+    def test_fixed_width_alias_and_named_runtime_destinations_are_supported(self):
+        for source in ('bit[4] src="1010";', 'const bit[4] src="1010";'):
+            prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0,1}]; ' + source
+                      + ' int i=0; int j=1; int first=0; int last=1; ')
+            for statement in ('a[{i,j}]="10";', 'bits[{i,j}]=src[first:last];',
+                              'a[0:1]=src[first:last];'):
+                with self.subTest(source=source, statement=statement):
+                    convert(prefix + statement)
+
+    def test_invalid_alias_destination_types_are_rejected(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[1:2]; const bit[4] C="1010"; '
+                  'let ro=C[1:2]; int i=0; bool flag=true; ')
+        for statement in ('a[{i,flag}]="10";', 'ro[{i,1}]="10";', 'missing[{i,1}]="10";'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + statement)
+
+    def test_out_of_scope_forms_remain_rejected(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0,1}]; bit[4] src; '
+                  'int i=0; int j=1; int first=0; int last=1; ')
+        for statement in ('a[i:j]=src[first:last];', 'a[{i,j}]=a[first:last];',
+                          'a[{i,j}]^=src[first:last];', 'a[{i,j}]=~src[first:last];'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + statement)
+
+
 class RuntimeRangeStaticAliasDestinationCharacterizationTests(unittest.TestCase):
     def test_runtime_range_to_static_alias_selection_is_supported(self):
         for source in ('bit[4] src="1010";', 'const bit[4] src="1010";'):
