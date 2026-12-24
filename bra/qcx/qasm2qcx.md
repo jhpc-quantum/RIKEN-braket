@@ -11719,8 +11719,36 @@ still validate names, types, widths, and source selections. Destination check
 ordering, duplicate rejection, and delayed writes are converter policies; no
 rollback is promised for backend failures after measurement begins.
 
-Variable-length runtime-range RHS expressions for alias assignments remain
-unsupported. Alias declarations still require a compile-time-known selection.
+Plain assignment to a static range or discrete-set selection through a mutable
+bit-register alias can copy a runtime range from a named mutable or constant
+bit register:
+
+```qasm
+bit[4] flags = "1001";
+let selected = flags[{3, 0, 1}];
+bit[4] source = "1010";
+int first = 0;
+int last = 1;
+selected[0:1] = source[first:last]; // flags is "0001".
+```
+
+The destination selection is resolved through the alias to original register
+positions in selection order. Invalid or duplicate mapped destination positions
+are rejected, including when distinct alias positions refer to the same bit.
+The source bounds are captured once and checked on reached paths; the runtime
+count must equal the destination selection width. Source bits are snapshotted
+before any destination write, including for overlapping storage. Nested and
+loop-local aliases and source-name shadowing retain their bindings. Skipped
+paths validate names, types, and static selections without evaluating runtime
+bounds. Storage and generated output remain subject to the existing limits.
+`bra/test/qasm2qcx_runtime_range_static_alias_destination_numerical.py` checks
+mutable and constant sources, mapped order, overlap, nested aliases, scope,
+invalid ranges, loops, and skipped paths.
+
+Other variable-length runtime-range RHS expressions for alias assignments,
+including runtime-dependent alias destinations, alias-range sources, and
+compound assignments, remain unsupported. Alias declarations still require a
+compile-time-known selection.
 `bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these
 reads with bra, including bounds, source shadowing, overlapping assignments,
 and source changes during iteration. The companion
