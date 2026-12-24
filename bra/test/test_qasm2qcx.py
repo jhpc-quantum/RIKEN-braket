@@ -388,6 +388,41 @@ class RuntimeBitAliasRangeInitializerValidationTests(unittest.TestCase):
                 node.type, node.identifier.name, node.init_expression))
 
 
+class RuntimeRangeStaticAliasDestinationCharacterizationTests(unittest.TestCase):
+    def test_runtime_range_to_static_alias_selection_is_currently_rejected(self):
+        for source in ('bit[4] src="1010";', 'const bit[4] src="1010";'):
+            for target in ('a[0:1]', 'a[{2,0}]', 'a[2:-1:1]'):
+                for wrapper in ('{}', 'if(false) {{ {} }}', 'for int k in [1:0] {{ {} }}'):
+                    program = ('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0,1}]; ' + source
+                               + ' int first=0; int last=1; ' + wrapper.format(target + '=src[first:last];'))
+                    with self.subTest(source=source, target=target, wrapper=wrapper):
+                        with self.assertRaises(qasm2qcx.QASM2QCXError):
+                            convert(program)
+
+    def test_named_destinations_and_fixed_width_alias_sources_are_supported(self):
+        for source in ('bit[4] src="1010";', 'const bit[4] src="1010";'):
+            prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0,1}]; ' + source
+                      + ' int first=0; int last=1; ')
+            for statement in ('bits[{3,0}]=src[first:last];', 'a[0:1]=src[0:1];',
+                              'a[{2,0}]="10";'):
+                with self.subTest(source=source, statement=statement):
+                    convert(prefix + statement)
+
+    def test_fixed_width_alias_destination_rejects_mapped_duplicates_and_constants(self):
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            convert('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0,3}]; a[{0,2}]="10";')
+        with self.assertRaises(qasm2qcx.QASM2QCXError):
+            convert('OPENQASM 3.0; const bit[4] bits="1010"; let a=bits[1:2]; a[0:1]="10";')
+
+    def test_out_of_scope_runtime_destinations_alias_sources_and_compounds_are_rejected(self):
+        prefix = ('OPENQASM 3.0; bit[4] bits; let a=bits[{3,0,1}]; bit[4] src; '
+                  'int first=0; int last=1; int i=0; ')
+        for statement in ('a[{i,1}]=src[first:last];', 'a[0:1]=a[first:last];',
+                          'a[0:1]^=src[first:last];', 'a[0:1]=~src[first:last];'):
+            with self.subTest(statement=statement), self.assertRaises(qasm2qcx.QASM2QCXError):
+                convert(prefix + statement)
+
+
 class RuntimeBitAliasRangeCopyCharacterizationTests(unittest.TestCase):
     def test_runtime_alias_range_copies_are_lowered(self):
         for declaration in ('bit[4] bits="1010";', 'const bit[4] bits="1010";'):
