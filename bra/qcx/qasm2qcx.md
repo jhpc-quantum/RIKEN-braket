@@ -5491,8 +5491,8 @@ Plain `=` assignment can copy a runtime-dependent range from a named mutable or
 constant `bit[N]` register into a whole mutable `bit[k]` register or a static or
 runtime range/discrete-set selection on a named mutable bit register:
 
-Whole-register and selection copies, whole-register, static-selection, and
-runtime index-set bitwise compound assignments, and mutable register
+Whole-register and selection copies, bitwise compound assignments to whole
+registers and supported selections, and mutable register
 initializers from runtime ranges through static bit aliases are supported under
 [static bit-register aliases](#static-bit-register-aliases).
 
@@ -11826,9 +11826,9 @@ on reached paths, while skipped bodies validate names, types,
 and supported syntax. Loop-local aliases and source-name shadowing retain
 their original bindings.
 
-A whole, named, mutable bit register, a static selection, or a
-runtime-dependent discrete index set on one also supports `&=`, `|=`, and
-`^=` with a runtime range through a static bit alias:
+A whole, named, mutable bit register or a static selection, runtime-dependent
+discrete index set, or runtime range on one also supports `&=`, `|=`, and `^=`
+with a runtime range through a static bit alias:
 
 ```qasm
 bit[4] flags = "1001";
@@ -11842,6 +11842,9 @@ output_bits[1:2] ^= selected[first:last]; // output_bits is "0110".
 int i = 0;
 int j = 3;
 output_bits[{i, j}] ^= selected[first:last]; // output_bits is "1111".
+int lo = 0;
+int hi = 1;
+output_bits[lo:hi] ^= selected[first:last]; // output_bits is "1100".
 ```
 
 The source range follows the same capture, alias mapping, and runtime count
@@ -11850,9 +11853,10 @@ the selected source bits before writing, including when their storage
 overlaps. Source bounds can read the original destination values. These
 compound assignments support mutable and constant alias sources and execute
 runtime checks only on reached paths. Destination positions retain their
-selection order and must be valid and distinct. Runtime index-set destinations
-are captured once and checked for duplicates before either operand is read.
-Runtime-range and alias destinations, nested source expressions, and shift
+selection order and must be valid and distinct. Runtime index-set and range
+destinations are captured once and checked for duplicates before either
+operand is read. For runtime destination ranges, the source and destination
+counts must match. Alias destinations, nested source expressions, and shift
 compound assignments are outside this subset.
 `bra/test/qasm2qcx_alias_range_register_bitwise_numerical.py` checks all three
 operators, repeated source mappings, overlap, shadowing, loops, and failures.
@@ -11860,6 +11864,8 @@ operators, repeated source mappings, overlap, shadowing, loops, and failures.
 destination ordering and overlapping selected destinations.
 `bra/test/qasm2qcx_alias_range_runtime_set_bitwise_numerical.py` checks runtime
 destination indices, duplicates, overlap, shadowing, loops, and failures.
+`bra/test/qasm2qcx_alias_range_to_range_bitwise_numerical.py` checks runtime
+ranges on both sides, including repeated source mappings and overlap.
 
 The same source form is supported in a mutable `bit[n]` declaration
 initializer, including in supported local blocks and loop bodies:
@@ -11885,7 +11891,7 @@ mutable and constant sources, repeated positions, bounds and length failures,
 copy independence, local reentry, shadowing, and skipped paths.
 
 This copy subset does not include destinations through aliases or nested register
-expressions. Compound assignments to runtime-range destinations remain unsupported.
+expressions.
 `bra/test/qasm2qcx_runtime_alias_range_register_copy_numerical.py`
 checks source and destination overlap, repeated mappings, singleton and wide
 aliases, invalid ranges, source shadowing, and skipped paths.
