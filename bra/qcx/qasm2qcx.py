@@ -12729,6 +12729,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None
             ) -> _RuntimeBitRangeCopyInfo | _RuntimeBitRangeToRangeCopyInfo | None:
+        alias_destination = self.__runtime_bit_range_static_alias_destination_info(statement, iterators)
+        if alias_destination is not None:
+            return alias_destination
         selection = self.__runtime_bit_range_source(statement.rvalue, iterators)
         if selection is None:
             return None
