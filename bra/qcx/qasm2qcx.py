@@ -13051,12 +13051,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return None
         if selection.source_name in self.__const_bit_register_values:
             raise InvalidBitOperandException('A constant bit register is read-only')
-        if statement.op.name != '=':
-            raise UnsupportedOpenQASMError('runtime bit alias range destination requires plain assignment')
+        if statement.op.name not in ('=', '&=', '|=', '^='):
+            raise UnsupportedOpenQASMError('unsupported runtime bit alias range assignment operator')
         width = self.__bit_register_expression_width(statement.rvalue, iterators)
         if width is None or not 1 <= width <= self.QCX_INT_MAX:
             raise InvalidBitOperandException('A runtime range assignment requires a known-width bit register RHS')
-        return _RuntimeBitRangeAssignmentInfo(selection, width, '=')
+        return _RuntimeBitRangeAssignmentInfo(selection, width, statement.op.name)
 
     def __runtime_bit_range_assignment_info(
             self, statement: ast.ClassicalAssignment,
