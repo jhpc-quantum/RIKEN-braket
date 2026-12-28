@@ -165,19 +165,19 @@ Zero controls are selected directly by the kernels, without applying surrounding
 ### Stream representation
 
 Include `<ket/control_io.hpp>` for compile-time-control stream insertion and extraction, or `<ket/runtime_control_io.hpp>` for runtime controls.
-Both use `wire#value`: a positive control on wire 3 prints as `3#1`, and a negative control prints as `3#0`.
-The required value is always explicit, including for compile-time controls.
+Stream output always uses `wire#value`: a positive control on wire 3 prints as `3#1`, and a negative control prints as `3#0`.
 These operators support narrow (`char`) and wide (`wchar_t`) streams without requiring `<ket/qubit_io.hpp>`.
 
-Extraction requires both fields and the `#` separator.
+On input, the `#1` suffix may be omitted for a positive control: `3` and `3#1` both denote a positive control on wire 3.
+An omitted value always means positive, regardless of the destination's type or current value; negative controls require an explicit `#0` suffix.
 For `ket::control<Q,control_value>`, the input value must match `control_value`; for `ket::runtime_control<Q>`, it must be less than `ket::meta::base_v<Q>`.
 Missing or malformed fields, negative fields, out-of-range wire representations, and invalid or mismatched required values set `failbit` and leave the destination unchanged.
 Normal stream exception masks apply; the destination also remains unchanged if extraction throws.
 Formatted extraction follows the stream's whitespace, integer-base, and locale settings, and leaves trailing delimiters for subsequent extraction.
 Output preserves numeric flags and locale; width and fill apply to the entire `wire#value` operand.
 
-This is an intentional stream-format compatibility change: position-only compile-time-control input and the old runtime-control `wire:value` form are not accepted.
-Update saved control operands and downstream output expectations accordingly.
+This restores compatibility with the positive-control input format used before PR #335, but does not restore the previous output format.
+The old runtime-control `wire:value` form is not accepted as an explicit control value.
 The QCX format is separate: it still accepts bare positive-control wires and uses bare wires for their canonical representation (see [bra control operands](bra.md#quantum-assembler)).
 
 <!-- control-example: io -->
@@ -200,6 +200,11 @@ int main()
   assert(not stream.fail() and dynamic.qubit() == Q{3u} and dynamic.value() == 0u);
 
   auto positive = ket::control<Q>{Q{7u}};
+  std::istringstream bare{"3"};
+  bare >> positive;
+  assert(not bare.fail() and positive.qubit() == Q{3u});
+
+  positive = ket::control<Q>{Q{7u}};
   std::istringstream mismatch{"3#0"};
   mismatch >> positive;
   assert(mismatch.fail() and positive.qubit() == Q{7u});
