@@ -11757,13 +11757,14 @@ After capturing and checking the mapped destinations, the converter snapshots
 the selected old bits and evaluates the right-hand side before writing. Thus
 overlapping operands use their original values. Bounds, matching width,
 duplicate-destination checks, alias scope, and skipped paths follow the plain
-assignment rules above. Variable-length runtime-range right-hand sides and
+assignment rules above. Runtime-range right-hand sides are described below;
 shift compound assignments remain unsupported for these destinations.
 `bra/test/qasm2qcx_alias_range_bitwise_compound_numerical.py` checks all three
 operators with bra.
 
 A runtime-range destination through a mutable alias also accepts a plain copy
-from a runtime range of a named bit register or static bit alias:
+or a bitwise compound assignment from a runtime range of a named bit register
+or static bit alias:
 
 ```qasm
 bit[4] flags = "0000";
@@ -11773,20 +11774,21 @@ int first = 0;
 int last = 1;
 int source_first = 2;
 int source_last = 3;
-selected[first:last] = source[source_first:source_last]; // flags is "0001".
+selected[first:last] ^= source[source_first:source_last]; // flags is "0001".
 ```
 
 The source may be mutable or constant. The converter captures and validates
 the destination range first, maps it through the alias, and rejects repeated
-mapped destination positions. It then captures the source range and checks
-that the selected lengths match. Source bits are snapshotted before any write,
-so overlapping copies retain their original values. Range expressions are
-evaluated once, and runtime checks occur only on reached paths. The copy is
-subject to the existing position-storage and output limits. Compound
-assignments with runtime-range sources and other variable-length source
+mapped destination positions. For a compound assignment it snapshots the old
+destination bits, then captures the source range and checks that the selected
+lengths match. Source bits are snapshotted before any write, so overlapping
+operands retain their original values. Range expressions are evaluated once,
+and runtime checks occur only on reached paths. The operations are subject to
+the existing position-storage and output limits. Other variable-length source
 expressions remain unsupported for these destinations.
 `bra/test/qasm2qcx_runtime_range_to_alias_range_numerical.py`
-checks these copies with bra.
+checks plain copies, and `bra/test/qasm2qcx_alias_range_runtime_bitwise_numerical.py`
+checks the three bitwise compounds with bra.
 
 Plain assignment to a static range, static discrete-set selection, or
 runtime-dependent discrete index set through a mutable bit-register alias can
