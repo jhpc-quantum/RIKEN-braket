@@ -11738,9 +11738,29 @@ distinct. Source bits are snapshotted before any write, including for
 overlapping storage. Negative indices, reverse and nonunit steps, nested and
 loop-local aliases, and shadowed source names follow the existing alias and
 range rules. Aliases of constant registers are read-only. Runtime checks are
-performed only on reached paths. Compound assignments remain unsupported.
+performed only on reached paths.
 `bra/test/qasm2qcx_runtime_alias_range_destination_numerical.py` exercises
 these assignments with bra.
+
+The bitwise compound operators `&=`, `|=`, and `^=` also accept known-width
+bit-register expressions on the right-hand side:
+
+```qasm
+bit[4] flags = "1010";
+let selected = flags[{3, 0, 1}];
+int first = 0;
+int last = 1;
+selected[first:last] ^= "11"; // flags is "0011".
+```
+
+After capturing and checking the mapped destinations, the converter snapshots
+the selected old bits and evaluates the right-hand side before writing. Thus
+overlapping operands use their original values. Bounds, matching width,
+duplicate-destination checks, alias scope, and skipped paths follow the plain
+assignment rules above. Variable-length runtime-range right-hand sides and
+shift compound assignments remain unsupported for these destinations.
+`bra/test/qasm2qcx_alias_range_bitwise_compound_numerical.py` checks all three
+operators with bra.
 
 A runtime-range destination through a mutable alias also accepts a plain copy
 from a runtime range of a named bit register or static bit alias:
@@ -11763,8 +11783,9 @@ that the selected lengths match. Source bits are snapshotted before any write,
 so overlapping copies retain their original values. Range expressions are
 evaluated once, and runtime checks occur only on reached paths. The copy is
 subject to the existing position-storage and output limits. Compound
-assignments and other variable-length source expressions remain unsupported
-for these destinations. `bra/test/qasm2qcx_runtime_range_to_alias_range_numerical.py`
+assignments with runtime-range sources and other variable-length source
+expressions remain unsupported for these destinations.
+`bra/test/qasm2qcx_runtime_range_to_alias_range_numerical.py`
 checks these copies with bra.
 
 Plain assignment to a static range, static discrete-set selection, or
@@ -11802,7 +11823,7 @@ runtime destination indices, mapped duplicates, overlap, shadowing, loops,
 and invalid ranges.
 
 Other variable-length runtime-range RHS expressions for alias assignments,
-and compound assignments to runtime-range alias destinations, remain
+and unsupported compound assignments to runtime-range alias destinations, remain
 unsupported. Alias declarations still require a
 compile-time-known selection.
 `bra/test/qasm2qcx_runtime_bit_alias_set_read_numerical.py` exercises these
