@@ -13042,7 +13042,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
     def __runtime_bit_alias_range_assignment_info(
             self, statement: ast.ClassicalAssignment,
-            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeAssignmentInfo | None:
+            iterators: set[str] | dict[str, ValueType] | None = None
+            ) -> _RuntimeBitRangeAssignmentInfo | _RuntimeBitRangeShiftAssignmentInfo | None:
         target = statement.lvalue
         if not isinstance(target, ast.IndexedIdentifier) or len(target.indices) != 1:
             return None
@@ -13051,6 +13052,12 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             return None
         if selection.source_name in self.__const_bit_register_values:
             raise InvalidBitOperandException('A constant bit register is read-only')
+        if statement.op.name in ('<<=', '>>='):
+            count_type, _ = self.__bit_index_info(statement.rvalue, iterators, role='range shift count')
+            capacity = min(selection.selection.width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS)
+            if not 1 <= capacity <= self.QCX_INT_MAX:
+                raise InvalidBitOperandException('Runtime range shift capacity must fit QCX INT indexing')
+            return _RuntimeBitRangeShiftAssignmentInfo(selection, statement.op.name, count_type, capacity)
         if statement.op.name not in ('=', '&=', '|=', '^='):
             raise UnsupportedOpenQASMError('unsupported runtime bit alias range assignment operator')
         width = self.__bit_register_expression_width(statement.rvalue, iterators)
@@ -16224,7 +16231,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
 
         alias_range = self.__runtime_bit_alias_range_assignment_info(statement)
         if alias_range is not None:
-            self.__emit_runtime_bit_range_assignment(alias_range, statement.rvalue)
+            if isinstance(alias_range, _RuntimeBitRangeShiftAssignmentInfo):
+                self.__emit_runtime_bit_range_shift_assignment(alias_range, statement.rvalue)
+            else:
+                self.__emit_runtime_bit_range_assignment(alias_range, statement.rvalue)
             return
         alias_set = self.__runtime_bit_alias_set_assignment_info(statement)
         if alias_set is not None:
@@ -16548,6 +16558,35 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             for temporary in self.__used_temporary_variables - previous_used:
                 self.__release_temporary_variable(temporary)
 
+    def __map_runtime_alias_range_destination(
+            self, destination: _RuntimeBitAliasRangeSelection,
+            positions: str, count: str, label: str) -> None:
+        # Alias entries can repeat even when their indices differ. Map each
+        # to a compact representative and check it once per operation.
+        width = destination.selection.width
+        self.__check_runtime_register_output(2 * width + 25)
+        mapping = self.__add_temporary_int_array(width, 'ALIAS_POSITIONS')
+        representatives = self.__add_temporary_int_array(width, 'ALIAS_REPRESENTATIVES')
+        seen = self.__add_temporary_int_array(width, 'ALIAS_SEEN')
+        first = {}
+        for offset, source_index in enumerate(destination.selection.indices):
+            first.setdefault(source_index, offset)
+            self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
+            self.__qcx_lines.append(f'LET {representatives}:{offset} := {first[source_index]}')
+        index = self.__add_new_temporary_variable(ValueType.INT)
+        position = self.__add_new_temporary_variable(ValueType.INT)
+        representative = self.__add_new_temporary_variable(ValueType.INT)
+        self.__qcx_lines.extend([
+            f'LET {index} := 0', f'@{label}_ALIAS_CLEAR', f'LET {seen}:{index} := 0',
+            f'LET {index} += 1', f'JUMPIF {label}_ALIAS_CLEAR {index} < {width}',
+            f'LET {index} := 0', f'@{label}_ALIAS_MAP',
+            f'LET {position} := {positions}:{index}',
+            f'LET {representative} := {representatives}:{position}',
+            f'ASSERT {seen}:{representative} == 0', f'LET {seen}:{representative} := 1',
+            f'LET {position} := {mapping}:{position}', f'LET {positions}:{index} := {position}',
+            f'LET {index} += 1', f'JUMPIF {label}_ALIAS_MAP {index} < {count}',
+        ])
+
     def __emit_runtime_bit_range_to_range_copy(self, info: _RuntimeBitRangeToRangeCopyInfo) -> None:
         bitwise = info.binary_operator is not None
         write_lines = 6
@@ -16568,30 +16607,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             destination_positions, destination_count = self.__capture_bit_range_positions(
                 destination.bounds, destination_width, label + '_DESTINATION', capacity=info.capacity)
             if isinstance(destination, _RuntimeBitAliasRangeSelection):
-                # Alias entries can repeat even when their indices differ. Map
-                # each to a compact representative and check it once per copy.
-                self.__check_runtime_register_output(2 * destination_width + 25)
-                mapping = self.__add_temporary_int_array(destination_width, 'ALIAS_POSITIONS')
-                representatives = self.__add_temporary_int_array(destination_width, 'ALIAS_REPRESENTATIVES')
-                seen = self.__add_temporary_int_array(destination_width, 'ALIAS_SEEN')
-                first = {}
-                for offset, source_index in enumerate(destination.selection.indices):
-                    first.setdefault(source_index, offset)
-                    self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
-                    self.__qcx_lines.append(f'LET {representatives}:{offset} := {first[source_index]}')
-                index = self.__add_new_temporary_variable(ValueType.INT)
-                position = self.__add_new_temporary_variable(ValueType.INT)
-                representative = self.__add_new_temporary_variable(ValueType.INT)
-                self.__qcx_lines.extend([
-                    f'LET {index} := 0', f'@{label}_ALIAS_CLEAR', f'LET {seen}:{index} := 0',
-                    f'LET {index} += 1', f'JUMPIF {label}_ALIAS_CLEAR {index} < {destination_width}',
-                    f'LET {index} := 0', f'@{label}_ALIAS_MAP',
-                    f'LET {position} := {destination_positions}:{index}',
-                    f'LET {representative} := {representatives}:{position}',
-                    f'ASSERT {seen}:{representative} == 0', f'LET {seen}:{representative} := 1',
-                    f'LET {position} := {mapping}:{position}', f'LET {destination_positions}:{index} := {position}',
-                    f'LET {index} += 1', f'JUMPIF {label}_ALIAS_MAP {index} < {destination_count}',
-                ])
+                self.__map_runtime_alias_range_destination(destination, destination_positions, destination_count, label)
             else:
                 self.__check_distinct_bit_range_positions(
                     destination_positions, destination_count, destination_width, label + '_DESTINATION')
@@ -16946,9 +16962,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__array_index += 1
         try:
             self.__expression_kind = ExpressionKind.ARITHMETIC
+            selection = info.selection
+            width = selection.selection.width if isinstance(selection, _RuntimeBitAliasRangeSelection) else selection.source_width
             positions, count = self.__capture_bit_range_positions(
-                info.selection.bounds, info.selection.source_width, label, capacity=info.capacity)
-            self.__check_distinct_bit_range_positions(positions, count, info.selection.source_width, label)
+                selection.bounds, width, label, capacity=info.capacity)
+            if isinstance(selection, _RuntimeBitAliasRangeSelection):
+                self.__map_runtime_alias_range_destination(selection, positions, count, label)
+            else:
+                self.__check_distinct_bit_range_positions(positions, count, width, label)
             result = self.__runtime_bit_range_shift_result(info, positions, count, expression, label)
             index = self.__add_new_temporary_variable(ValueType.INT)
             position = self.__add_new_temporary_variable(ValueType.INT)
