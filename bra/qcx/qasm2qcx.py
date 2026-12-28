@@ -12196,7 +12196,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeMeasurementInfo | None:
         if target is None:
             return None
-        destination = self.__runtime_bit_range_destination(target, iterators)
+        destination = None
+        if isinstance(target, ast.IndexedIdentifier) and len(target.indices) == 1:
+            destination = self.__runtime_bit_alias_range_info(
+                ast.IndexExpression(target.name, target.indices[0]), iterators)
+            if destination is not None and destination.source_name in self.__const_bit_register_values:
+                raise InvalidBitOperandException('A constant bit register is read-only')
+        if destination is None:
+            destination = self.__runtime_bit_range_destination(target, iterators)
         if destination is None:
             if (isinstance(target, ast.IndexedIdentifier) and len(target.indices) == 1
                     and isinstance(target.indices[0], list) and len(target.indices[0]) == 1
@@ -17000,10 +17007,16 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         self.__array_index += 1
         try:
             self.__expression_kind = ExpressionKind.ARITHMETIC
+            destination = info.destination
+            width = (destination.selection.width if isinstance(destination, _RuntimeBitAliasRangeSelection)
+                     else destination.source_width)
             positions, count = self.__capture_bit_range_positions(
-                info.destination.bounds, info.destination.source_width, label, capacity=info.width)
+                destination.bounds, width, label, capacity=info.width)
             self.__qcx_lines.append(f'ASSERT {count} == {info.width}')
-            self.__check_distinct_bit_range_positions(positions, count, info.destination.source_width, label)
+            if isinstance(destination, _RuntimeBitAliasRangeSelection):
+                self.__map_runtime_alias_range_destination(destination, positions, count, label)
+            else:
+                self.__check_distinct_bit_range_positions(positions, count, width, label)
             # The private position table remains reserved and unchanged across
             # every M and destination write. All addresses are already checked.
             outcomes = self.__add_temporary_int_array(info.width, 'RANGE_MEASUREMENT_OUTCOMES')

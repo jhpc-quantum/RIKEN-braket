@@ -6718,8 +6718,8 @@ fit QCX INT. Captured indices and outcomes are released on success and failed
 lowering while preserving caller-owned temporary storage. No new bra instruction
 or build option is required.
 
-Static bit aliases also support runtime index-set measurement destinations as
-described under [static bit-register aliases](#static-bit-register-aliases).
+Static bit aliases also support runtime index-set and runtime-range measurement
+destinations as described under [static bit-register aliases](#static-bit-register-aliases).
 Runtime ranges support the measurement subset described next. Runtime qubit
 indexing/selections, computed sources, and further indexing of selections
 remain unsupported.
@@ -11718,6 +11718,36 @@ are read-only. Runtime checks occur only on reached paths, while skipped bodies
 still validate names, types, widths, and source selections. Destination check
 ordering, duplicate rejection, and delayed writes are converter policies; no
 rollback is promised for backend failures after measurement begins.
+
+Both measurement syntaxes also accept runtime ranges through mutable bit
+aliases:
+
+```qasm
+include "stdgates.inc";
+qubit[3] q;
+x q[1];
+bit[4] flags = "0101";
+let target = flags[{3, 1, 0}];
+int first = 0;
+int last = 1;
+target[first:last] = measure q[{1, 0}]; // flags is "1101".
+// Equivalent syntax: measure q[{1, 0}] -> target[first:last];
+```
+
+The range bounds and step are captured once and normalized against the alias
+width. The converter checks the selected count against the qubit-register
+width, maps the positions to the original register, and rejects duplicate
+mapped destinations before measuring. It stores all outcomes before writing
+them in selection order. Reverse and nonunit ranges, negative indices, nested
+and loop-local aliases, and source-name shadowing follow the existing range
+rules. Constant aliases are read-only. Runtime checks occur only on reached
+paths, while skipped bodies still validate names and types. As with index-set
+destinations, sources must be whole qubit registers or static qubit-register
+selections; repeated source qubits are allowed, and no rollback is promised
+for backend failures after measurement begins. Position storage and output
+remain subject to the existing limits.
+`bra/test/qasm2qcx_runtime_alias_range_measurement_numerical.py` checks both
+syntaxes, validation, scope, and measurement correlations with bra.
 
 A runtime-dependent range through a mutable bit-register alias can be the
 destination of a plain assignment from a known-width bit-register expression:
