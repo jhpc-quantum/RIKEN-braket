@@ -57,15 +57,26 @@ namespace ket
         std::basic_istream<Character, CharacterTraits>& input_stream,
         std::uintmax_t& position, std::uintmax_t& value) -> bool
       {
-        auto separator = Character{};
-        if (not ::ket::detail::control_io::read_unsigned(input_stream, position)
-            or not (input_stream >> separator))
+        if (not ::ket::detail::control_io::read_unsigned(input_stream, position))
           return false;
-        if (not CharacterTraits::eq(separator, input_stream.widen('#')))
-        {
-          input_stream.setstate(std::ios_base::failbit);
+        // A bare wire always denotes a positive control. Avoid another
+        // stream operation if numeric extraction already reached EOF.
+        value = 1u;
+        if (input_stream.eof())
+          return true;
+        // Match formatted character extraction's skipws behavior, including
+        // allowing whitespace before an explicit separator. std::ws sets
+        // eofbit, but not failbit, when only trailing whitespace remains.
+        if ((input_stream.flags() & std::ios_base::skipws) != 0)
+          input_stream >> std::ws;
+        if (not input_stream)
           return false;
-        }
+        if (input_stream.eof())
+          return true;
+        if (not CharacterTraits::eq_int_type(
+              input_stream.peek(), CharacterTraits::to_int_type(input_stream.widen('#'))))
+          return not input_stream.fail();
+        input_stream.get();
         return ::ket::detail::control_io::read_unsigned(input_stream, value);
       }
     } // namespace control_io

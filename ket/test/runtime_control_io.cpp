@@ -133,9 +133,8 @@ namespace
       assert(second.qubit() == Qubit{4u} and second.value() == 1u);
     }
     for (auto const& input : {
-           std::string{}, std::string{"3"}, std::string{"3#"}, std::string{"#0"},
-           std::string{"a#0"}, std::string{"3#a"}, std::string{"3/0"},
-           std::string{"3:0"}, std::string{"3:1"}, std::string{"-1#0"}, std::string{"-0#1"},
+           std::string{}, std::string{"3#"}, std::string{"#0"},
+           std::string{"a#0"}, std::string{"3#a"}, std::string{"-1#0"}, std::string{"-0#1"},
            std::string{"3#-0"}, std::string{"3#-1"}, std::string{"3#2"},
            std::string{"3#256"}, std::string{"3#-256"}, std::string{"3#-18446744073709551615"},
            std::to_string((std::numeric_limits<std::uintmax_t>::max)()) + "0#0",
@@ -143,6 +142,44 @@ namespace
       check_invalid<Qubit, Character>(input);
     if (maximum < (std::numeric_limits<std::uintmax_t>::max)())
       check_invalid<Qubit, Character>(std::to_string(maximum + 1u) + "#0");
+    for (auto const& input : {std::string{"3"}, std::string{"3 "}, std::string{"3,rest"}})
+    {
+      auto stream = stream_type{text<Character>(input)};
+      auto destination = control{Qubit{7u}, 0u};
+      stream >> destination;
+      assert(not stream.fail() and destination.qubit() == Qubit{3u} and destination.value() == 1u);
+      if (input == "3,rest")
+        assert(stream.peek() == std::char_traits<Character>::to_int_type(stream.widen(',')));
+      else
+        assert(stream.eof());
+    }
+    {
+      auto stream = stream_type{text<Character>("3 5#0 7")};
+      auto first = control{}, second = control{}, third = control{};
+      stream >> first >> second >> third;
+      assert(not stream.fail() and first.qubit() == Qubit{3u} and first.value() == 1u);
+      assert(second.qubit() == Qubit{5u} and second.value() == 0u);
+      assert(third.qubit() == Qubit{7u} and third.value() == 1u);
+    }
+    {
+      auto stream = stream_type{text<Character>("1f 7")};
+      auto first = control{Qubit{0u}, 0u}, second = control{Qubit{0u}, 0u};
+      stream >> std::hex >> std::noskipws >> first;
+      assert(not stream.fail() and first.qubit() == Qubit{31u} and first.value() == 1u);
+      assert(stream.peek() == std::char_traits<Character>::to_int_type(stream.widen(' ')));
+      stream >> std::skipws >> second;
+      assert(not stream.fail() and second.qubit() == Qubit{7u} and second.value() == 1u);
+    }
+    for (auto const& input : {std::string{"3"}, std::string{"3 "}})
+    {
+      auto stream = stream_type{text<Character>(input)};
+      auto destination = control{Qubit{7u}, 0u};
+      stream.exceptions(std::ios_base::eofbit);
+      auto threw = false;
+      try { stream >> destination; }
+      catch (std::ios_base::failure const&) { threw = true; }
+      assert(threw and destination.qubit() == Qubit{7u} and destination.value() == 0u);
+    }
   }
 
   template <typename Qubit, typename Character, typename Qubit::state_integer_type value>
@@ -198,6 +235,9 @@ namespace
     auto destination = control{};
     stream >> destination;
     assert(not stream.fail() and destination.qubit() == qubit{1234u} and destination.value() == 0u);
+    stream.str(text<Character>("1_234")); stream.clear();
+    stream >> destination;
+    assert(not stream.fail() and destination.qubit() == qubit{1234u} and destination.value() == 1u);
   }
 
   template <typename Character>

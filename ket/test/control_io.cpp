@@ -102,18 +102,32 @@ namespace
     auto const mismatch = Control::value() == 0u ? "1" : "0";
     for (auto const exceptions : {false, true})
     {
-      for (auto const& input : {std::string{}, std::string{"3"}, std::string{"3#"},
+      for (auto const& input : {std::string{}, std::string{"3#"},
                                std::string{"#"} + value, "a#" + value, std::string{"3#a"},
-                               "3:" + value, "3/" + value, "-1#" + value, "-0#" + value,
+                               "-1#" + value, "-0#" + value,
                                std::string{"3#-0"}, std::string{"3#-1"}, std::string{"3#2"},
                                std::string{"3#256"}, "3#" + std::string{mismatch},
                                "3#" + std::to_string((std::numeric_limits<std::uintmax_t>::max)()) + "0",
                                std::to_string((std::numeric_limits<std::uintmax_t>::max)()) + "0#" + value,
                                std::string{"3#-18446744073709551615"}})
         check_invalid<Control, Character>(input, exceptions);
+      if (Control::value() == 0u)
+        check_invalid<Control, Character>("3", exceptions);
       if (maximum < (std::numeric_limits<std::uintmax_t>::max)())
         check_invalid<Control, Character>(std::to_string(maximum + 1u) + "#" + value, exceptions);
     }
+    if (Control::value() == 1u)
+      for (auto const& input : {std::string{"3"}, std::string{"3 "}, std::string{"3,rest"}})
+      {
+        auto stream = stream_type{text<Character>(input)};
+        auto destination = Control{qubit{7u}};
+        stream >> destination;
+        assert(not stream.fail() and destination.qubit() == qubit{3u});
+        if (input == "3,rest")
+          assert(stream.peek() == std::char_traits<Character>::to_int_type(stream.widen(',')));
+        else
+          assert(stream.eof());
+      }
     {
       auto destination = Control{qubit{7u}};
       auto stream = stream_type{text<Character>("3#" + value)};
@@ -126,6 +140,15 @@ namespace
       // in the exception mask. Do not commit before that extraction returns.
       auto destination = Control{qubit{7u}};
       auto stream = stream_type{text<Character>("3#" + value)};
+      stream.exceptions(std::ios_base::eofbit);
+      auto threw = false;
+      try { stream >> destination; }
+      catch (std::ios_base::failure const&) { threw = true; }
+      assert(threw and destination.qubit() == qubit{7u});
+    }
+    {
+      auto destination = Control{qubit{7u}};
+      auto stream = stream_type{text<Character>("3 ")};
       stream.exceptions(std::ios_base::eofbit);
       auto threw = false;
       try { stream >> destination; }
