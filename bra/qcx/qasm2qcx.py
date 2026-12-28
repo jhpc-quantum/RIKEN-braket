@@ -11071,13 +11071,22 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         # The enclosing popcount visitor owns all scratch storage. Counts and
         # snapshot buffers remain reserved through both captures and counting.
         self.__check_range_pair_popcount_output()
-        capacity = min(2 * selection.source_width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS) if capacity is None else capacity
+        width = selection.selection.width if isinstance(selection, _RuntimeBitAliasRangeSelection) else selection.source_width
+        capacity = min(2 * width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS) if capacity is None else capacity
         positions, count = self.__capture_bit_range_positions(
-            selection.bounds, selection.source_width, label, capacity=capacity)
+            selection.bounds, width, label, capacity=capacity)
         if expected_count is not None:
             self.__qcx_lines.append(f'ASSERT {count} == {expected_count}')
         self.__check_range_pair_popcount_output()
-        constant = (self.__constant_bit_register(selection.source_name)
+        mapping = None
+        if isinstance(selection, _RuntimeBitAliasRangeSelection):
+            self.__check_runtime_register_output(width + 1)
+            mapping = self.__add_temporary_int_array(width, 'ALIAS_POSITIONS')
+            for offset, source_index in enumerate(selection.selection.indices):
+                self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
+        constant = (self.__const_bit_register_values.get(selection.source_name)
+                    if isinstance(selection, _RuntimeBitAliasRangeSelection)
+                    else self.__constant_bit_register(selection.source_name)
                     if selection.source_name in self.__const_bit_register_values else None)
         words = self.__prepare_constant_bit_lookup(constant) if constant is not None else None
         snapshot = self.__add_temporary_int_array(capacity, 'POPCOUNT_BITS')
@@ -11087,6 +11096,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             f'JUMPIF {label}_SNAPSHOT_DONE {slot} >= {count}',
             f'LET {position} := {positions}:{slot}',
         ])
+        if mapping is not None:
+            self.__qcx_lines.append(f'LET {position} := {mapping}:{position}')
         if words is None:
             source = self.__capitalize_variable_name(selection.source_name)
             operand = source if selection.source_width == 1 else f'{source}:{position}'
@@ -12431,6 +12442,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         else collection.collection.name if array_element else None)
                 source_type = self.__constant_source_types.get(name) or self.__classical_source_types.get(name)
                 is_bit_register = isinstance(collection, ast.Identifier) and isinstance(source_type, ast.BitType)
+                is_bit_alias = (isinstance(collection, ast.Identifier) and name in self.__static_bit_aliases
+                                and name not in active)
                 is_angle = False
                 if allow_angle_ranges and name is not None:
                     if name in active:
@@ -12444,7 +12457,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                         is_angle = isinstance(source_type, ast.ArrayType) and isinstance(source_type.base_type, ast.AngleType)
                     else:
                         is_angle = isinstance(source_type, ast.AngleType)
-                if (is_bit_register or is_angle) and self.__loop_bound_names(node.index[0]) - constants:
+                if (is_bit_register or is_bit_alias or is_angle) and self.__loop_bound_names(node.index[0]) - constants:
                     depth = 0
             shapes[id(node)] = depth
             return depth
@@ -12486,8 +12499,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 return _RuntimeBitRegisterExpression(expression, capacity, selection=angle_selection)
         selection = self.__runtime_bit_range_source(expression, iterators)
         if selection is None:
+            selection = self.__runtime_bit_alias_range_info(expression, iterators)
+        if selection is None:
             raise InvalidBitOperandException('Runtime register expression requires a bit-register leaf')
-        capacity = min(2 * selection.source_width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS, self.QCX_INT_MAX)
+        width = selection.selection.width if isinstance(selection, _RuntimeBitAliasRangeSelection) else selection.source_width
+        capacity = min(2 * width, self.MAX_RUNTIME_BIT_RANGE_POSITIONS, self.QCX_INT_MAX)
         return _RuntimeBitRegisterExpression(expression, capacity, selection=selection)
 
     def __runtime_bit_range_popcount_result_info(
