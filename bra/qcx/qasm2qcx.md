@@ -11841,8 +11841,9 @@ the existing position-storage and output limits.
 checks plain copies, and `bra/test/qasm2qcx_alias_range_runtime_bitwise_numerical.py`
 checks the three bitwise compounds with bra.
 
-Plain assignment to a runtime range through a mutable bit alias also accepts
-runtime-register expression trees over ranges of named bit registers:
+Plain assignment and bitwise compound assignments `&=`, `|=`, and `^=` to a
+runtime range through a mutable bit alias also accept runtime-register
+expression trees over ranges of named bit registers:
 
 ```qasm
 bit[4] flags = "0000";
@@ -11850,21 +11851,23 @@ let selected = flags[{3, 0, 1}];
 bit[4] source = "1010";
 int first = 0;
 int last = 1;
-selected[first:last] = ~source[first:last]; // flags is "1000".
+selected[first:last] ^= ~source[first:last]; // flags is "1000".
 ```
 
 The existing runtime-register expression operators include `~`, bitwise
 `&`, `|`, and `^`, shifts, and `rotl`/`rotr`, including nested combinations.
 Runtime-range leaves in these trees must be ranges of named bit registers;
 mutable and constant sources are supported. Destination bounds are captured,
-mapped, and checked before the expression is evaluated. Nested operand lengths
-and the final destination length are checked at runtime; all source values are
-snapshotted before destination writes. This preserves overlap, alias scope,
-and skipped-path behavior under the existing storage and output limits.
-Runtime-range leaves through source aliases and compound assignments with
-computed runtime-register expressions remain unsupported for these
-destinations. `bra/test/qasm2qcx_alias_range_runtime_expression_numerical.py`
-checks the supported forms with bra.
+mapped, and checked before the expression is evaluated. For compound
+assignments, the selected destination bits are snapshotted before evaluating
+the RHS. Nested operand lengths and the final destination length are checked
+at runtime; all source values are snapshotted before destination writes. This
+preserves overlap, alias scope, and skipped-path behavior under the existing
+storage and output limits. Runtime-range leaves through source aliases remain
+unsupported in these expression trees.
+`bra/test/qasm2qcx_alias_range_runtime_expression_numerical.py` and
+`bra/test/qasm2qcx_alias_range_expression_compound_numerical.py` check the
+plain and compound forms with bra.
 
 Plain assignment to a static range, static discrete-set selection, or
 runtime-dependent discrete index set through a mutable bit-register alias can
