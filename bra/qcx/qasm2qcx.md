@@ -11757,10 +11757,32 @@ After capturing and checking the mapped destinations, the converter snapshots
 the selected old bits and evaluates the right-hand side before writing. Thus
 overlapping operands use their original values. Bounds, matching width,
 duplicate-destination checks, alias scope, and skipped paths follow the plain
-assignment rules above. Runtime-range right-hand sides are described below;
-shift compound assignments remain unsupported for these destinations.
+assignment rules above. Runtime-range right-hand sides are described below.
 `bra/test/qasm2qcx_alias_range_bitwise_compound_numerical.py` checks all three
 operators with bra.
+
+Shift compound operators `<<=` and `>>=` also accept runtime ranges through
+mutable aliases:
+
+```qasm
+bit[4] flags = "1000";
+let selected = flags[{3, 0, 1}];
+int first = 0;
+int last = 1;
+uint distance = 1;
+selected[first:last] <<= distance; // flags is "0001".
+```
+
+The selected positions are mapped and checked for duplicates, and their bits
+are snapshotted before the shift count is evaluated. The shift acts within the
+selection width and leaves unselected bits unchanged. As with ordinary runtime
+range shifts, the converter accepts unsigned counts and nonnegative signed
+counts, rejects negative counts when reached, and produces zero when the count
+is at least the selection width. Runtime checks occur only on reached paths;
+constant aliases are read-only. Position storage and generated output remain
+subject to the existing limits.
+`bra/test/qasm2qcx_runtime_alias_range_shift_numerical.py` checks both shift
+directions and these conditions with bra.
 
 A runtime-range destination through a mutable alias also accepts a plain copy
 or a bitwise compound assignment from a runtime range of a named bit register
