@@ -11843,31 +11843,39 @@ checks the three bitwise compounds with bra.
 
 Plain assignment and bitwise compound assignments `&=`, `|=`, and `^=` to a
 runtime range through a mutable bit alias also accept runtime-register
-expression trees over ranges of named bit registers:
+expression trees over ranges of named bit registers and static bit aliases:
 
 ```qasm
 bit[4] flags = "0000";
 let selected = flags[{3, 0, 1}];
 bit[4] source = "1010";
+let source_view = source[{3, 0, 1}];
 int first = 0;
 int last = 1;
-selected[first:last] ^= ~source[first:last]; // flags is "1000".
+selected[first:last] ^= ~source_view[first:last]; // flags is "0001".
 ```
 
 The existing runtime-register expression operators include `~`, bitwise
 `&`, `|`, and `^`, shifts, and `rotl`/`rotr`, including nested combinations.
-Runtime-range leaves in these trees must be ranges of named bit registers;
-mutable and constant sources are supported. Destination bounds are captured,
+Runtime-range leaves in these trees may select named bit registers or static
+bit aliases of mutable or constant registers. Alias selections retain their
+order and may repeat a source position. Destination bounds are captured,
 mapped, and checked before the expression is evaluated. For compound
 assignments, the selected destination bits are snapshotted before evaluating
 the RHS. Nested operand lengths and the final destination length are checked
 at runtime; all source values are snapshotted before destination writes. This
 preserves overlap, alias scope, and skipped-path behavior under the existing
-storage and output limits. Runtime-range leaves through source aliases remain
-unsupported in these expression trees.
+storage and output limits. Alias-range leaves are also supported by the shared
+runtime-expression path for ordinary register destinations, some comparisons,
+and some nested `popcount` expressions. Direct `popcount`, `popcount` of a
+simple complement, and UINT casts of runtime alias ranges remain unsupported.
+Computed expressions assigned to static selections or runtime index-set
+destinations through aliases also remain unsupported.
 `bra/test/qasm2qcx_alias_range_runtime_expression_numerical.py` and
 `bra/test/qasm2qcx_alias_range_expression_compound_numerical.py` check the
-plain and compound forms with bra.
+plain and compound forms with bra;
+`bra/test/qasm2qcx_alias_range_expression_source_numerical.py` checks
+alias-range source leaves and shared expression consumers.
 
 Plain assignment to a static range, static discrete-set selection, or
 runtime-dependent discrete index set through a mutable bit-register alias can
