@@ -6177,7 +6177,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
     def __runtime_alias_range_expression_assignment_info(
             self, statement: ast.ClassicalAssignment,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeExpressionAssignment | None:
-        if statement.op.name != '=' or not isinstance(statement.lvalue, ast.IndexedIdentifier):
+        if statement.op.name not in ('=', '&=', '|=', '^=') or not isinstance(statement.lvalue, ast.IndexedIdentifier):
             return None
         target = statement.lvalue
         if len(target.indices) != 1:
@@ -6194,7 +6194,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         if not 1 <= capacity <= self.QCX_INT_MAX:
             raise InvalidBitOperandException('Runtime range expression assignment capacity must fit QCX INT indexing')
         value = self.__runtime_bit_register_expression_info(statement.rvalue, shapes, iterators)
-        return _RuntimeBitRangeExpressionAssignment(target, selection, capacity, value)
+        return _RuntimeBitRangeExpressionAssignment(target, selection, capacity, value, operator=statement.op.name)
 
     def __runtime_angle_range_range_expression_assignment_info(
             self, target: ast.Identifier | ast.IndexedIdentifier, expression: ast.Expression,
@@ -14915,7 +14915,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             positions: tuple[int | str, ...] | str, count: int | str, prefix: str) -> str:
         capacity = info.capacity if isinstance(info, _RuntimeBitRangeExpressionAssignment) else info.width
         original = self.__add_temporary_int_array(capacity, 'REGISTER_ASSIGNMENT_ORIGINAL')
-        target = self.__capitalize_variable_name(self.__operand_name(info.target))
+        target = self.__capitalize_variable_name(
+            info.selection.source_name if isinstance(info, _RuntimeBitRangeExpressionAssignment)
+            and isinstance(info.selection, _RuntimeBitAliasRangeSelection) else self.__operand_name(info.target))
         size = self.__bit_variable_name_size_map[target]
         if isinstance(positions, str) or info.selection is None:
             index = self.__add_new_temporary_variable(ValueType.INT)
