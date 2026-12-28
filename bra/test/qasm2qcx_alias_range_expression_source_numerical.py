@@ -58,6 +58,9 @@ def main():
     check_program(bra, '''bit[4] src="1000"; bit[2] other="11"; let s=src[{3,0}]; bit[2] result;
         int first=0; int last=1; {let src=other[0:1]; result=~s[first:last];}''',
         ('RESULT63:0', 'RESULT63:1', 'OTHER31:0', 'OTHER31:1'), ['0', '1', '1', '1'])
+    check_program(bra, '''bit[4] s="0000"; bit[4] other="1000"; bit[2] result;
+        int first=0; int last=1; {let s=other[{3,0}]; result=~s[first:last];}''',
+        ('RESULT63:0', 'RESULT63:1'), ['0', '1'])
     check_program(bra, '''bit[4] src="0000"; bit[2] result="00"; int last=1;
         for int i in [0:last] {let s=src[{3,0}]; result[i:i]=~s[i:i];}''',
         ('RESULT63:0', 'RESULT63:1'), ['1', '1'])
