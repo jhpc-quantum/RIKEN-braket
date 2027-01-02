@@ -6196,6 +6196,39 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         value = self.__runtime_bit_register_expression_info(statement.rvalue, shapes, iterators)
         return _RuntimeBitRangeExpressionAssignment(target, selection, capacity, value, operator=statement.op.name)
 
+    def __runtime_alias_selection_expression_assignment_info(
+            self, statement: ast.ClassicalAssignment,
+            iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRegisterAssignment | None:
+        target = statement.lvalue
+        if (statement.op.name not in ('=', '&=', '|=', '^=') or not isinstance(target, ast.IndexedIdentifier)
+                or len(target.indices) != 1 or not self.__is_register_bit_selection(target)):
+            return None
+        name = target.name.name
+        if (name not in self.__static_bit_aliases or (iterators is not None and name in iterators)
+                or any(name in scope for scope in self.__loop_bindings)):
+            return None
+        if (self.__runtime_bit_range_source(statement.rvalue, iterators) is not None
+                or self.__runtime_bit_alias_range_info(statement.rvalue, iterators) is not None):
+            return None  # Direct-range copies retain their existing dispatch.
+        if self.__runtime_bit_alias_range_info(ast.IndexExpression(target.name, target.indices[0]), iterators) is not None:
+            return None  # Runtime-range destinations have their own path.
+        shapes = self.__runtime_bit_register_expression_shapes(statement.rvalue, iterators)
+        if shapes[id(statement.rvalue)] < 0:
+            return None
+        selection = self.__runtime_bit_alias_set_destination_info(target, iterators)
+        if selection is None:
+            selection = self.__static_bit_selection(
+                target, iterators, destination=True,
+                max_indices=min(self.QCX_INT_MAX, self.MAX_RUNTIME_BIT_RANGE_POSITIONS))
+            if not selection.is_register:
+                raise InvalidBitOperandException('A register expression requires a register destination')
+            if len(set(selection.indices)) != selection.width:
+                raise InvalidBitOperandException('A bit selection destination must not repeat an index')
+        if not 1 <= selection.width <= min(self.QCX_INT_MAX, self.MAX_RUNTIME_BIT_RANGE_POSITIONS):
+            raise InvalidBitOperandException('Runtime expression assignment selection width exceeds storage limit')
+        value = self.__runtime_bit_register_expression_info(statement.rvalue, shapes, iterators)
+        return _RuntimeBitRegisterAssignment(target, selection.width, value, selection, statement.op.name)
+
     def __runtime_angle_range_range_expression_assignment_info(
             self, target: ast.Identifier | ast.IndexedIdentifier, expression: ast.Expression,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangeExpressionAssignment | None:
@@ -8007,7 +8040,9 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 alias_name = self.__operand_name(child.lvalue)
                 if alias_name in self.__static_bit_aliases and alias_name not in iterators:
                     runtime_alias = self.__runtime_bit_alias_destination_info(child.lvalue, iterators)
-                    runtime_alias_set = self.__runtime_bit_alias_set_assignment_info(child, iterators)
+                    selection_expression = self.__runtime_alias_selection_expression_assignment_info(child, iterators)
+                    runtime_alias_set = (None if selection_expression is not None
+                                         else self.__runtime_bit_alias_set_assignment_info(child, iterators))
                     runtime_alias_range_copy = self.__runtime_bit_range_alias_set_destination_info(child, iterators)
                     runtime_alias_range_copy_to_range = self.__runtime_range_to_alias_range_info(child, iterators)
                     runtime_alias_expression = (None if runtime_alias_range_copy_to_range is not None
@@ -8016,7 +8051,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                                            else self.__runtime_bit_alias_range_assignment_info(child, iterators))
                     if (runtime_alias is None and runtime_alias_set is None
                             and runtime_alias_range_copy is None and runtime_alias_range is None
-                            and runtime_alias_range_copy_to_range is None and runtime_alias_expression is None):
+                            and runtime_alias_range_copy_to_range is None and runtime_alias_expression is None
+                            and selection_expression is None):
                         alias_target = self.__static_bit_selection(child.lvalue, iterators, destination=True)
                         if len(set(alias_target.indices)) != len(alias_target.indices):
                             raise InvalidBitOperandException('A bit selection destination must not repeat an index')
@@ -8248,6 +8284,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             iterators: dict[str, ValueType] | None = None) -> bool:
         if self.__runtime_range_to_alias_range_info(statement, iterators) is not None:
             return True
+        if self.__runtime_alias_selection_expression_assignment_info(statement, iterators) is not None:
+            return True
         if self.__runtime_alias_range_expression_assignment_info(statement, iterators) is not None:
             return True
         if self.__runtime_bit_alias_range_assignment_info(statement, iterators) is not None:
@@ -8391,6 +8429,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self.__loop_index_info(node, iterators)
         if isinstance(node, ast.ClassicalAssignment):
             if self.__runtime_range_to_alias_range_info(node, iterators) is not None:
+                return
+            if self.__runtime_alias_selection_expression_assignment_info(node, iterators) is not None:
                 return
             if self.__runtime_alias_range_expression_assignment_info(node, iterators) is not None:
                 return
@@ -14956,8 +14996,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         capacity = info.capacity if isinstance(info, _RuntimeBitRangeExpressionAssignment) else info.width
         original = self.__add_temporary_int_array(capacity, 'REGISTER_ASSIGNMENT_ORIGINAL')
         target = self.__capitalize_variable_name(
-            info.selection.source_name if isinstance(info, _RuntimeBitRangeExpressionAssignment)
-            and isinstance(info.selection, _RuntimeBitAliasRangeSelection) else self.__operand_name(info.target))
+            info.selection.source_name if isinstance(info.selection, (_RuntimeBitAliasRangeSelection,
+                                                                         _RuntimeBitAliasSetSelection,
+                                                                         _StaticBitSelection))
+            else self.__operand_name(info.target))
         size = self.__bit_variable_name_size_map[target]
         if isinstance(positions, str) or info.selection is None:
             index = self.__add_new_temporary_variable(ValueType.INT)
@@ -14990,8 +15032,11 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         prefix = f'QASM2QCX_REGISTER_ASSIGNMENT_{self.__register_assignment_index}'
         self.__register_assignment_index += 1
         destination = self.__capitalize_variable_name(
-            info.selection.source_name if isinstance(info, _RuntimeBitRangeExpressionAssignment)
-            and isinstance(info.selection, _RuntimeBitAliasRangeSelection) else self.__operand_name(info.target))
+            info.selection.source_name if isinstance(info.selection, (_RuntimeBitAliasRangeSelection,
+                                                                         _RuntimeBitAliasSetSelection,
+                                                                         _StaticBitSelection))
+            else self.__operand_name(info.target))
+        captures = contextlib.ExitStack()
         try:
             positions: tuple[int | str, ...] = ()
             if isinstance(info, _RuntimeBitRangeExpressionAssignment):
@@ -15013,10 +15058,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 self.__expression_kind = ExpressionKind.ARITHMETIC
                 comparisons = info.width * (info.width - 1) // 2
                 self.__check_runtime_register_output(comparisons + info.width)
-                positions = tuple(self.__capture_array_index(index, info.selection.source_width)
-                                  for index in info.selection.indices)
-                self.__check_runtime_register_output(comparisons)
-                self.__check_distinct_bit_indices(positions)
+                if isinstance(info.selection, _RuntimeBitAliasSetSelection):
+                    positions = captures.enter_context(
+                        self.__captured_runtime_bit_alias_set_destination_positions(info.selection))
+                else:
+                    positions = tuple(self.__capture_array_index(index, info.selection.source_width)
+                                      for index in info.selection.indices)
+                    self.__check_runtime_register_output(comparisons)
+                    self.__check_distinct_bit_indices(positions)
             elif info.selection is not None:
                 positions = info.selection.indices
             expected_count = destination_count if isinstance(info, _RuntimeBitRangeExpressionAssignment) else info.width
@@ -15068,6 +15117,7 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                     self.__qcx_lines.append(f'@{prefix}_END')
             self.__hoist_temporary_declarations(previous_declarations)
         finally:
+            captures.close()
             (self.__expression_kind, self.__value, self.__value_type,
              self.__value_kind, self.__evaluate_constant) = previous
             for temporary in self.__used_temporary_variables - previous_used:
@@ -16231,6 +16281,10 @@ class QASM2QCXConverter(visitor.QASMVisitor):
         alias_destination_copy = self.__runtime_range_to_alias_range_info(statement)
         if alias_destination_copy is not None:
             self.__emit_runtime_bit_range_to_range_copy(alias_destination_copy)
+            return
+        alias_selection_expression = self.__runtime_alias_selection_expression_assignment_info(statement)
+        if alias_selection_expression is not None:
+            self.__emit_runtime_register_assignment(alias_selection_expression)
             return
         alias_destination_expression = self.__runtime_alias_range_expression_assignment_info(statement)
         if alias_destination_expression is not None:
