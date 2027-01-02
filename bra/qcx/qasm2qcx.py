@@ -13570,6 +13570,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
                 break
         selection = self.__runtime_bit_range_source(expression, iterators)
         if selection is None:
+            selection = self.__runtime_bit_alias_range_info(expression, iterators)
+        if selection is None:
             return None
         operations = []
         for node in reversed(nodes):
@@ -13608,7 +13610,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             selection = self.__angle_bit_selection(expression, iterators, allow_runtime_range=True)
             if isinstance(selection, _RuntimeAngleBitRangeSelection):
                 return True
-        return self.__runtime_bit_range_source(expression, iterators) is not None
+        return (self.__runtime_bit_range_source(expression, iterators) is not None
+                or self.__runtime_bit_alias_range_info(expression, iterators) is not None)
 
     def __uint_bit_range_tree_info(
             self, expression: ast.Expression, width: int,
@@ -13652,6 +13655,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             if isinstance(angle_selection, _RuntimeAngleBitRangeSelection):
                 return _BitRangeCastExpression(expression, width, selection=angle_selection)
         selection = self.__runtime_bit_range_source(expression, iterators)
+        if selection is None:
+            selection = self.__runtime_bit_alias_range_info(expression, iterators)
         if selection is not None:
             return _BitRangeCastExpression(expression, width, selection=selection)
         # Bound static expansion before asking existing register inference to
@@ -15485,10 +15490,20 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             # The target width bounds storage independently of the source and
             # raw range length. Validate all positions and the exact count
             # before preparing a lookup table or reading any selected bits.
+            source_width = (selection.selection.width if isinstance(selection, _RuntimeBitAliasRangeSelection)
+                            else selection.source_width)
             positions, count = self.__capture_bit_range_positions(
-                selection.bounds, selection.source_width, label, capacity=width)
+                selection.bounds, source_width, label, capacity=width)
             self.__qcx_lines.append(f'ASSERT {count} == {width}')
-            constant = (self.__constant_bit_register(selection.source_name)
+            mapping = None
+            if isinstance(selection, _RuntimeBitAliasRangeSelection):
+                self.__check_uint_bit_cast_output(source_width + 1)
+                mapping = self.__add_temporary_int_array(source_width, 'ALIAS_POSITIONS')
+                for offset, source_index in enumerate(selection.selection.indices):
+                    self.__qcx_lines.append(f'LET {mapping}:{offset} := {source_index}')
+            constant = (self.__const_bit_register_values.get(selection.source_name)
+                        if isinstance(selection, _RuntimeBitAliasRangeSelection)
+                        else self.__constant_bit_register(selection.source_name)
                         if selection.source_name in self.__const_bit_register_values else None)
             words = self.__prepare_constant_bit_lookup(constant) if constant is not None else None
             source = self.__capitalize_variable_name(selection.source_name)
@@ -15496,6 +15511,8 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             values = []
             for offset in range(width):
                 self.__qcx_lines.append(f'LET {position} := {positions}:{offset}')
+                if mapping is not None:
+                    self.__qcx_lines.append(f'LET {position} := {mapping}:{position}')
                 bit = self.__add_new_temporary_variable(ValueType.BIT)
                 if words is None:
                     operand = source if selection.source_width == 1 else f'{source}:{position}'
@@ -15520,14 +15537,14 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, expression: ast.Expression) -> Iterator[tuple[str | int, ...]]:
         # The caller validates widths first. Each result owns its temporary
         # bits until the assignment finishes; no destination is written here.
+        captured = self.__captured_bit_register_values.get(id(expression))
+        if captured is not None:
+            yield captured[1]
+            return
         expanded = self.__expanded_bit_alias(expression)
         if expanded is not None:
             with self.__bit_register_expression_value(expanded) as values:
                 yield values
-            return
-        captured = self.__captured_bit_register_values.get(id(expression))
-        if captured is not None:
-            yield captured[1]
             return
         selection = self.__angle_bit_selection(expression)
         if selection is not None:
