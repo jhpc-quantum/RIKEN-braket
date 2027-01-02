@@ -11866,16 +11866,34 @@ the RHS. Nested operand lengths and the final destination length are checked
 at runtime; all source values are snapshotted before destination writes. This
 preserves overlap, alias scope, and skipped-path behavior under the existing
 storage and output limits. Alias-range leaves are also supported by the shared
-runtime-expression path for ordinary register destinations, some comparisons,
-and some nested `popcount` expressions. Direct `popcount`, `popcount` of a
-simple complement, and UINT casts of runtime alias ranges remain unsupported.
-Computed expressions assigned to static selections or runtime index-set
-destinations through aliases also remain unsupported.
+runtime-expression path for ordinary register destinations and some comparisons.
+UINT casts of runtime alias ranges remain unsupported. Computed expressions
+assigned to static selections or runtime index-set destinations through aliases
+also remain unsupported.
 `bra/test/qasm2qcx_alias_range_runtime_expression_numerical.py` and
 `bra/test/qasm2qcx_alias_range_expression_compound_numerical.py` check the
 plain and compound forms with bra;
 `bra/test/qasm2qcx_alias_range_expression_source_numerical.py` checks
 alias-range source leaves and shared expression consumers.
+
+`popcount` accepts a runtime range through a static bit alias directly or
+within a supported register expression:
+
+```qasm
+bit[4] flags = "1000";
+let selected = flags[{3, 0, 3}];
+int first = 0;
+int last = 2;
+uint count = popcount(selected[first:last]); // count is 2.
+```
+
+The source may be mutable or constant. Bounds and operation counts are
+captured and validated when reached; source positions are mapped in selection
+order, including repeated positions. The expression tree also supports
+complements, shifts, rotations, and bitwise combinations under the existing
+runtime-register expression limits. Skipped paths do not evaluate their runtime
+operands. `bra/test/qasm2qcx_alias_range_popcount_numerical.py` checks these
+forms with bra.
 
 Plain assignment to a static range, static discrete-set selection, or
 runtime-dependent discrete index set through a mutable bit-register alias can

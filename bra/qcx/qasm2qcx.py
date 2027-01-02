@@ -12345,7 +12345,26 @@ class QASM2QCXConverter(visitor.QASMVisitor):
             self, argument: ast.Expression,
             iterators: set[str] | dict[str, ValueType] | None = None) -> _RuntimeBitRangePopcountInfo | None:
         shapes = self.__runtime_bit_register_expression_shapes(argument, iterators)
-        if shapes[id(argument)] >= 2:
+        active = set(iterators or ()) | {name for scope in self.__loop_bindings for name in scope}
+
+        def contains_alias_range(node: ast.Expression) -> bool:
+            # Only visit register-expression children identified by the
+            # structural probe. Shift/rotation distances are scalar operands.
+            if shapes.get(id(node), -1) < 0:
+                return False
+            if isinstance(node, ast.IndexExpression) and isinstance(node.collection, ast.Identifier):
+                name = node.collection.name
+                return name in self.__static_bit_aliases and name not in active
+            if isinstance(node, ast.UnaryExpression):
+                return contains_alias_range(node.expression)
+            if isinstance(node, ast.BinaryExpression):
+                return (contains_alias_range(node.lhs)
+                        or (node.op.name in ('&', '|', '^') and contains_alias_range(node.rhs)))
+            if isinstance(node, ast.FunctionCall) and node.arguments:
+                return contains_alias_range(node.arguments[0])
+            return False
+
+        if shapes[id(argument)] >= 2 or contains_alias_range(argument):
             tree = self.__runtime_bit_register_expression_info(argument, shapes, iterators)
             selection = tree.first_selection
             if selection is not None:
