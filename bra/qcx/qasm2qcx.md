@@ -11867,13 +11867,38 @@ at runtime; all source values are snapshotted before destination writes. This
 preserves overlap, alias scope, and skipped-path behavior under the existing
 storage and output limits. Alias-range leaves are also supported by the shared
 runtime-expression path for ordinary register destinations and some comparisons.
-Computed expressions assigned to static selections or runtime index-set
-destinations through aliases remain unsupported.
 `bra/test/qasm2qcx_alias_range_runtime_expression_numerical.py` and
 `bra/test/qasm2qcx_alias_range_expression_compound_numerical.py` check the
 plain and compound forms with bra;
 `bra/test/qasm2qcx_alias_range_expression_source_numerical.py` checks
 alias-range source leaves and shared expression consumers.
+
+Computed runtime-register expressions may also be assigned to static ranges,
+static index sets, and runtime index sets through mutable bit aliases using
+`=`, `&=`, `|=`, or `^=`:
+
+```qasm
+bit[4] flags = "0000";
+let selected = flags[{3, 0, 1}];
+bit[4] source = "1010";
+int first = 0;
+int last = 1;
+int i = 0;
+int j = 1;
+selected[0:1] = ~source[first:last]; // flags is "1000".
+selected[{i, j}] ^= ~source[first:last]; // flags is "0000".
+```
+
+Static destination positions are resolved through the alias; runtime index
+sets are captured once and mapped before RHS evaluation. Duplicate mapped
+destinations are rejected. For compound assignments the selected old bits are
+snapshotted before evaluating the RHS; the result length is checked before
+writing. These rules preserve overlapping operands, scope, and skipped-path
+behavior under the existing storage and output limits. Constant aliases are
+read-only. A direct runtime range through a source alias, without an enclosing
+computed expression, remains unsupported for these alias selections.
+`bra/test/qasm2qcx_alias_selection_runtime_expression_numerical.py` checks
+the supported forms with bra.
 
 `popcount` accepts a runtime range through a static bit alias directly or
 within a supported register expression:
