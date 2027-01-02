@@ -11895,8 +11895,8 @@ destinations are rejected. For compound assignments the selected old bits are
 snapshotted before evaluating the RHS; the result length is checked before
 writing. These rules preserve overlapping operands, scope, and skipped-path
 behavior under the existing storage and output limits. Constant aliases are
-read-only. A direct runtime range through a source alias, without an enclosing
-computed expression, remains unsupported for these alias selections.
+read-only. Direct runtime ranges through source aliases are also supported for
+these destination selections, as described below.
 `bra/test/qasm2qcx_alias_selection_runtime_expression_numerical.py` checks
 the supported forms with bra.
 
@@ -12149,8 +12149,37 @@ runtime alias ranges remain unsupported.
 mutable and constant sources, repeated positions, bounds and length failures,
 copy independence, local reentry, shadowing, and skipped paths.
 
-This copy subset does not include destinations through aliases or nested register
-expressions.
+A direct runtime range through a source alias can also be assigned to a static
+range, static index set, or runtime index set through a mutable destination
+alias, using `=`, `&=`, `|=`, or `^=`:
+
+```qasm
+bit[4] source = "1000";
+let selected_source = source[{3, 0}];
+bit[4] flags = "0000";
+let selected_flags = flags[{3, 0}];
+int first = 0;
+int last = 1;
+int i = 0;
+int j = 1;
+selected_flags[0:1] = selected_source[first:last]; // flags is "1000".
+selected_flags[{i, j}] ^= selected_source[first:last]; // flags is "0000".
+```
+
+Both aliases map selections to their original registers. Runtime destination
+indices are captured and checked for duplicate mapped positions before the
+source range is evaluated. The source count must match the destination width;
+source bits and, for compound assignments, the old destination bits are
+captured before any write. These rules preserve overlapping selections. Source
+aliases may refer to constant registers, while destination aliases must be
+mutable. Nested and loop-local aliases, source-name shadowing, and skipped
+paths follow the same rules as the other alias assignments. The existing
+storage and generated-output limits apply.
+`bra/test/qasm2qcx_alias_range_to_alias_selection_numerical.py` checks these
+assignments, including nonunit and negative steps and invalid selections.
+
+Nested register expressions involving runtime alias ranges are supported only
+in the contexts described above.
 `bra/test/qasm2qcx_runtime_alias_range_register_copy_numerical.py`
 checks source and destination overlap, repeated mappings, singleton and wide
 aliases, invalid ranges, source shadowing, and skipped paths.
