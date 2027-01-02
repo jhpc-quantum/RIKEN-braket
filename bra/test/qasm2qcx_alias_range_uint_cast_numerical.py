@@ -27,6 +27,8 @@ def main():
             uint[3] n=uint[3](s[first:last]);''', ('N1',), ['5'])
         check_program(bra, declaration + ''' let s=src[{3,0,3}]; int first=0; int last=2;
             int[3] n=int[3](s[first:last]);''', ('N1',), ['-3'])
+        check_program(bra, declaration + ''' let s=src[{3,0,3}]; int first=0; int last=1;
+            int[2] n=int[2](~s[first:last]);''', ('N1',), ['-2'])
     check_program(bra, '''bit[4] src="1000"; let s=src[{3,0,3}]; int first=0; int last=2;
         uint[2] n=uint[2](s[first:last]);''', (), [], diagnostic='assertion failed in ASSERT')
     for first, step, last in ((2, -1, 1), (-3, 1, -2), (0, 2, 2)):

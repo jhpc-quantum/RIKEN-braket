@@ -11867,9 +11867,8 @@ at runtime; all source values are snapshotted before destination writes. This
 preserves overlap, alias scope, and skipped-path behavior under the existing
 storage and output limits. Alias-range leaves are also supported by the shared
 runtime-expression path for ordinary register destinations and some comparisons.
-UINT casts of runtime alias ranges remain unsupported. Computed expressions
-assigned to static selections or runtime index-set destinations through aliases
-also remain unsupported.
+Computed expressions assigned to static selections or runtime index-set
+destinations through aliases remain unsupported.
 `bra/test/qasm2qcx_alias_range_runtime_expression_numerical.py` and
 `bra/test/qasm2qcx_alias_range_expression_compound_numerical.py` check the
 plain and compound forms with bra;
@@ -11894,6 +11893,29 @@ complements, shifts, rotations, and bitwise combinations under the existing
 runtime-register expression limits. Skipped paths do not evaluate their runtime
 operands. `bra/test/qasm2qcx_alias_range_popcount_numerical.py` checks these
 forms with bra.
+
+UINT casts accept runtime ranges through static bit aliases directly or within
+supported register expressions:
+
+```qasm
+bit[4] flags = "1000";
+let selected = flags[{3, 0, 3}];
+int first = 0;
+int last = 1;
+uint[2] value = uint[2](selected[first:last]); // value is 1.
+int[2] signed_value = int[2](~selected[first:last]); // signed_value is -2.
+```
+
+Selected positions are mapped to the underlying register in alias order,
+including repeated positions. The runtime selection count must match the cast
+width; the converter checks bounds and count before reading the selected bits.
+Mutable and constant sources, complements, shifts, rotations, and bitwise
+expression trees follow the existing runtime-range cast rules. Sized signed
+casts use the same UINT bridge and retain the existing signed interpretation.
+Native UINT width and generated-output limits still apply. Skipped paths do
+not evaluate runtime bounds or operation counts.
+`bra/test/qasm2qcx_alias_range_uint_cast_numerical.py` checks these casts with
+bra.
 
 Plain assignment to a static range, static discrete-set selection, or
 runtime-dependent discrete index set through a mutable bit-register alias can
